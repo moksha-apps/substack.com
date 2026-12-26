@@ -500,14 +500,21 @@ final class Reader {
     LinearLayout playerBar() {
         LinearLayout strip = bar();
         strip.setBackgroundColor(paper);
-        strip.addView(button("Done", app::stopMedia));
-        strip.addView(button("−15s", () -> app.mediaCommand("rewind")));
-        strip.addView(button("Tap player", () -> app.mediaCommand("status")));
-        strip.addView(button("+15s", () -> app.mediaCommand("forward")));
+        strip.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
+        strip.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
+        Button pause = button("Pause", () -> app.mediaCommand("pause"));
+        pause.setEnabled(false);
+        strip.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
+        strip.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
         strip.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
-        strip.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(dp(6), dp(4), dp(6), dp(4) + insets.getSystemWindowInsetBottom());
+        ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
             return insets;
+        });
+        strip.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View view) { ViewCompat.requestApplyInsets(view); }
+            public void onViewDetachedFromWindow(View view) { }
         });
         return strip;
     }
@@ -515,9 +522,9 @@ final class Reader {
     void playerState(LinearLayout strip, JSONObject state) {
         Button play = (Button) strip.getChildAt(2);
         boolean paused = state.optBoolean("paused", true);
-        play.setText(paused ? "Tap player" : "Pause");
+        play.setText(paused ? "Paused" : "Pause");
         play.setEnabled(!paused);
-        play.setOnClickListener(v -> app.mediaCommand("pause"));
+        play.setContentDescription(paused ? "Paused. Tap the website player to resume." : "Pause");
         int seconds = state.optInt("elapsed");
         TextView time = (TextView) strip.getChildAt(4);
         time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
