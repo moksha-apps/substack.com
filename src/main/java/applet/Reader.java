@@ -41,7 +41,7 @@ final class Reader {
     private int ink, muted, surface, size;
     int accent;
     int paper;
-    private boolean article, confirmed;
+    private boolean article, note, confirmed;
     private JSONObject page;
     private ListView list;
     private int position, offset;
@@ -68,7 +68,8 @@ final class Reader {
     }
 
     void destination(String path) {
-        article = path.startsWith("/home/post/");
+        article = MainActivity.isDetail(path);
+        note = article && !path.startsWith("/home/post/");
         if (!article) { articlePosition = 0; articleOffset = 0; }
     }
 
@@ -231,7 +232,8 @@ final class Reader {
         int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         clear();
         page = data;
-        article = path.startsWith("/home/post/");
+        article = MainActivity.isDetail(path);
+        note = article && !path.startsWith("/home/post/");
         if (article && !same) { first = articlePosition; top = articleOffset; }
         if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
         if (!article) listPath = path;
@@ -247,7 +249,7 @@ final class Reader {
             list.addHeaderView(section, null, false);
         }
         if (article) {
-            TextView notice = text("Available text · Open Substack for the original and access options", 13, muted, Typeface.DEFAULT);
+            TextView notice = text(note ? "Note and visible replies" : "Available text · Open Substack for the original and access options", 13, muted, Typeface.DEFAULT);
             notice.setPadding(dp(20), dp(12), dp(20), dp(12));
             list.addHeaderView(notice, null, false);
         }
@@ -273,7 +275,8 @@ final class Reader {
         boolean post = "post".equals(row.optString("kind"));
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
-        box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
+        if (!row.optString("profile").isEmpty()) box.addView(profile(row));
+        else box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
         TextView body = text(row.optString("text"), post ? 22 : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
         body.setLineSpacing(0, 1.2f);
         body.setPadding(0, dp(8), 0, dp(10));
@@ -282,7 +285,7 @@ final class Reader {
         box.addView(text(post ? "Read article" : episode ? "Listen on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
         box.setOnClickListener(v -> {
             String target = row.optString("target");
-            if (post) app.navigate(target); else app.site(target);
+            if (post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
         });
         return box;
     }
@@ -302,9 +305,27 @@ final class Reader {
         artwork.bind(view, url);
     }
 
+    private View profile(JSONObject row) {
+        String name = row.optString("author", "View Note");
+        String path = row.optString("profile");
+        Button open = button(name, () -> app.site(path.isEmpty() ? null : path));
+        open.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        open.setPadding(dp(2), 0, dp(2), 0);
+        open.setContentDescription(path.isEmpty() ? name : "View profile · " + name);
+        return open;
+    }
+
     private View paragraph(JSONObject row, View convert) {
         String kind = row.optString("kind");
         String value = row.optString("text");
+        if (kind.equals("reply")) return card(row, convert);
+        if (kind.equals("byline") || kind.equals("actions")) {
+            LinearLayout box = column();
+            box.setPadding(dp(20), 0, dp(20), dp(6));
+            if (kind.equals("byline")) box.addView(profile(row));
+            else box.addView(button("Reply, like or restack on Substack", () -> app.site(null)));
+            return box;
+        }
         if (kind.equals("hr")) {
             LinearLayout rule = column();
             rule.setPadding(dp(70), dp(18), dp(70), dp(18));
@@ -323,7 +344,7 @@ final class Reader {
         boolean heading = kind.equals("title") || kind.equals("heading");
         TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
         label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
-        label.setTypeface(Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
+        label.setTypeface(note ? Typeface.DEFAULT : Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
         label.setTextColor(kind.equals("blockquote") ? muted : ink);
         label.setLineSpacing(0, heading ? 1.1f : LEADING[spacing]);
         boolean caption = kind.equals("figcaption");

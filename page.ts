@@ -85,12 +85,57 @@ function articleRows(body: Element, rows: object[]) {
   }
 }
 
+const notePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)\/note\/c-\d+$/;
+const profilePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)$/;
+
+function byline(card: Element) {
+  const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].find(a =>
+    a.origin === 'https://substack.com' && profilePath.test(a.pathname) && a.textContent?.trim());
+  return link ? { author: link.textContent!.trim().slice(0, 150), profile: link.pathname } : {};
+}
+
+function discussion(doc: Document, path: string, rows: object[]) {
+  // The underlying timeline stays mounted. Only read the permalink and its reply column.
+  const header = [...doc.querySelectorAll('[class*="permalinkHeader-"]')].find(el =>
+    [...el.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].some(a =>
+      a.origin === 'https://substack.com' && a.pathname === path));
+  const body = header?.querySelector('.FeedProseMirror');
+  if (!header || !body || !header.parentElement) return;
+  rows.push({ kind: 'byline', ...byline(header) });
+  for (const block of body.children) rows.push(readBlock(block, 'p'));
+  const image = artwork(header);
+  if (image.src) rows.push({ kind: 'embed', ...image, text: 'View on Substack' });
+  rows.push({ kind: 'actions' });
+  const seen = new Set([path]);
+  for (const reply of header.parentElement.querySelectorAll('.FeedProseMirror')) {
+    if (header.contains(reply) || reply.closest('[data-entity-key]')) continue;
+    let card = reply.parentElement;
+    for (let depth = 0; card && depth < 9 && card !== header.parentElement; depth++, card = card.parentElement) {
+      if (card.querySelectorAll('.FeedProseMirror').length !== 1) break;
+      const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].find(a =>
+        !reply.contains(a) && a.origin === 'https://substack.com' && notePath.test(a.pathname));
+      if (!link || !card.querySelector('button[aria-label*="Like"]')) continue;
+      if (!seen.has(link.pathname)) {
+        const text = (reply as HTMLElement).innerText.trim();
+        if (text) rows.push({kind: 'reply', ...byline(card), text: text.length > 900 ? text.slice(0, 900) + '…' : text,
+          target: link.pathname});
+        seen.add(link.pathname);
+      }
+      break;
+    }
+    if (seen.size > 40) break;
+  }
+}
+
 function extract(doc: Document) {
   const path = doc.location.pathname;
   const data = { path, rows: [] as object[], overflow: false, empty: '' };
   if (!owner(doc)) return '';
   const body = doc.querySelector('article .available-content .body.markup');
-  if (body && /^\/(home|inbox)\/post\//.test(path)) {
+  if (notePath.test(path)) {
+    discussion(doc, path, data.rows);
+    data.overflow = true;
+  } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
     articleRows(body, data.rows);
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
@@ -124,15 +169,17 @@ function extract(doc: Document) {
       if (!/^[cp]-\d+$/.test(key) || seen.has(key)) continue;
       seen.add(key);
       const post = key.startsWith('p-');
-      const link = item.querySelector<HTMLAnchorElement>('a[href*="/note/"]');
+      const link = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].find(a =>
+        a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.endsWith('/' + key));
       const target = post ? '/home/post/' + key : link?.pathname;
-      if (!target || (!post && !/^\/@[\w.-]+\/note\/c-\d+$/.test(target))) continue;
-      const author = [...item.querySelectorAll('a[href^="/@"]')].find(a => a.textContent?.trim())?.textContent?.trim();
+      if (!target) continue;
+      const attribution = byline(item);
+      const author = attribution.author;
       const preview = item.querySelector<HTMLElement>('a[href*="/p/"]');
-      const card = post && preview ? preview : item;
+      const card = post ? preview || item : item.querySelector<HTMLElement>('.FeedProseMirror') || item;
       const lines = (card.innerText || card.textContent || '').split('\n').map(s => s.trim())
         .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s)) || [];
-      if (lines.length) data.rows.push({...artwork(preview || item), kind: post ? 'post' : 'note', author: author || '', target, text: lines.join('\n').slice(0,600)});
+      if (lines.length) data.rows.push({...artwork(preview || item), kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= 24) break;
     }
   }

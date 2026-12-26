@@ -45,7 +45,7 @@ public final class MainActivity extends ComponentActivity {
     private String path = "/", previous = "/", epoch;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            navigate(path.startsWith("/home/post/") ? previous : "/");
+            navigate(isDetail(path) ? previous : "/");
         }
     };
 
@@ -70,7 +70,7 @@ public final class MainActivity extends ComponentActivity {
             path = saved.getString("route", "/");
             previous = saved.getString("previous", "/");
             back.setEnabled(!path.equals("/"));
-            reader.restorePosition(saved, path.startsWith("/home/post/") ? previous : path);
+            reader.restorePosition(saved, isDetail(path) ? previous : path);
             reader.destination(path);
             dirty = true;
         }
@@ -154,9 +154,13 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    static boolean isDetail(String route) {
+        return route.startsWith("/home/post/") || route.matches("/(?:@[-a-zA-Z0-9_.]+|profile/[0-9]+-[-a-zA-Z0-9_]+)/note/c-[0-9]+");
+    }
+
     void navigate(String target) {
         recoveryAttempts = 0;
-        if (target.startsWith("/home/post/")) previous = path;
+        if (isDetail(target)) previous = path;
         path = target;
         back.setEnabled(!path.equals("/"));
         read(true);
