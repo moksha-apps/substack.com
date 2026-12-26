@@ -109,12 +109,17 @@ public final class MainActivity extends ComponentActivity {
             website = site.getVisible();
             visit = null;
             invalidate();
-            if (!website) read(true);
+            if (!website) reload();
         } else if (signal instanceof SessionSignal.Account account) {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
                 invalidate();
-                reader.message("Check your sign-in", true);
-                recoverRoute(generation);
+                // A document transition retires the old proof. Reloading here can
+                // repeatedly interrupt the replacement document before it settles.
+                long ticket = generation;
+                reader.message("Checking your account…", false);
+                if (++recoveryAttempts <= 2) {
+                    handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
+                } else reader.message("Check your sign-in", true);
             }
             epoch = account.getVerified() ? account.getEpoch() : null;
         }
@@ -253,7 +258,6 @@ public final class MainActivity extends ComponentActivity {
                     else {
                         path = actual;
                         dirty = false;
-                        recoveryAttempts = 0;
                         reader.show(page);
                     }
                 }, main);

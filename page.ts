@@ -108,10 +108,12 @@ function discussion(doc: Document, path: string, rows: object[]) {
   const header = [...doc.querySelectorAll('[class*="permalinkHeader-"]')].find(el =>
     [...el.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].some(a =>
       a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.split("/").pop() === path.split("/").pop()));
-  const body = header?.querySelector('.FeedProseMirror');
-  if (!header || !body || !header.parentElement) return;
+  if (!header || !header.parentElement) return;
+  const body = header.querySelector('.FeedProseMirror, [class*="feedCommentBody-"]');
+  const image = artwork(header);
+  if (!body && !image.src && !header.querySelector('video,iframe,audio')) return;
   rows.push({ kind: 'byline', ...byline(header, path) });
-  for (const block of body.children) {
+  for (const block of body?.children ?? []) {
     if (block.matches('ul,ol')) {
       let n = Number(block.getAttribute('start')) || 1;
       for (const li of block.children) rows.push(readBlock(li, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
@@ -120,8 +122,9 @@ function discussion(doc: Document, path: string, rows: object[]) {
       if (row.text) rows.push(row);
     }
   }
-  const image = artwork(header);
-  if (image.src) rows.push({ kind: 'embed', ...image, text: 'View on Substack' });
+  if (image.src || header.querySelector('video,iframe,audio')) {
+    rows.push({ kind: 'embed', ...image, text: 'View media on Substack' });
+  }
   rows.push({ kind: 'actions' });
   const seen = new Set([path]);
   for (const reply of header.parentElement.querySelectorAll('.FeedProseMirror')) {
