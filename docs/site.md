@@ -1,0 +1,44 @@
+# Substack website field guide
+
+Problem ID: substack-android
+
+Problem: Build a Substack Android client on Moksha
+
+Spirit animal: 🐦 Bird
+
+These are signed-in T3 browser observations from December 2026. Paths are patterns. Do not save account handles, message bodies or tracking parameters as fixtures. A visible control establishes its availability in this account. It does not establish successful submission.
+
+## Finding a story
+
+At 590 CSS pixels Home has Search, a profile button, a plus button and a feed selector. The bottom bar links Home, Subscriptions, Podcasts, Chat and Activity. The avatar opens a dialog with Settings, Support, Sign out, Get the app and policy links. At 1380 pixels a rail also exposes Explore, Create, profile and More. Global search and recommendations occupy a separate column. A reader that scans every link will mix recommendations into the feed.
+
+For you opens a chooser with Following. A Note can contain text, media and a linked article with a different author. The byline opens a profile. The timestamp can link to /@handle/note/id. A preview instead opens a publication post. Do not substitute the first author link for either destination. Some timestamps lack a usable path. Treat those rows as unresolved. A Save button can belong to the embedded article. Hide note is a separate single action.
+
+* The action row has Like, Comment, Restack and Share. Restack opens Restack, Restack with a note and View restacks. Opening the menu does not repost.
+* Share offers Copy link, Send as message, Share to Notes, Facebook, Bluesky, X and Embed note. The overflow offers Copy link, Follow, Save, Save as image, Scan for AI text, Hide note, Mute, Block and Report. Keep moderation separate from reading.
+* People to follow includes See all, dismiss and Follow. The right column has separate recommendation dismissal. Following a person and subscribing to a publication are separate decisions.
+* The timestamp detail retained Note actions. Check reply eligibility and the parent before composing. Do not count a closed editor as proof of a reply.
+
+## Library, search and discovery
+
+Subscriptions at /inbox has All, Listen, Paid, Saved and History. /inbox/saved preserved that navigation. An empty library needs a site empty marker. Missing rows during hydration are inconclusive. Podcasts at /inbox/podcasts has For You, Latest, Saved, History, See all, Play and per-item options. Its Saved view has a different context. Playback continuity, background controls and queue behavior remain unverified.
+
+Explore at /explore includes New Bestsellers and topics such as science, culture, technology and fiction. A query at /search/<encoded query> showed Top, Posts, Publications and People. Top included Note controls. Cancel a previous query when editing. Scope pagination to query and result type.
+
+The signed-in profile offered Edit profile, an overflow, search, Posts, Replies, Likes and Create a note. A reads link used /@handle/reads. Other profiles can have different relationship controls. Follower lists, private reads, subscription management and recommendation editing need separate checks.
+
+## Publication and article
+
+A sampled publication used its own Substack subdomain. Its archive exposed Home, Notes, Archive, About, Search and Subscribe. Cards had individual comment counts, including zero. Preserve the publication host and path together. A custom domain needs its own trust decision.
+
+A linked /p/<slug> rendered article.typography.newsletter-post.post containing .available-content and .body.markup. All three matched the same 54 paragraphs. Read one body exactly once. Keep the header and discussion separate. The article exposed counted Like and View comments buttons, Share, Likes, Restacks, Comments and Restacks tabs and individual comment likes. A count is not the viewer's reaction state.
+
+Preserve paragraph order, inline emphasis, links, headings, lists, quotes, code, figures, captions and embeds. Never infer a complete article from a preview. Stop at access prompts. Check a paid account independently on the publication host. Cross-origin access, custom domains, audio narration, video fullscreen, nested replies and paywall variants need device evidence.
+
+## Conversations, writing and settings
+
+Chat at /chat has Search chats, New message, Collapse inbox, All, Direct, Subscriber Chats and Unread. Send message appears in the initial view. Verify the selected recipient or publication, membership and thread before sending. Do not infer delivery from clearing the input. Activity at /activity has All, Replies and Restacks. Check unread changes upon opening before promising read-state controls.
+
+Create offered Note, Article, Video and Podcast. Create a note on the profile opened an editor with a prompt, Drafts, draft search, emoji, poll, scheduling, more options, Cancel and Post. Keep draft selection separate from a new Note. Check attachment processing, audience, scheduling timezone and discard warnings before publishing. The observed settings offered Start a Substack. A publication dashboard, approval roles, distribution, previews, paid settings and final publication have not been verified.
+
+Settings at /settings offered profile editing, phone setup, publication setup, Light, Dark and Auto, explicit content filtering, video autoplay, management controls, email disablement and destructive actions for notes and the account. Native appearance should remain independent. Stop before changing recovery, credentials, paid plans or deleting data. No public posts, messages, transactions or destructive confirmations were sent during this survey.

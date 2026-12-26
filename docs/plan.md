@@ -1,0 +1,17 @@
+# Substack Android implementation plan
+
+Problem ID: substack-android
+
+Problem: Build a Substack Android client on Moksha
+
+Spirit animal: 🐦 Bird
+
+Use Kotlin Compose and the embedded Moksha renderer. See [observations and gaps](site.md). The first outcome is opening a real story and returning to the same place in the feed. Track each journey as native, site-assisted, blocked or verified. Keep site-assisted paths visible until native replacements pass.
+
+1. Build the generated Kotlin starter unchanged. Replace the demo with a mounted site, account gate and account chooser. Generate a random persistent browser profile per slot. Keep credentials on the visible site. Check proof against the actual current profile link on desktop or another independently validated identity signal. Fail closed on missing identity. Flush after login. Hide rows and stop private work on background, site visits, owner loss or profile switch. Invalidate outstanding reads before closing a session. Verify again after every return.
+2. Build a native Home with keyed lazy rows, compact sans bylines and serif story titles. Omit absent artwork. A text-first row keeps a long title readable without an empty image slot. Route Note timestamps, author links and publication previews separately. Use bounded account-bound observations, memory only, and independent loading, failure and empty screens. Preserve scroll position for Back. Make site controls reachable for missing data.
+3. Prove article access on the current origin before projecting content. Use the visible site for other hosts and unavailable formats. Build a single reading column, adjustable type and line spacing, semantic rich blocks, bounded image decoding, anchored restoration and accessible links. Keep incomplete content labeled. Compare Light, Dark and moksha-light-theme with cream paper, maroon ink, orange actions and yellow selection. Check large fonts, rotation, system Back and long content.
+4. Add inbox filters, saved/history, search and Explore. Follow profile, publication, recommendations and relationship links. Verify empty states and rapid query replacement. Add article discussion and Notes. Bind each native write to current owner, item and revision. Require independent evidence, preserve uncertain receipts and never retry automatically. Keep payments and sensitive settings site-controlled.
+5. Add activity, direct and subscriber conversations, episode lists, audio and video. Verify recipient changes, reconnect, read state, seeking, interruption and owner changes. Keep a visible site player until the binding supports a verified source. Add draft recovery, Note and long-form editors, media selection, preview, scheduling and audience review. Require an explicit final action. Respect role and entitlement limits.
+6. Run manifest preparation, type checking, applet checks and the default Dev build. Use one assigned emulator. Compare repeated cold and warm feed to article to Back journeys with identical content. Record time to live text and frame timing separately. Exercise login, expired proof, A to B to A with delayed rows and media, offline recovery and each action above. Record unverified account or publisher requirements. Fix defects and repeat each failing journey.
+7. Request read-only Opus code review. Astra verifies and resolves findings. Have Astra check reusable kit guidance and any platform changes. Publish only verified work to approved branches. Do not declare parity based on a website fallback.
