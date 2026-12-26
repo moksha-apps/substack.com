@@ -58,3 +58,17 @@ The active rail destination can lose its href. Explore had no link to /explore a
 Home and the Top search view used data-entity-key with p- followed by digits for a post and c- followed by digits for a Note. A c- record containing a publication preview remains a Note. Explore also exposed entity cards, search suggestions and a rising bestseller link. Search People and Publications need distinct card readers. A list of entities alone does not cover those tabs.
 
 Podcast artwork linked to /home/post/p-<id>. Some artwork links contained only a short duration. Look for the title on an enclosing card without crossing into another episode. Show and collection links used /inbox/podcasts/show/<id> and /inbox/podcasts/see-all/<collection>. The observed Saved screen said “You’re all caught up.” Activity said “You don’t have any activity yet.” An empty inbox without either signal should keep a website exit.
+
+## Note discussion and filter routes
+
+The desktop Home feed stayed mounted behind an open Note. The same timestamp appeared twice. The detail header had a class beginning with permalinkHeader and a FeedProseMirror body. The hash suffix on a class can change. Match the selected Note path in that header before reading replies from its parent. The sample held one original and 37 other text bodies. A separate list of keyed feed cards still existed behind the discussion.
+
+The original timestamp used /@handle/note/c-<id>. Replies used /profile/<id>-<slug>/note/c-<id>. The profile anchor and the timestamp identify different destinations. A link inside the reply body can quote another Note. Skip it when locating the reply itself. The restacks count led to /note/c-<id>/restacks. The Like control had no aria-pressed value in this sample. Neither its presence nor a count establishes whether the reader liked the Note. No write was attempted.
+
+Inbox buttons changed the route. All used /inbox, Listen used /inbox/media, Paid used /inbox/paid, Saved used /inbox/saved and History used /inbox/history. Listen and the podcast collection are separate destinations. Opening a collection does not establish playback.
+
+Search kept the query in the path. Posts set searching=all_posts and exposed 12 links of the form /home/post/p-<id> without keyed feed cards in one sample. People used searching=profile, Publications used searching=publication and Podcasts used searching=podcast. The right column contained other Follow controls even after switching categories. A global scan of those controls would include recommendations. Check the selected result column and the current query parameter before accepting rows.
+
+## Email confirmation on Android
+
+The signed-out home page offered a password form inside a modal. Submitting the configured account details led to an email challenge with a focused code field. The text also mentioned a magic link. Keep the form open during verification. Reinstalling an APK can interrupt the challenge. Do not record its contents, use browser state from another client or infer a session from the completed password step.
