@@ -47,6 +47,9 @@ final class Reader {
     private int position, offset;
     private String listPath = "";
     private int articlePosition, articleOffset;
+    private int spacing;
+    private static final float[] LEADING = {1.15f, 1.32f, 1.5f};
+    private static final String[] SPACING = {"Compact", "Regular", "Relaxed"};
 
     void savePosition(Bundle out) {
         capturePosition();
@@ -74,6 +77,7 @@ final class Reader {
         prefs = settings;
         slot = prefs.getInt("slot", 1);
         size = prefs.getInt("size", 19);
+        spacing = prefs.getInt("spacing", 1);
         screen = column();
         header = bar();
         content = new FrameLayout(app);
@@ -301,6 +305,14 @@ final class Reader {
     private View paragraph(JSONObject row, View convert) {
         String kind = row.optString("kind");
         String value = row.optString("text");
+        if (kind.equals("hr")) {
+            LinearLayout rule = column();
+            rule.setPadding(dp(70), dp(18), dp(70), dp(18));
+            View line = new View(app);
+            line.setBackgroundColor(muted);
+            rule.addView(line, -1, dp(1));
+            return rule;
+        }
         if (kind.equals("embed")) {
             LinearLayout media = column();
             media.setPadding(dp(20), dp(8), dp(20), dp(8));
@@ -313,7 +325,17 @@ final class Reader {
         label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
         label.setTypeface(Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
         label.setTextColor(kind.equals("blockquote") ? muted : ink);
-        label.setLineSpacing(0, heading ? 1.1f : 1.32f);
+        label.setLineSpacing(0, heading ? 1.1f : LEADING[spacing]);
+        boolean caption = kind.equals("figcaption");
+        boolean code = kind.equals("pre");
+        label.setGravity(caption ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+        label.setBackgroundColor(code ? surface : Color.TRANSPARENT);
+        ViewCompat.setAccessibilityHeading(label, heading);
+        if (code || caption) {
+            label.setTypeface(code ? Typeface.MONOSPACE : Typeface.DEFAULT);
+            label.setTextSize(Math.max(14, size - 3));
+            if (caption) label.setTextColor(muted);
+        }
         int x = dp(kind.equals("blockquote") ? 36 : 21);
         label.setPadding(x, dp(8), x, dp(8));
         label.setTextIsSelectable(true);
@@ -356,11 +378,21 @@ final class Reader {
     }
 
     private void appearance() {
-        String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text"};
+        String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
+            "Line spacing · " + SPACING[spacing]};
         new AlertDialog.Builder(app).setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
             if (i < 3) {
                 prefs.edit().putString("theme", THEMES[i]).apply();
                 palette(THEMES[i]);
+            } else if (i == 5) {
+                new AlertDialog.Builder(app).setTitle("Line spacing")
+                    .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
+                        spacing = choice;
+                        prefs.edit().putInt("spacing", spacing).apply();
+                        picker.dismiss();
+                        if (page != null) show(page);
+                    }).show();
+                return;
             } else {
                 size = Math.max(15, Math.min(31, size + (i == 3 ? -2 : 2)));
                 prefs.edit().putInt("size", size).apply();

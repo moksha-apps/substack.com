@@ -60,6 +60,16 @@ function articleRows(body: Element, rows: object[]) {
     if (block.matches('script,style,[hidden]')) continue;
     if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
         block.querySelector('.paywall,.paywall-jump,[data-testid="paywall"]')) break;
+    if (block.matches('hr')) {
+      rows.push({ kind: 'hr' });
+      continue;
+    }
+    if (block.matches('figure') && block.querySelector('img') && !block.querySelector('video,audio,iframe')) {
+      const caption = block.querySelector('figcaption');
+      rows.push({kind: 'embed', ...artwork(block), text: 'View original on Substack'});
+      if (caption) rows.push(readBlock(caption, 'figcaption'));
+      continue;
+    }
     if (block.matches('ul,ol')) {
       let n = Number(block.getAttribute('start')) || 1;
       for (const item of block.children) rows.push(readBlock(item, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
