@@ -271,7 +271,7 @@ final class Reader {
         shape.setCornerRadius(dp(14));
         login.setBackground(shape);
         login.setTextColor(paper);
-        if (!confirmed) box.addView(login);
+        if (!confirmed && retry) box.addView(login);
         box.addView(button("Open website", () -> app.site(null)));
         if (retry) box.addView(button("Reload", app::reload));
         ScrollView scroll = new ScrollView(app);

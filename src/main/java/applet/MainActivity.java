@@ -40,7 +40,8 @@ public final class MainActivity extends ComponentActivity {
     private LinearLayout player;
     private String observedScope;
     private boolean controlling;
-    private String queuedControl;
+    private final java.util.ArrayDeque<String> queuedControls = new java.util.ArrayDeque<>();
+    private int statusFailures;
     private final Runnable refreshPlayer = () -> mediaCommand("status");
     private static final Codec<String> JSON = new Codec<>() {
         public String encode(String value) { return value; }
@@ -53,7 +54,8 @@ public final class MainActivity extends ComponentActivity {
     private boolean started, website, disconnected;
     private long generation, delivery;
     private boolean dirty, switching;
-    private int recoveryAttempts;
+    private int recoveryAttempts, proofAttempts;
+    private long stableTicket = -1;
     private int slot;
     private String path = "/", previous = "/", epoch;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
@@ -133,7 +135,7 @@ public final class MainActivity extends ComponentActivity {
                 // repeatedly interrupt the replacement document before it settles.
                 long ticket = generation;
                 reader.message("Checking your account…", false);
-                if (++recoveryAttempts <= 2) {
+                if (++proofAttempts <= 2) {
                     handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
                 } else reader.message("Check your sign-in", true);
             }
@@ -190,7 +192,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void navigate(String target) {
-        recoveryAttempts = 0;
+        proofAttempts = recoveryAttempts = 0;
         if (isDetail(target)) previous = path;
         path = target;
         back.setEnabled(!path.equals("/"));
@@ -198,7 +200,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void back() { back.handleOnBackPressed(); }
-    void reload() { recoveryAttempts = 0; read(true); }
+    void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 
     private void read(boolean load) {
         if (!started || website || switching || session == null) return;
@@ -221,7 +223,7 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
                 if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-                else reader.message("Sign in to read your feed", true);
+                else reader.message("Couldn’t confirm your account", true);
                 return;
             }
             session.flushProfile();
@@ -278,6 +280,13 @@ public final class MainActivity extends ComponentActivity {
                         path = actual;
                         dirty = false;
                         reader.show(page);
+                        if (reader.hasRows() && stableTicket != ticket) {
+                            stableTicket = ticket;
+                            handler.postDelayed(() -> {
+                                if (current(ticket) && reader.hasRows() && owner.equals(observedScope))
+                                    proofAttempts = recoveryAttempts = 0;
+                            }, 4000);
+                        }
                     }
                 }, main);
             }, main);
@@ -315,7 +324,11 @@ public final class MainActivity extends ComponentActivity {
     void mediaCommand(String operation) {
         if (player == null || !current(generation)) return;
         if (controlling) {
-            if (!operation.equals("status")) queuedControl = operation;
+            if (operation.equals("pause")) {
+                if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
+            } else if (!operation.equals("status") && queuedControls.size() < 12) {
+                queuedControls.addLast(operation);
+            }
             return;
         }
         LinearLayout strip = player;
@@ -333,16 +346,18 @@ public final class MainActivity extends ComponentActivity {
                 if (!current(ticket) || player != strip) return;
                 controlling = false;
                 if (error != null || state == null) {
-                    stopMedia();
-                    site(null);
-                    return;
+                    if (!operation.equals("status") || ++statusFailures >= 3) {
+                        stopMedia();
+                        android.widget.Toast.makeText(this, "Player unavailable. Open the original on Substack.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                } else {
+                    statusFailures = 0;
+                    reader.playerState(strip, state);
                 }
-                reader.playerState(strip, state);
-                if (queuedControl != null) {
-                    String next = queuedControl;
-                    queuedControl = null;
-                    mediaCommand(next);
-                } else handler.postDelayed(refreshPlayer, 1200);
+                if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
+                else handler.postDelayed(refreshPlayer, 1200);
             }, main);
         }, main);
     }
@@ -352,7 +367,8 @@ public final class MainActivity extends ComponentActivity {
         handler.removeCallbacks(refreshPlayer);
         root.removeView(player);
         player = null;
-        queuedControl = null;
+        queuedControls.clear();
+        statusFailures = 0;
         controlling = false;
         if (session != null) {
             control("pause");
