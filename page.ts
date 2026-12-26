@@ -153,9 +153,14 @@ function extract(doc: Document) {
   if (pathname.startsWith('/search/') && filter && filter !== 'all_posts') return '';
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts ? pathname + '?searching=all_posts' : pathname;
-  const data = { path, rows: [] as object[], overflow: false, empty: '' };
+  const data = { path, rows: [] as object[], overflow: false, empty: '', media: '' };
   if (!owner(doc)) return '';
   const body = doc.querySelector('article .available-content .body.markup');
+  const media = doc.querySelectorAll('article video,article audio');
+  if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
+    data.media = media[0].tagName === 'VIDEO' ? 'Video' : 'Audio';
+    data.rows.push({kind: 'player', text: data.media});
+  }
   if (notePath.test(path)) {
     discussion(doc, path, data.rows);
     data.overflow = true;
@@ -238,6 +243,29 @@ function sections(raw: string) {
 }
 
 startAgent(definePageModule({
+  start(page) {
+    page.net.holdMedia(true);
+  },
+  controls: {
+    playback(args: {route: string; operation: string}, doc: Document) {
+      const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
+      if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
+      const player = candidates[0];
+      if (args.operation === 'pause') player.pause();
+      else {
+        if (!owner(doc)) return null;
+        switch (args.operation) {
+          case 'rewind': player.currentTime = Math.max(0, player.currentTime - 15); break;
+          case 'forward':
+            if (Number.isFinite(player.duration)) player.currentTime = Math.min(player.duration, player.currentTime + 15);
+            break;
+          case 'status': break;
+          default: return null;
+        }
+      }
+      return { paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+    },
+  },
   readers: {
     owner: value(owner),
     reading: feed({

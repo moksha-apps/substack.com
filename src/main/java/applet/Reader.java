@@ -376,10 +376,10 @@ final class Reader {
         body.setPadding(0, dp(8), 0, dp(10));
         box.addView(body);
         addArtwork(box, row);
-        box.addView(text(post ? "Read article" : episode ? "Listen on Substack" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        box.addView(text(post ? "Read article" : episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
         box.setOnClickListener(v -> {
             String target = row.optString("target");
-            if (post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
+            if (episode || post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
         });
         return box;
     }
@@ -412,6 +412,7 @@ final class Reader {
     private View paragraph(JSONObject row, View convert) {
         String kind = row.optString("kind");
         String value = row.optString("text");
+        if (kind.equals("player")) return button("Open " + value.toLowerCase(java.util.Locale.ROOT), app::playMedia);
         if (kind.equals("reply")) return card(row, convert);
         if (kind.equals("byline") || kind.equals("actions")) {
             LinearLayout box = column();
@@ -488,6 +489,32 @@ final class Reader {
             : android.text.method.ArrowKeyMovementMethod.getInstance());
         label.setText(styled);
         return label;
+    }
+
+    LinearLayout playerBar() {
+        LinearLayout strip = bar();
+        strip.setBackgroundColor(paper);
+        strip.addView(button("Done", app::stopMedia));
+        strip.addView(button("−15s", () -> app.mediaCommand("rewind")));
+        strip.addView(button("Tap player", () -> app.mediaCommand("status")));
+        strip.addView(button("+15s", () -> app.mediaCommand("forward")));
+        strip.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
+        strip.setOnApplyWindowInsetsListener((v, insets) -> {
+            v.setPadding(dp(6), dp(4), dp(6), dp(4) + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        return strip;
+    }
+
+    void playerState(LinearLayout strip, JSONObject state) {
+        Button play = (Button) strip.getChildAt(2);
+        boolean paused = state.optBoolean("paused", true);
+        play.setText(paused ? "Tap player" : "Pause");
+        play.setEnabled(!paused);
+        play.setOnClickListener(v -> app.mediaCommand("pause"));
+        int seconds = state.optInt("elapsed");
+        TextView time = (TextView) strip.getChildAt(4);
+        time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
     }
 
     private void menu() {

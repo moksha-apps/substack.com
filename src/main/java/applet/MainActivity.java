@@ -6,6 +6,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.view.Gravity;
+import computer.nirvana.moksha.client.Codec;
+import computer.nirvana.moksha.runtime.PagePlace;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import computer.nirvana.moksha.client.SessionSignal;
@@ -33,6 +37,15 @@ public final class MainActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private FrameLayout root;
     private Reader reader;
+    private LinearLayout player;
+    private String observedScope;
+    private boolean controlling;
+    private String queuedControl;
+    private final Runnable refreshPlayer = () -> mediaCommand("status");
+    private static final Codec<String> JSON = new Codec<>() {
+        public String encode(String value) { return value; }
+        public String decode(String value) { return value; }
+    };
     private Session session;
     private Closeable signals;
     private Subscription subscription;
@@ -45,6 +58,7 @@ public final class MainActivity extends ComponentActivity {
     private String path = "/", previous = "/", epoch;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
+            if (player != null) { stopMedia(); return; }
             navigate(isDetail(path) ? previous : path.startsWith("/inbox/") ? "/inbox" : "/");
         }
     };
@@ -126,6 +140,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void invalidate() {
+        stopMedia();
+        observedScope = null;
         generation++;
         epoch = null;
         if (subscription != null) subscription.close();
@@ -256,6 +272,7 @@ public final class MainActivity extends ComponentActivity {
                     if (!current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
+                        observedScope = owner;
                         path = actual;
                         dirty = false;
                         reader.show(page);
@@ -270,6 +287,75 @@ public final class MainActivity extends ComponentActivity {
         handler.postDelayed(() -> {
             if (current(ticket) && !reader.hasRows()) reader.message("No readable items yet", true, true);
         }, 8000);
+    }
+
+    void playMedia() {
+        if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
+        long ticket = generation;
+        LinearLayout strip = reader.playerBar();
+        player = strip;
+        session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
+            if (!current(ticket) || player != strip) return;
+            if (error != null || !placed) { stopMedia(); site(null); return; }
+            root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            mediaCommand("status");
+        }, main);
+    }
+
+    private CompletableFuture<JSONObject> control(String operation) {
+        String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation) + "}";
+        return session.control("main", "playback", args, JSON, value -> {
+            try { return new JSONObject(value); }
+            catch (Exception invalid) { throw new IllegalArgumentException(); }
+        });
+    }
+
+    void mediaCommand(String operation) {
+        if (player == null || !current(generation)) return;
+        if (controlling) {
+            if (!operation.equals("status")) queuedControl = operation;
+            return;
+        }
+        LinearLayout strip = player;
+        long ticket = generation;
+        controlling = true;
+        handler.removeCallbacks(refreshPlayer);
+        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
+            if (!current(ticket) || player != strip) return;
+            if (failure != null || scope.isEmpty() || !scope.get().equals(observedScope)) {
+                stopMedia();
+                fail(ticket);
+                return;
+            }
+            control(operation).whenCompleteAsync((state, error) -> {
+                if (!current(ticket) || player != strip) return;
+                controlling = false;
+                if (error != null || state == null) {
+                    stopMedia();
+                    site(null);
+                    return;
+                }
+                reader.playerState(strip, state);
+                if (queuedControl != null) {
+                    String next = queuedControl;
+                    queuedControl = null;
+                    mediaCommand(next);
+                } else handler.postDelayed(refreshPlayer, 1200);
+            }, main);
+        }, main);
+    }
+
+    void stopMedia() {
+        if (player == null) return;
+        handler.removeCallbacks(refreshPlayer);
+        root.removeView(player);
+        player = null;
+        queuedControl = null;
+        controlling = false;
+        if (session != null) {
+            control("pause");
+            session.place("main", PagePlace.COVERED);
+        }
     }
 
     void site(String target) {
