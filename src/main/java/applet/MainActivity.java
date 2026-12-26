@@ -127,6 +127,7 @@ public final class MainActivity extends ComponentActivity {
         if (visit != null) visit.cancel(false);
         visit = null;
         reader.clear();
+        reader.artwork.clear();
     }
 
     private boolean current(long ticket) {
@@ -296,6 +297,7 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onDestroy() {
         close();
         handler.removeCallbacksAndMessages(null);
+        reader.artwork.close();
         worker.shutdownNow();
         super.onDestroy();
     }

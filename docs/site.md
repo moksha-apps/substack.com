@@ -50,3 +50,11 @@ At 412 CSS pixels Plus opened the Note composer directly. The avatar image used 
 Create then Article opened /publish/post/<id> on a publication host. A blank editor already reported Saved. Opening an editor may create a draft. Exit left it alone. The toolbar offered Undo, Redo, Style, Bold, Italic, Strikethrough, Code, color, highlight, superscript and subscript, link, image, audio, video, quote, both list types, button, template and more. The header has Preview and Continue. There are title, subtitle, author and body areas, email header and footer, history, info and settings. No publication confirmation was attempted.
 
 For the free sample the website's own progress request identified the numeric post. Both /home/post/p-<id> and /inbox/post/<id> on the main host rendered the same 54 body paragraphs as the publication. The inbox route also showed Saved. This proves one public article. Check the identity rail independently on both routes. Podcast cards linked to the first pattern. Never assume a Note ID is a post ID.
+
+## Route checks at 1280 CSS pixels
+
+The active rail destination can lose its href. Explore had no link to /explore and Activity had no link to /activity. The surrounding rail still had a single labeled profile link and other known navigation destinations. Never use the first profile in the document. The article overlay can put another set of controls ahead of the rail.
+
+Home and the Top search view used data-entity-key with p- followed by digits for a post and c- followed by digits for a Note. A c- record containing a publication preview remains a Note. Explore also exposed entity cards, search suggestions and a rising bestseller link. Search People and Publications need distinct card readers. A list of entities alone does not cover those tabs.
+
+Podcast artwork linked to /home/post/p-<id>. Some artwork links contained only a short duration. Look for the title on an enclosing card without crossing into another episode. Show and collection links used /inbox/podcasts/show/<id> and /inbox/podcasts/see-all/<collection>. The observed Saved screen said “You’re all caught up.” Activity said “You don’t have any activity yet.” An empty inbox without either signal should keep a website exit.

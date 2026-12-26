@@ -31,6 +31,7 @@ final class Reader {
     private static final String[] THEMES = {"Light", "Dark", "moksha-light-theme"};
     private static final String[] SECTIONS = {"Subscriptions", "Saved", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
     private static final String[] PATHS = {"/inbox", "/inbox/saved", "/inbox/podcasts", "/explore", "/chat", "/activity", "/settings"};
+    final Artwork artwork = new Artwork();
     private final MainActivity app;
     private final SharedPreferences prefs;
     final LinearLayout screen;
@@ -39,7 +40,7 @@ final class Reader {
     private final int slot;
     private int ink, muted, accent, surface, size;
     int paper;
-    private boolean article;
+    private boolean article, confirmed;
     private JSONObject page;
     private ListView list;
     private int position, offset;
@@ -149,7 +150,7 @@ final class Reader {
         String[] paths = {"/", "/inbox", "/chat", "/activity"};
         for (int i = 0; i < names.length; i++) {
             String route = paths[i];
-            Button b = button(names[i], () -> { if (route.equals("/")) app.navigate(route); else app.site(route); });
+            Button b = button(names[i], () -> { if (route.equals("/chat")) app.site(route); else app.navigate(route); });
             b.setPadding(0, dp(8), 0, dp(8));
             footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
@@ -171,10 +172,11 @@ final class Reader {
         if (list != null) list.setAdapter(null);
         list = null;
         page = null;
+        confirmed = false;
         content.removeAllViews();
     }
 
-    boolean hasRows() { return page != null; }
+    boolean hasRows() { return page != null || confirmed; }
 
     void message(String status, boolean retry) {
         clear();
@@ -192,7 +194,7 @@ final class Reader {
         shape.setCornerRadius(dp(14));
         login.setBackground(shape);
         login.setTextColor(paper);
-        box.addView(login);
+        if (status.startsWith("Sign in") || status.startsWith("Check") || status.startsWith("Opening")) box.addView(login);
         box.addView(button("Open website", () -> app.site(null)));
         if (retry) box.addView(button("Reload", app::reload));
         ScrollView scroll = new ScrollView(app);
@@ -208,7 +210,12 @@ final class Reader {
 
     void show(JSONObject data) {
         JSONArray rows = data.optJSONArray("rows");
-        if (rows == null || rows.length() == 0) { message("No readable items yet", true); return; }
+        if (rows == null || rows.length() == 0) {
+            String empty = data.optString("empty");
+            message(empty.isEmpty() ? "No readable items yet" : empty, true);
+            confirmed = !empty.isEmpty();
+            return;
+        }
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         int first = same ? list.getFirstVisiblePosition() : 0;
@@ -224,7 +231,9 @@ final class Reader {
         list.setDividerHeight(0);
         list.setCacheColorHint(Color.TRANSPARENT);
         if (!article) {
-            TextView section = text(path.equals("/") ? "For you" : "Search results", 16, accent, Typeface.DEFAULT_BOLD);
+            String name = path.equals("/") ? "For you" : "Search results";
+            for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
+            TextView section = text(name, 16, accent, Typeface.DEFAULT_BOLD);
             section.setPadding(dp(20), dp(16), dp(20), dp(12));
             list.addHeaderView(section, null, false);
         }
@@ -253,13 +262,15 @@ final class Reader {
         box.removeAllViews();
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
         boolean post = "post".equals(row.optString("kind"));
+        boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
-        box.addView(text(author.isEmpty() ? post ? "Article" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
+        box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
         TextView body = text(row.optString("text"), post ? 22 : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
         body.setLineSpacing(0, 1.2f);
         body.setPadding(0, dp(8), 0, dp(10));
         box.addView(body);
-        box.addView(text(post ? "Read article" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        addArtwork(box, row);
+        box.addView(text(post ? "Read article" : episode ? "Listen on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
         box.setOnClickListener(v -> {
             String target = row.optString("target");
             if (post) app.navigate(target); else app.site(target);
@@ -267,10 +278,31 @@ final class Reader {
         return box;
     }
 
+    private void addArtwork(LinearLayout box, JSONObject row) {
+        String url = row.optString("src");
+        if (url.isEmpty()) return;
+        ImageView view = new ImageView(app);
+        view.setBackgroundColor(surface);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        view.setContentDescription(row.optString("alt"));
+        double ratio = Math.max(0.35, Math.min(1.4, row.optDouble("ratio", 0.58)));
+        int width = Math.max(dp(160), screen.getWidth() - dp(40));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
+        params.bottomMargin = dp(10);
+        box.addView(view, params);
+        artwork.bind(view, url);
+    }
+
     private View paragraph(JSONObject row, View convert) {
         String kind = row.optString("kind");
         String value = row.optString("text");
-        if (kind.equals("embed")) return button(value, () -> app.site(null));
+        if (kind.equals("embed")) {
+            LinearLayout media = column();
+            media.setPadding(dp(20), dp(8), dp(20), dp(8));
+            addArtwork(media, row);
+            media.addView(button(value, () -> app.site(null)));
+            return media;
+        }
         boolean heading = kind.equals("title") || kind.equals("heading");
         TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
         label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
@@ -313,7 +345,8 @@ final class Reader {
             else if (i == 1) app.switchAccount(slot == 1 ? 2 : 1);
             else if (i == 2) app.site(null);
             else if (i == names.length - 1) DebugControls.showSettings(app);
-            else app.site(PATHS[i - 3]);
+            else if (i == 7 || i == 9) app.site(PATHS[i - 3]);
+            else app.navigate(PATHS[i - 3]);
         }).show();
     }
 
