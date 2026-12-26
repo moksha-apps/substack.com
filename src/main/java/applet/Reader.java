@@ -8,7 +8,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.text.SpannableString;
 import android.text.Spanned;
-import android.text.style.ForegroundColorSpan;
+import android.text.style.ClickableSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.BackgroundColorSpan;
+import android.text.method.LinkMovementMethod;
+import android.os.Bundle;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
 import android.view.Gravity;
@@ -40,6 +44,28 @@ final class Reader {
     private ListView list;
     private int position, offset;
     private String listPath = "";
+    private int articlePosition, articleOffset;
+
+    void savePosition(Bundle out) {
+        capturePosition();
+        out.putInt("position", position);
+        out.putInt("offset", offset);
+        out.putInt("articlePosition", articlePosition);
+        out.putInt("articleOffset", articleOffset);
+    }
+
+    void restorePosition(Bundle saved, String parent) {
+        position = saved.getInt("position");
+        offset = saved.getInt("offset");
+        articlePosition = saved.getInt("articlePosition");
+        articleOffset = saved.getInt("articleOffset");
+        listPath = parent;
+    }
+
+    void destination(String path) {
+        article = path.startsWith("/home/post/");
+        if (!article) { articlePosition = 0; articleOffset = 0; }
+    }
 
     Reader(MainActivity activity, SharedPreferences settings) {
         app = activity;
@@ -129,11 +155,19 @@ final class Reader {
         }
     }
 
-    void clear() {
-        if (list != null && !article && list.getChildCount() > 0) {
+    private void capturePosition() {
+        if (list == null || list.getChildCount() == 0) return;
+        if (article) {
+            articlePosition = list.getFirstVisiblePosition();
+            articleOffset = list.getChildAt(0).getTop();
+        } else {
             position = list.getFirstVisiblePosition();
             offset = list.getChildAt(0).getTop();
         }
+    }
+
+    void clear() {
+        capturePosition();
         if (list != null) list.setAdapter(null);
         list = null;
         page = null;
@@ -182,6 +216,7 @@ final class Reader {
         clear();
         page = data;
         article = path.startsWith("/home/post/");
+        if (article && !same) { first = articlePosition; top = articleOffset; }
         if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
         if (!article) listPath = path;
         bars();
@@ -192,6 +227,11 @@ final class Reader {
             TextView section = text(path.equals("/") ? "For you" : "Search results", 16, accent, Typeface.DEFAULT_BOLD);
             section.setPadding(dp(20), dp(16), dp(20), dp(12));
             list.addHeaderView(section, null, false);
+        }
+        if (article) {
+            TextView notice = text("Available text · Open Substack for the original and access options", 13, muted, Typeface.DEFAULT);
+            notice.setPadding(dp(20), dp(12), dp(20), dp(12));
+            list.addHeaderView(notice, null, false);
         }
         list.addFooterView(button(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack",
             () -> app.site(null)), null, false);
@@ -244,17 +284,22 @@ final class Reader {
         JSONArray rich = row.optJSONArray("rich");
         for (int i = 0; rich != null && i < rich.length(); i++) {
             JSONArray span = rich.optJSONArray(i);
-            String token = span.optString(1);
-            int start = value.indexOf(token);
-            if (start < 0 || token.isEmpty()) continue;
+            int start = span.optInt(1, -1), end = span.optInt(2, -1);
+            if (start < 0 || end > value.length() || end <= start) continue;
             Object style = switch (span.optString(0)) {
-                case "A" -> new ForegroundColorSpan(accent);
+                case "A" -> new ClickableSpan() {
+                    @Override public void onClick(View view) { app.link(span.optString(3)); }
+                };
+                case "DEL", "S" -> new StrikethroughSpan();
+                case "MARK" -> new BackgroundColorSpan(surface);
                 case "CODE" -> new TypefaceSpan("monospace");
                 case "EM", "I" -> new StyleSpan(Typeface.ITALIC);
                 default -> new StyleSpan(Typeface.BOLD);
             };
-            styled.setSpan(style, start, start + token.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(style, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        label.setLinkTextColor(accent);
+        label.setMovementMethod(LinkMovementMethod.getInstance());
         label.setText(styled);
         return label;
     }

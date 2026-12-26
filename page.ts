@@ -13,25 +13,64 @@ function owner(doc: Document) {
   return null;
 }
 
+type Span = [string, number, number, string?];
+
+function readBlock(block: Element, kind: string, prefix = '') {
+  let text = prefix;
+  const rich: Span[] = [];
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) { text += node.textContent; return; }
+    if (!(node instanceof Element) || node.matches('script,style,noscript,[hidden],button,svg')) return;
+    if (node.tagName === 'BR') { text += '\n'; return; }
+    const start = text.length;
+    for (const child of node.childNodes) visit(child);
+    const end = text.length;
+    if (end > start && node.matches('b,strong,code,em,i,s,del,mark,a')) {
+      const span: Span = [node.tagName, start, end];
+      if (node instanceof HTMLAnchorElement) {
+        if (node.protocol !== 'https:' || node.href.length > 2048 || node.username || node.password) return;
+        span.push(node.href);
+      }
+      rich.push(span);
+    }
+    if (node.matches('p,li,blockquote,tr,figcaption') && !text.endsWith('\n')) text += '\n';
+    if (node.matches('td,th')) text += '\t';
+  };
+  visit(block);
+  return { kind, text: text.trimEnd(), rich };
+}
+
+function articleRows(body: Element, rows: object[]) {
+  const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
+  if (title) rows.push({ kind: 'title', text: title });
+  for (const block of body.children) {
+    if (block.matches('script,style,[hidden]')) continue;
+    if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
+        block.querySelector('.paywall,.paywall-jump,[data-testid="paywall"]')) break;
+    if (block.matches('ul,ol')) {
+      let n = Number(block.getAttribute('start')) || 1;
+      for (const item of block.children) rows.push(readBlock(item, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
+      continue;
+    }
+    const kind = /^H[1-6]$/.test(block.tagName) ? 'heading' : block.tagName.toLowerCase();
+    const row = readBlock(block, kind);
+    const media = 'img,video,audio,iframe,embed,object,canvas,table,button,form';
+    if (row.text.trim()) rows.push(row);
+    if (block.matches(media) || block.querySelector(media) || (!row.text.trim() && !block.matches('p,br,hr'))) {
+      rows.push({kind: 'embed', text: block.querySelector('img')?.alt || 'Open embedded content on Substack'});
+    }
+  }
+}
+
 function extract(doc: Document) {
   const path = doc.location.pathname;
   const data = { path, rows: [] as object[], overflow: false };
   if (!owner(doc)) return '';
   const body = doc.querySelector('article .available-content .body.markup');
   if (body && /^\/(home|inbox)\/post\//.test(path)) {
-    const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
-    if (title) data.rows.push({ kind: 'title', text: title });
-    for (const block of body.children) {
-      const text = block.textContent?.trim() || '';
-      const image = block.querySelector('img');
-      if (image || block.querySelector('video,audio,iframe') || block.matches('figure,table,pre')) {
-        data.rows.push({ kind: 'embed', text: image?.alt || text.slice(0, 120) || 'Open media on Substack' });
-      } else if (text) {
-        const kind = /^H[1-6]$/.test(block.tagName) ? 'heading' : block.tagName.toLowerCase();
-        data.rows.push({ kind, text, rich: [...block.querySelectorAll('strong,b,em,i,a,code')].slice(0,60)
-          .map(e => [e.tagName, e.textContent?.slice(0,500)]) });
-      }
-    }
+    articleRows(body, data.rows);
+    // Access and completeness cannot be inferred from the last visible paragraph.
+    data.overflow = true;
   } else if (path === '/' || path.startsWith('/search/')) {
     const seen = new Set<string>();
     for (const item of doc.querySelectorAll<HTMLElement>('[data-entity-key]')) {

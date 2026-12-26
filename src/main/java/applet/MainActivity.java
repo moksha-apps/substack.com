@@ -37,6 +37,9 @@ public final class MainActivity extends ComponentActivity {
     private CompletableFuture<Boolean> visit;
     private boolean started, website, disconnected;
     private long generation, delivery;
+    private boolean dirty, switching;
+    private int recoveryAttempts;
+    private int slot;
     private String path = "/", previous = "/", epoch;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
@@ -48,7 +51,7 @@ public final class MainActivity extends ComponentActivity {
         super.onCreate(saved);
         DebugControls.install(this);
         SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
-        int slot = prefs.getInt("slot", 1);
+        slot = prefs.getInt("slot", 1);
         String key = "profile-" + slot;
         String profile = prefs.getString(key, null);
         if (profile == null) {
@@ -57,17 +60,35 @@ public final class MainActivity extends ComponentActivity {
             StringBuilder id = new StringBuilder();
             for (byte b : bytes) id.append(String.format("%02x", b & 255));
             profile = id.toString();
-            prefs.edit().putString(key, profile).apply();
+
         }
         getOnBackPressedDispatcher().addCallback(this, back);
         root = new FrameLayout(this);
         reader = new Reader(this, prefs);
+        if (saved != null && saved.getInt("slot") == slot) {
+            path = saved.getString("route", "/");
+            previous = saved.getString("previous", "/");
+            back.setEnabled(!path.equals("/"));
+            reader.restorePosition(saved, path.startsWith("/home/post/") ? previous : path);
+            reader.destination(path);
+            dirty = true;
+        }
         root.addView(reader.screen);
         setContentView(root);
+        String handle = profile;
+        CompletableFuture.supplyAsync(() -> prefs.contains(key) || prefs.edit().putString(key, handle).commit(), worker)
+            .whenCompleteAsync((stored, error) -> {
+                if (isDestroyed() || switching) return;
+                if (error != null || !stored) disconnect();
+                else connect(handle);
+            }, main);
+    }
+
+    private void connect(String profile) {
         new Session.Builder(Bindings.CONFIG, Bindings.MODULE).profile(profile)
             .open(this, worker, fault -> main.execute(this::disconnect))
             .whenCompleteAsync((client, error) -> {
-                if (isDestroyed() || disconnected) {
+                if (isDestroyed() || disconnected || switching) {
                     if (client != null) client.close();
                 } else if (error != null) disconnect();
                 else {
@@ -92,6 +113,7 @@ public final class MainActivity extends ComponentActivity {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
                 invalidate();
                 reader.message("Check your sign-in", true);
+                recoverRoute(generation);
             }
             epoch = account.getVerified() ? account.getEpoch() : null;
         }
@@ -108,10 +130,30 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private boolean current(long ticket) {
-        return ticket == generation && started && !website && session != null && !isDestroyed();
+        return ticket == generation && !switching && started && !website && session != null && !isDestroyed();
+    }
+
+    private void recoverRoute(long ticket) {
+        if (++recoveryAttempts > 2) return;
+        handler.postDelayed(() -> {
+            if (current(ticket) && !reader.hasRows()) read(true);
+        }, 1200);
+    }
+
+    void link(String url) {
+        android.net.Uri uri = android.net.Uri.parse(url);
+        if (session == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return;
+        if ("substack.com".equals(uri.getEncodedAuthority()) && uri.getEncodedFragment() == null) {
+            String route = uri.getEncodedPath();
+            if (route == null || route.isEmpty()) route = "/";
+            site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+        } else {
+            session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"));
+        }
     }
 
     void navigate(String target) {
+        recoveryAttempts = 0;
         if (target.startsWith("/home/post/")) previous = path;
         path = target;
         back.setEnabled(!path.equals("/"));
@@ -122,11 +164,13 @@ public final class MainActivity extends ComponentActivity {
     void reload() { read(true); }
 
     private void read(boolean load) {
-        if (!started || website || session == null) return;
+        if (!started || website || switching || session == null) return;
         invalidate();
         long ticket = generation;
+        reader.destination(path);
         reader.message("Opening Substack…", false);
-        CompletableFuture<Boolean> ready = load ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
+        dirty |= load;
+        CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
             if (error != null || !ok) fail(ticket);
@@ -161,11 +205,19 @@ public final class MainActivity extends ComponentActivity {
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (!current(ticket) || sequence != delivery) return;
-                if (page == null || !path.equals(page.optString("path"))) { fail(ticket); return; }
+                if (page == null) { fail(ticket); return; }
+                if (!path.equals(page.optString("path"))) {
+                    reader.message("Waiting for this page…", true);
+                    recoverRoute(ticket);
+                    return;
+                }
                 session.accountScope("main").whenCompleteAsync((scope, error) -> {
                     if (!current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
-                    else reader.show(page);
+                    else {
+                        dirty = false;
+                        reader.show(page);
+                    }
                 }, main);
             }, main);
         }, fault -> fail(ticket)).whenCompleteAsync((sub, error) -> {
@@ -183,6 +235,7 @@ public final class MainActivity extends ComponentActivity {
         invalidate();
         long ticket = generation;
         reader.message("Opening Substack…", false);
+        dirty = true;
         CompletableFuture<Boolean> ready = target == null ? CompletableFuture.completedFuture(true)
             : session.loadPath("main", target);
         ready.whenCompleteAsync((ok, failure) -> {
@@ -190,15 +243,20 @@ public final class MainActivity extends ComponentActivity {
             if (failure != null || !ok) { fail(ticket); return; }
             visit = session.showWebsite("main", new WebsiteSheet("Substack", "Close to return to your reader"));
             visit.whenCompleteAsync((opened, error) -> {
-                if (current(ticket) && (error != null || !opened)) fail(ticket);
+                if (current(ticket) && (error != null || !opened)) read(true);
             }, main);
         }, main);
     }
 
     void switchAccount(int slot) {
         invalidate();
-        getSharedPreferences("reader", MODE_PRIVATE).edit().putInt("slot", slot).apply();
-        recreate();
+        switching = true;
+        CompletableFuture.supplyAsync(() -> getSharedPreferences("reader", MODE_PRIVATE).edit().putInt("slot", slot).commit(), worker)
+            .whenCompleteAsync((ok, error) -> {
+                if (isDestroyed()) return;
+                if (error != null || !ok) { switching = false; disconnect(); }
+                else recreate();
+            }, main);
     }
 
     private void fail(long ticket) {
@@ -208,7 +266,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void disconnect() {
-        if (isDestroyed() || disconnected) return;
+        if (isDestroyed() || disconnected || switching) return;
         disconnected = true;
         close();
         root.removeAllViews();
@@ -222,6 +280,15 @@ public final class MainActivity extends ComponentActivity {
         signals = null;
         if (session != null) session.close();
         session = null;
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (switching) return;
+        out.putInt("slot", slot);
+        out.putString("route", path);
+        out.putString("previous", previous);
+        reader.savePosition(out);
     }
 
     @Override protected void onStart() { super.onStart(); started = true; read(false); }
