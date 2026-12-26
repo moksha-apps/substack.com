@@ -42,3 +42,11 @@ Chat at /chat has Search chats, New message, Collapse inbox, All, Direct, Subscr
 Create offered Note, Article, Video and Podcast. Create a note on the profile opened an editor with a prompt, Drafts, draft search, emoji, poll, scheduling, more options, Cancel and Post. Keep draft selection separate from a new Note. Check attachment processing, audience, scheduling timezone and discard warnings before publishing. The observed settings offered Start a Substack. A publication dashboard, approval roles, distribution, previews, paid settings and final publication have not been verified.
 
 Settings at /settings offered profile editing, phone setup, publication setup, Light, Dark and Auto, explicit content filtering, video autoplay, management controls, email disablement and destructive actions for notes and the account. Native appearance should remain independent. Stop before changing recovery, credentials, paid plans or deleting data. No public posts, messages, transactions or destructive confirmations were sent during this survey.
+
+## Follow-up probes
+
+At 412 CSS pixels Plus opened the Note composer directly. The avatar image used a display name. That label is ambiguous and cannot prove identity. At desktop width the rail has a unique profile link beside Create. Check the rail on each route, separate from content links.
+
+Create then Article opened /publish/post/<id> on a publication host. A blank editor already reported Saved. Opening an editor may create a draft. Exit left it alone. The toolbar offered Undo, Redo, Style, Bold, Italic, Strikethrough, Code, color, highlight, superscript and subscript, link, image, audio, video, quote, both list types, button, template and more. The header has Preview and Continue. There are title, subtitle, author and body areas, email header and footer, history, info and settings. No publication confirmation was attempted.
+
+For the free sample the website's own progress request identified the numeric post. Both /home/post/p-<id> and /inbox/post/<id> on the main host rendered the same 54 body paragraphs as the publication. The inbox route also showed Saved. This proves one public article. Check the identity rail independently on both routes. Podcast cards linked to the first pattern. Never assume a Note ID is a post ID.
