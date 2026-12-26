@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import computer.nirvana.moksha.client.SessionSignal;
 import computer.nirvana.moksha.javasdk.Feed;
+import computer.nirvana.moksha.javasdk.Item;
+import computer.nirvana.moksha.javasdk.Rows;
 import computer.nirvana.moksha.javasdk.Session;
 import computer.nirvana.moksha.javasdk.Subscription;
 import computer.nirvana.moksha.runtime.DebugControls;
@@ -193,20 +195,40 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    // An update can arrive as several patches. Never mix revisions while replacing an article.
+    private static String assemble(Rows<String> rows, long ticket) {
+        if (!rows.getComplete() || rows.getItems().size() != rows.getTotal()) return null;
+        StringBuilder text = new StringBuilder();
+        String revision = null;
+        int index = 0;
+        for (Item<String> item : rows.getItems()) {
+            String[] part = item.getValue().split(":", 4);
+            if (part.length != 4 || !part[0].startsWith(ticket + "-")
+                    || !part[1].equals(Integer.toString(rows.getTotal()))
+                    || !part[2].equals(Integer.toString(index++))) return null;
+            if (revision != null && !revision.equals(part[0])) return null;
+            revision = part[0];
+            text.append(part[3]);
+        }
+        return text.toString();
+    }
+
     private void observe(long ticket, String owner) {
         Feed<String> source = new Feed<String>("main", "reading", json ->
-            new Bindings.Row_reading(json).field_value).field("value").privateCache();
-        session.observe(source, 0, 1, main, rows -> {
+            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", Long.toString(ticket)).privateCache();
+        session.observe(source, 0, 16, main, rows -> {
             if (!current(ticket) || rows.getItems().isEmpty()) return;
             long sequence = ++delivery;
-            String raw = rows.getItems().get(0).getValue();
-            if (raw.isEmpty()) { reader.message("Waiting for Substack…", true); return; }
             CompletableFuture.supplyAsync(() -> {
+                String raw = assemble(rows, ticket);
+                if (raw == null) return null;
+                if (raw.isEmpty()) return new JSONObject();
                 try { return new JSONObject(raw); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (!current(ticket) || sequence != delivery) return;
-                if (page == null) { fail(ticket); return; }
+                if (failure != null) { fail(ticket); return; }
+                if (page == null) return;
                 if (!path.equals(page.optString("path"))) {
                     reader.message("Waiting for this page…", true);
                     recoverRoute(ticket);

@@ -1,4 +1,4 @@
-import { definePageModule, startAgent, value } from '@moksha/page';
+import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
 function owner(doc: Document) {
   const navigation = ['/explore', '/chat', '/activity', '/inbox', '/inbox/podcasts'];
@@ -126,13 +126,70 @@ function extract(doc: Document) {
       if (data.rows.length >= 24) break;
     }
   }
-  // Stay under one delivery patch. Never show a cut-off article as complete.
+  // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
-  while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 26000) {
+  while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 170000) {
     data.overflow = true;
-    data.rows.splice(Math.floor(data.rows.length * .85));
+    data.rows.splice(Math.floor(data.rows.length * .9));
   }
   return JSON.stringify(data);
 }
 
-startAgent(definePageModule({ readers: { owner: value(owner), reading: value(extract) } }));
+// Split the serialized document, not its paragraphs. One paragraph can itself exceed a patch.
+function sections(raw: string) {
+  const parts: string[] = [];
+  let start = 0, bytes = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const unit = raw.charCodeAt(i);
+    // JSON quotes and backslashes are escaped again in the enclosing record.
+    const cost = unit === 34 || unit === 92 ? 2 : unit < 128 ? 1 : unit < 2048 ? 2 : 3;
+    if (bytes + cost > 22000 && (unit < 0xdc00 || unit > 0xdfff)) {
+      parts.push(raw.slice(start, i));
+      start = i;
+      bytes = 0;
+    }
+    bytes += cost;
+  }
+  parts.push(raw.slice(start));
+  return parts;
+}
+
+startAgent(definePageModule({
+  readers: {
+    owner: value(owner),
+    reading: feed({
+      keyed: true, max: 16,
+      load(key, signal, output) {
+        const initialOwner = owner(document);
+        const route = document.location.pathname;
+        let last: string | undefined;
+        let version = 0;
+        let timer: number | undefined;
+        function publish() {
+          timer = undefined;
+          if (signal.aborted) return;
+          const raw = initialOwner && initialOwner === owner(document) && document.location.pathname === route
+            ? extract(document) : '';
+          if (raw === last) return;
+          last = raw;
+          const parts = sections(raw);
+          const revision = key + '-' + (++version);
+          output.publish(parts.map((text, index) => ({
+            key: String(index), value: { value: revision + ':' + parts.length + ':' + index + ':' + text },
+          })), { complete: true });
+        }
+        const observer = new MutationObserver(() => {
+          if (timer === undefined) timer = window.setTimeout(publish, 180);
+        });
+        observer.observe(document, { childList: true, subtree: true, characterData: true,
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key'] });
+        signal.addEventListener('abort', () => {
+          observer.disconnect();
+          window.clearTimeout(timer);
+          last = undefined;
+        }, { once: true });
+        publish();
+      },
+    }),
+  },
+}));
