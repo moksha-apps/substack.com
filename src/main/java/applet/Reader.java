@@ -39,6 +39,9 @@ final class Reader {
     private final FrameLayout content;
     private final HorizontalScrollView filters;
     private String destination = "/";
+    private static final String[] PODCAST_NAMES = {"For You", "Latest", "Saved", "History"};
+    private static final String[] PODCAST_ROUTES = {"/inbox/podcasts", "/inbox/podcasts/latest",
+        "/inbox/podcasts/saved", "/inbox/podcasts/history"};
     private static final String[] INBOX_NAMES = {"All", "Listen", "Paid", "Saved", "History"};
     private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
@@ -173,7 +176,8 @@ final class Reader {
     private void filterBar() {
         filters.removeAllViews();
         boolean search = destination.startsWith("/search/");
-        if (!search && !java.util.Arrays.asList(INBOX_ROUTES).contains(destination)) {
+        boolean podcasts = java.util.Arrays.asList(PODCAST_ROUTES).contains(destination);
+        if (!search && !podcasts && !java.util.Arrays.asList(INBOX_ROUTES).contains(destination)) {
             filters.setVisibility(View.GONE);
             return;
         }
@@ -181,9 +185,9 @@ final class Reader {
         LinearLayout strip = bar();
         filters.addView(strip);
         String query = destination.split("[?]", 2)[0];
-        String[] labels = search ? new String[]{"Top", "Posts", "Publications", "People", "Podcasts"} : INBOX_NAMES;
+        String[] labels = search ? new String[]{"Top", "Posts", "Publications", "People", "Podcasts"} : podcasts ? PODCAST_NAMES : INBOX_NAMES;
         String[] routes = search ? new String[]{query, query + "?searching=all_posts", query + "?searching=publication",
-            query + "?searching=profile", query + "?searching=podcast"} : INBOX_ROUTES;
+            query + "?searching=profile", query + "?searching=podcast"} : podcasts ? PODCAST_ROUTES : INBOX_ROUTES;
         for (int i = 0; i < labels.length; i++) {
             boolean website = search && i > 1;
             String route = routes[i];
@@ -312,7 +316,7 @@ final class Reader {
         list.setDividerHeight(0);
         list.setCacheColorHint(Color.TRANSPARENT);
         if (!article) {
-            String name = path.equals("/") ? "For you" : "Search results";
+            String name = path.equals("/") ? "For you" : path.startsWith("/inbox/podcasts") ? "Podcasts" : "Search results";
             for (int i = 0; i < INBOX_ROUTES.length; i++) if (path.equals(INBOX_ROUTES[i])) name = INBOX_NAMES[i];
             for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
             TextView section = text(name, 16, accent, Typeface.DEFAULT_BOLD);
@@ -518,17 +522,30 @@ final class Reader {
     }
 
     private void menu() {
-        String[] names = {"Reading & appearance", "Switch to account " + (slot == 1 ? 2 : 1),
-            "Open Substack", SECTIONS[0], SECTIONS[1], SECTIONS[2], SECTIONS[3], SECTIONS[4],
-            SECTIONS[5], SECTIONS[6], "Accessibility settings"};
-        new AlertDialog.Builder(app).setTitle("Account " + slot).setItems(names, (dialog, i) -> {
-            if (i == 0) appearance();
-            else if (i == 1) app.switchAccount(slot == 1 ? 2 : 1);
-            else if (i == 2) app.site(null);
-            else if (i == names.length - 1) DebugControls.showSettings(app);
-            else if (i == 7 || i == 8 || i == 9) app.site(PATHS[i - 3]);
-            else app.navigate(PATHS[i - 3]);
-        }).show();
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        java.util.function.BiConsumer<String, Runnable> add = (name, action) -> {
+            labels.add(name);
+            actions.add(action);
+        };
+        add.accept("Reading & appearance", this::appearance);
+        int other = slot == 1 ? 2 : 1;
+        add.accept("Switch to account " + other, () -> app.switchAccount(other));
+        if (page != null && !page.optString("profile").isEmpty()) {
+            add.accept("My profile", () -> {
+                if (page != null && !page.optString("profile").isEmpty()) app.site(page.optString("profile"));
+            });
+            add.accept("Create on Substack", app::createOnSite);
+        }
+        add.accept("Open Substack", () -> app.site(null));
+        for (int i = 0; i < PATHS.length; i++) {
+            String route = PATHS[i];
+            boolean onSite = route.equals("/chat") || route.equals("/activity") || route.equals("/settings");
+            add.accept(SECTIONS[i], () -> { if (onSite) app.site(route); else app.navigate(route); });
+        }
+        add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
+        new AlertDialog.Builder(app).setTitle("Account " + slot)
+            .setItems(labels.toArray(new String[0]), (dialog, i) -> actions.get(i).run()).show();
     }
 
     private void appearance() {

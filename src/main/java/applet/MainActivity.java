@@ -59,7 +59,9 @@ public final class MainActivity extends ComponentActivity {
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             if (player != null) { stopMedia(); return; }
-            navigate(isDetail(path) ? previous : path.startsWith("/inbox/") ? "/inbox" : "/");
+            if (isDetail(path)) navigate(previous);
+            else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
+            else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
         }
     };
 
@@ -358,7 +360,15 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    void createOnSite() {
+        site("/", "Choose Create for a Note, article, video or podcast");
+    }
+
     void site(String target) {
+        site(target, "Close to return to your reader");
+    }
+
+    private void site(String target, String detail) {
         if (session == null || website) return;
         invalidate();
         long ticket = generation;
@@ -369,7 +379,7 @@ public final class MainActivity extends ComponentActivity {
         ready.whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
-            visit = session.showWebsite("main", new WebsiteSheet("Substack", "Close to return to your reader", reader.paper, reader.accent));
+            visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent));
             visit.whenCompleteAsync((opened, error) -> {
                 if (current(ticket) && (error != null || !opened)) read(true);
             }, main);

@@ -153,8 +153,9 @@ function extract(doc: Document) {
   if (pathname.startsWith('/search/') && filter && filter !== 'all_posts') return '';
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts ? pathname + '?searching=all_posts' : pathname;
-  const data = { path, rows: [] as object[], overflow: false, empty: '', media: '' };
-  if (!owner(doc)) return '';
+  const profile = owner(doc);
+  if (!profile) return '';
+  const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
