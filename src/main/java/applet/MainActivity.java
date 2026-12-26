@@ -45,7 +45,7 @@ public final class MainActivity extends ComponentActivity {
     private String path = "/", previous = "/", epoch;
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            navigate(isDetail(path) ? previous : "/");
+            navigate(isDetail(path) ? previous : path.startsWith("/inbox/") ? "/inbox" : "/");
         }
     };
 
@@ -155,7 +155,15 @@ public final class MainActivity extends ComponentActivity {
     }
 
     static boolean isDetail(String route) {
-        return route.startsWith("/home/post/") || route.matches("/(?:@[-a-zA-Z0-9_.]+|profile/[0-9]+-[-a-zA-Z0-9_]+)/note/c-[0-9]+");
+        return route.matches("/(?:home|inbox)/post/(?:p-)?[0-9]+") || route.matches("/(?:@[-a-zA-Z0-9_.]+|profile/[0-9]+-[-a-zA-Z0-9_]+)/note/c-[0-9]+");
+    }
+
+    private static boolean samePage(String expected, String actual) {
+        if (expected.equals(actual)) return true;
+        if (!isDetail(expected) || !isDetail(actual)) return false;
+        String left = expected.substring(expected.lastIndexOf('/') + 1);
+        String right = actual.substring(actual.lastIndexOf('/') + 1);
+        return left.replaceFirst("^p-", "").equals(right.replaceFirst("^p-", ""));
     }
 
     void navigate(String target) {
@@ -167,7 +175,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void back() { back.handleOnBackPressed(); }
-    void reload() { read(true); }
+    void reload() { recoveryAttempts = 0; read(true); }
 
     private void read(boolean load) {
         if (!started || website || switching || session == null) return;
@@ -221,7 +229,6 @@ public final class MainActivity extends ComponentActivity {
             new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", Long.toString(ticket)).privateCache();
         session.observe(source, 0, 16, main, rows -> {
             if (!current(ticket) || rows.getItems().isEmpty()) return;
-            long sequence = ++delivery;
             CompletableFuture.supplyAsync(() -> {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
@@ -229,10 +236,13 @@ public final class MainActivity extends ComponentActivity {
                 try { return new JSONObject(raw); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
-                if (!current(ticket) || sequence != delivery) return;
+                if (!current(ticket)) return;
                 if (failure != null) { fail(ticket); return; }
                 if (page == null) return;
-                if (!path.equals(page.optString("path"))) {
+                long sequence = ++delivery;
+                String actual = page.optString("path");
+                if (!samePage(path, actual)) {
+                    reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
                     recoverRoute(ticket);
                     return;
@@ -241,7 +251,9 @@ public final class MainActivity extends ComponentActivity {
                     if (!current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
+                        path = actual;
                         dirty = false;
+                        recoveryAttempts = 0;
                         reader.show(page);
                     }
                 }, main);
@@ -252,7 +264,7 @@ public final class MainActivity extends ComponentActivity {
             else subscription = sub;
         }, main);
         handler.postDelayed(() -> {
-            if (current(ticket) && !reader.hasRows()) reader.message("No readable items yet", true);
+            if (current(ticket) && !reader.hasRows()) reader.message("No readable items yet", true, true);
         }, 8000);
     }
 

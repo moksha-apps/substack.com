@@ -48,6 +48,9 @@ final class Reader {
     private boolean article, note, confirmed;
     private JSONObject page;
     private ListView list;
+    private BaseAdapter adapter;
+    private Button more;
+    private int pendingPosition, pendingOffset;
     private int position, offset;
     private String listPath = "";
     private int articlePosition, articleOffset;
@@ -74,7 +77,7 @@ final class Reader {
     void destination(String path) {
         destination = path;
         article = MainActivity.isDetail(path);
-        note = article && !path.startsWith("/home/post/");
+        note = article && path.contains("/note/");
         if (!article) { articlePosition = 0; articleOffset = 0; }
     }
 
@@ -204,7 +207,7 @@ final class Reader {
         String[] paths = {"/", "/inbox", "/chat", "/activity"};
         for (int i = 0; i < names.length; i++) {
             String route = paths[i];
-            Button b = button(names[i], () -> { if (route.equals("/chat")) app.site(route); else app.navigate(route); });
+            Button b = button(names[i], () -> { if (route.equals("/chat") || route.equals("/activity")) app.site(route); else app.navigate(route); });
             b.setPadding(0, dp(8), 0, dp(8));
             selection(b, route.equals(destination) || (route.equals("/inbox") && destination.startsWith("/inbox/")));
             footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
@@ -226,6 +229,8 @@ final class Reader {
         capturePosition();
         if (list != null) list.setAdapter(null);
         list = null;
+        adapter = null;
+        more = null;
         page = null;
         confirmed = false;
         content.removeAllViews();
@@ -237,7 +242,7 @@ final class Reader {
         message(status, retry, false);
     }
 
-    private void message(String status, boolean retry, boolean verified) {
+    void message(String status, boolean retry, boolean verified) {
         clear();
         confirmed = verified;
         bars();
@@ -272,17 +277,25 @@ final class Reader {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0) {
             String empty = data.optString("empty");
+            if (empty.isEmpty() && !hasRows()) return;
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
+        if (same && data != page) {
+            page = data;
+            more.setText(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack");
+            adapter.notifyDataSetChanged();
+            restoreListPosition();
+            return;
+        }
         int first = same ? list.getFirstVisiblePosition() : 0;
         int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         clear();
         page = data;
         article = MainActivity.isDetail(path);
-        note = article && !path.startsWith("/home/post/");
+        note = article && path.contains("/note/");
         if (article && !same) { first = articlePosition; top = articleOffset; }
         if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
         if (!article) listPath = path;
@@ -303,19 +316,35 @@ final class Reader {
             notice.setPadding(dp(20), dp(12), dp(20), dp(12));
             list.addHeaderView(notice, null, false);
         }
-        list.addFooterView(button(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack",
-            () -> app.site(null)), null, false);
-        list.setAdapter(new BaseAdapter() {
-            public int getCount() { return rows.length(); }
-            public Object getItem(int index) { return rows.optJSONObject(index); }
+        more = button(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack", () -> app.site(null));
+        list.addFooterView(more, null, false);
+        adapter = new BaseAdapter() {
+            private JSONArray rows() { return page.optJSONArray("rows"); }
+            public int getCount() { return rows().length(); }
+            public Object getItem(int index) { return rows().optJSONObject(index); }
             public long getItemId(int index) { return index; }
             public View getView(int index, View convert, ViewGroup parent) {
-                JSONObject row = rows.optJSONObject(index);
+                JSONObject row = rows().optJSONObject(index);
                 return article ? paragraph(row, convert) : card(row, convert);
             }
-        });
+        };
+        list.setAdapter(adapter);
         content.addView(list);
-        list.setSelectionFromTop(first, top);
+        pendingPosition = first;
+        pendingOffset = top;
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(AbsListView view, int state) {
+                if (state == SCROLL_STATE_TOUCH_SCROLL) pendingPosition = -1;
+            }
+            public void onScroll(AbsListView view, int first, int visible, int total) { }
+        });
+        restoreListPosition();
+    }
+
+    private void restoreListPosition() {
+        if (pendingPosition < 0 || pendingPosition > adapter.getCount()) return;
+        list.setSelectionFromTop(pendingPosition, pendingOffset);
+        pendingPosition = -1;
     }
 
     private View card(JSONObject row, View convert) {
@@ -323,16 +352,17 @@ final class Reader {
         box.removeAllViews();
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
         boolean post = "post".equals(row.optString("kind"));
+        boolean reply = "reply".equals(row.optString("kind"));
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
         if (!row.optString("profile").isEmpty()) box.addView(profile(row));
         else box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
-        TextView body = text(row.optString("text"), post ? 22 : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
-        body.setLineSpacing(0, 1.2f);
+        TextView body = text(row.optString("text"), post ? 22 : reply ? size : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
+        body.setLineSpacing(0, reply ? LEADING[spacing] : 1.2f);
         body.setPadding(0, dp(8), 0, dp(10));
         box.addView(body);
         addArtwork(box, row);
-        box.addView(text(post ? "Read article" : episode ? "Listen on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        box.addView(text(post ? "Read article" : episode ? "Listen on Substack" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
         box.setOnClickListener(v -> {
             String target = row.optString("target");
             if (post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
@@ -443,7 +473,7 @@ final class Reader {
             else if (i == 1) app.switchAccount(slot == 1 ? 2 : 1);
             else if (i == 2) app.site(null);
             else if (i == names.length - 1) DebugControls.showSettings(app);
-            else if (i == 7 || i == 9) app.site(PATHS[i - 3]);
+            else if (i == 7 || i == 8 || i == 9) app.site(PATHS[i - 3]);
             else app.navigate(PATHS[i - 3]);
         }).show();
     }

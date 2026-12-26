@@ -10,7 +10,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
 import java.util.concurrent.ArrayBlockingQueue;
-import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
@@ -19,7 +20,7 @@ import javax.net.ssl.HttpsURLConnection;
 final class Artwork {
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS,
-        new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.DiscardPolicy());
+        new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.AbortPolicy());
     private final LruCache<String, Bitmap> images = new LruCache<>(12 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
@@ -28,12 +29,15 @@ final class Artwork {
     void bind(ImageView view, String src) {
         long ticket = generation;
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            private Future<?> pending;
+            private FutureTask<Void> pending;
+            private final Runnable retry = () -> {
+                if (ticket == generation && view.isAttachedToWindow()) onViewAttachedToWindow(view);
+            };
             @Override public void onViewAttachedToWindow(View v) {
                 if (ticket != generation) return;
                 Bitmap cached = images.get(src);
                 if (cached != null) { view.setImageBitmap(cached); return; }
-                pending = workers.submit(() -> {
+                pending = new FutureTask<>(() -> {
                     Bitmap image = fetch(src);
                     if (image == null || Thread.currentThread().isInterrupted()) return;
                     view.post(() -> {
@@ -41,10 +45,19 @@ final class Artwork {
                         images.put(src, image);
                         view.setImageBitmap(image);
                     });
-                });
+                }, null);
+                try {
+                    workers.execute(pending);
+                } catch (RejectedExecutionException busy) {
+                    if (!workers.isShutdown()) view.postDelayed(retry, 250);
+                }
             }
             @Override public void onViewDetachedFromWindow(View v) {
-                if (pending != null) pending.cancel(true);
+                view.removeCallbacks(retry);
+                if (pending != null) {
+                    pending.cancel(true);
+                    workers.remove(pending);
+                }
                 view.setImageDrawable(null);
             }
         });
