@@ -109,7 +109,7 @@ function discussion(doc: Document, path: string, rows: object[]) {
     [...el.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].some(a =>
       a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.split("/").pop() === path.split("/").pop()));
   if (!header || !header.parentElement) return;
-  const body = header.querySelector('.FeedProseMirror, [class*="feedCommentBody-"]');
+  const body = header.querySelector('.FeedProseMirror') ?? header.querySelector('[class*="feedCommentBody-"]');
   const image = artwork(header);
   if (!body && !image.src && !header.querySelector('video,iframe,audio')) return;
   rows.push({ kind: 'byline', ...byline(header, path) });

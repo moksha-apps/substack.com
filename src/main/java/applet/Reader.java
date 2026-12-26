@@ -50,6 +50,7 @@ final class Reader {
     private ListView list;
     private BaseAdapter adapter;
     private Button more;
+    private final ProgressBar progress;
     private int pendingPosition, pendingOffset;
     private int position, offset;
     private String listPath = "";
@@ -94,6 +95,10 @@ final class Reader {
         filters = new HorizontalScrollView(app);
         filters.setHorizontalScrollBarEnabled(false);
         screen.addView(header, -1, -2);
+        progress = new ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        screen.addView(progress, -1, dp(2));
         screen.addView(filters, -1, -2);
         screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         screen.addView(footer, -1, -2);
@@ -114,6 +119,8 @@ final class Reader {
         muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
         accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
         screen.setBackgroundColor(paper);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
         EdgeToEdge.enable(app, bars, bars);
     }
@@ -202,6 +209,7 @@ final class Reader {
         header.addView(article ? button("Aa", this::appearance) : button("Search", this::search));
         header.addView(button("Menu", this::menu));
         footer.setVisibility(article ? View.GONE : View.VISIBLE);
+        progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
         if (article) return;
         String[] names = {"Home", "Inbox", "Chat", "Activity"};
         String[] paths = {"/", "/inbox", "/chat", "/activity"};
@@ -336,7 +344,13 @@ final class Reader {
             public void onScrollStateChanged(AbsListView view, int state) {
                 if (state == SCROLL_STATE_TOUCH_SCROLL) pendingPosition = -1;
             }
-            public void onScroll(AbsListView view, int first, int visible, int total) { }
+            public void onScroll(AbsListView view, int first, int visible, int total) {
+                if (view != list || !article || note || visible == 0) return;
+                View firstChild = view.getChildAt(0);
+                float fraction = firstChild == null ? 0 : -firstChild.getTop() / (float) Math.max(1, firstChild.getHeight());
+                progress.setProgress(view.canScrollVertically(1)
+                    ? Math.min(999, Math.round(1000 * (first + fraction) / Math.max(1, total - 1))) : 1000);
+            }
         });
         restoreListPosition();
     }
@@ -440,12 +454,23 @@ final class Reader {
         int x = dp(kind.equals("blockquote") ? 36 : 21);
         label.setPadding(x, dp(8), x, dp(8));
         label.setTextIsSelectable(true);
-        SpannableString styled = new SpannableString(value);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            label.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+        }
+        label.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         JSONArray rich = row.optJSONArray("rich");
+        boolean links = false;
+        if (rich == null || rich.length() == 0) {
+            label.setMovementMethod(android.text.method.ArrowKeyMovementMethod.getInstance());
+            label.setText(value);
+            return label;
+        }
+        SpannableString styled = new SpannableString(value);
         for (int i = 0; rich != null && i < rich.length(); i++) {
             JSONArray span = rich.optJSONArray(i);
             int start = span.optInt(1, -1), end = span.optInt(2, -1);
             if (start < 0 || end > value.length() || end <= start) continue;
+            if ("A".equals(span.optString(0))) links = true;
             Object style = switch (span.optString(0)) {
                 case "A" -> new ClickableSpan() {
                     @Override public void onClick(View view) { app.link(span.optString(3)); }
@@ -459,7 +484,8 @@ final class Reader {
             styled.setSpan(style, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         label.setLinkTextColor(accent);
-        label.setMovementMethod(LinkMovementMethod.getInstance());
+        label.setMovementMethod(links ? LinkMovementMethod.getInstance()
+            : android.text.method.ArrowKeyMovementMethod.getInstance());
         label.setText(styled);
         return label;
     }
