@@ -6,7 +6,7 @@ Problem: Build a Substack Android client on Moksha
 
 Spirit animal: 🐦 Bird
 
-Use Kotlin Compose and the embedded Moksha renderer. See [observations and gaps](site.md). The first outcome is opening a real story and returning to the same place in the feed. Track each journey as native, site-assisted, blocked or verified. Keep site-assisted paths visible until native replacements pass.
+Use Java and Android Views and the embedded Moksha renderer. See [observations and gaps](site.md). The first outcome is opening a real story and returning to the same place in the feed. Track each journey as native, site-assisted, blocked or verified. Keep site-assisted paths visible until native replacements pass.
 
 1. Build the generated Kotlin starter unchanged. Replace the demo with a mounted site, account gate and account chooser. Generate a random persistent browser profile per slot. Keep credentials on the visible site. Check proof against the actual current profile link on desktop or another independently validated identity signal. Fail closed on missing identity. Flush after login. Hide rows and stop private work on background, site visits, owner loss or profile switch. Invalidate outstanding reads before closing a session. Verify again after every return.
 2. Build a native Home with keyed lazy rows, compact sans bylines and serif story titles. Omit absent artwork. A text-first row keeps a long title readable without an empty image slot. Route Note timestamps, author links and publication previews separately. Use bounded account-bound observations, memory only, and independent loading, failure and empty screens. Preserve scroll position for Back. Make site controls reachable for missing data.
@@ -26,3 +26,7 @@ These decisions refine the numbered sequence. The signed-in website is the parit
 * Verify foreground playback separately. Background audio needs an authorized source, independent player context and Android media session with focus, interruption and screen-off checks. Fullscreen, recording, offline saving, push alerts and media uploads remain open. Opening a sheet proves none of them.
 * Split Note composition, long-form autosave and media publication. Verify the editor host, role and attachment limits first. Use owner-scoped chunks and write the draft index last. Reconcile with the server revision before restoring. Interrupt each save and send. Resolve unknown writes before switching or disclose uncertainty, retain the original receipt and never resubmit automatically.
 * For each list confirm a stable identifier, cursor and terminal marker. For each write verify both directions where reversible. Keep unread effects, unknown pagination and publisher-only branches explicitly unverified until observed. Profile removal requires durable pending state and confirmed erasure before reuse.
+
+## Java implementation
+
+The developer chose Java after the Kotlin prototype. Keep the TypeScript adapter. Use the Java session builder with a random named profile, main-thread future callbacks and closeable feed subscriptions. Keep the application ID and profile keys stable across the upgrade. Require Java profile support in the installed SDK. A shared default profile is unsafe for this account switcher.

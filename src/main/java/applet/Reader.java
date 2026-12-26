@@ -1,0 +1,299 @@
+package applet;
+
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import computer.nirvana.moksha.runtime.DebugControls;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class Reader {
+    private static final String[] THEMES = {"Light", "Dark", "moksha-light-theme"};
+    private static final String[] SECTIONS = {"Subscriptions", "Saved", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
+    private static final String[] PATHS = {"/inbox", "/inbox/saved", "/inbox/podcasts", "/explore", "/chat", "/activity", "/settings"};
+    private final MainActivity app;
+    private final SharedPreferences prefs;
+    final LinearLayout screen;
+    private final LinearLayout header, footer;
+    private final FrameLayout content;
+    private final int slot;
+    private int ink, muted, accent, surface, size;
+    int paper;
+    private boolean article;
+    private JSONObject page;
+    private ListView list;
+    private int position, offset;
+    private String listPath = "";
+
+    Reader(MainActivity activity, SharedPreferences settings) {
+        app = activity;
+        prefs = settings;
+        slot = prefs.getInt("slot", 1);
+        size = prefs.getInt("size", 19);
+        screen = column();
+        header = bar();
+        content = new FrameLayout(app);
+        footer = bar();
+        screen.addView(header, -1, -2);
+        screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(footer, -1, -2);
+        ViewCompat.setOnApplyWindowInsetsListener(screen, (view, insets) -> {
+            var edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            return insets;
+        });
+        palette(prefs.getString("theme", THEMES[0]));
+        message("Opening Substack…", false);
+    }
+
+    private void palette(String name) {
+        boolean dark = name.equals(THEMES[1]), warm = name.equals(THEMES[2]);
+        paper = dark ? 0xff141414 : warm ? 0xfffbf7ef : Color.WHITE;
+        surface = dark ? 0xff2d2927 : warm ? 0xffffe3a3 : 0xfff4f2ef;
+        ink = dark ? 0xfff6f3ed : warm ? 0xff481c15 : 0xff202020;
+        muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
+        accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
+        screen.setBackgroundColor(paper);
+        var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
+        EdgeToEdge.enable(app, bars, bars);
+    }
+
+    private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
+    private LinearLayout column() {
+        LinearLayout group = new LinearLayout(app);
+        group.setOrientation(LinearLayout.VERTICAL);
+        return group;
+    }
+    private LinearLayout bar() {
+        LinearLayout row = new LinearLayout(app);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        return row;
+    }
+    private TextView text(CharSequence value, int sp, int color, Typeface face) {
+        TextView label = new TextView(app);
+        label.setText(value);
+        label.setTextSize(sp);
+        label.setTextColor(color);
+        label.setTypeface(face);
+        label.setIncludeFontPadding(false);
+        return label;
+    }
+    private Button button(String title, Runnable action) {
+        Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
+        b.setText(title);
+        b.setTextColor(accent);
+        b.setTextSize(15);
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    private void bars() {
+        header.removeAllViews();
+        footer.removeAllViews();
+        if (article) header.addView(button("‹ Back", app::back));
+        TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
+        title.setPadding(dp(10), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        header.addView(article ? button("Aa", this::appearance) : button("Search", this::search));
+        header.addView(button("Menu", this::menu));
+        footer.setVisibility(article ? View.GONE : View.VISIBLE);
+        if (article) return;
+        String[] names = {"Home", "Inbox", "Chat", "Activity"};
+        String[] paths = {"/", "/inbox", "/chat", "/activity"};
+        for (int i = 0; i < names.length; i++) {
+            String route = paths[i];
+            Button b = button(names[i], () -> { if (route.equals("/")) app.navigate(route); else app.site(route); });
+            b.setPadding(0, dp(8), 0, dp(8));
+            footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        }
+    }
+
+    void clear() {
+        if (list != null && !article && list.getChildCount() > 0) {
+            position = list.getFirstVisiblePosition();
+            offset = list.getChildAt(0).getTop();
+        }
+        if (list != null) list.setAdapter(null);
+        list = null;
+        page = null;
+        content.removeAllViews();
+    }
+
+    boolean hasRows() { return page != null; }
+
+    void message(String status, boolean retry) {
+        clear();
+        bars();
+        LinearLayout box = column();
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(26), dp(16), dp(26), dp(16));
+        box.addView(text("ACCOUNT " + slot, 13, accent, Typeface.DEFAULT_BOLD));
+        TextView prompt = text(status, 29, ink, Typeface.SERIF);
+        prompt.setPadding(0, dp(12), 0, dp(20));
+        box.addView(prompt);
+        Button login = button("Sign in on Substack", () -> app.site("/sign-in"));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(accent);
+        shape.setCornerRadius(dp(14));
+        login.setBackground(shape);
+        login.setTextColor(paper);
+        box.addView(login);
+        box.addView(button("Open website", () -> app.site(null)));
+        if (retry) box.addView(button("Reload", app::reload));
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.addView(box);
+        content.addView(scroll);
+    }
+
+    void reconnect() {
+        clear();
+        content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+    }
+
+    void show(JSONObject data) {
+        JSONArray rows = data.optJSONArray("rows");
+        if (rows == null || rows.length() == 0) { message("No readable items yet", true); return; }
+        String path = data.optString("path");
+        boolean same = page != null && path.equals(page.optString("path"));
+        int first = same ? list.getFirstVisiblePosition() : 0;
+        int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
+        clear();
+        page = data;
+        article = path.startsWith("/home/post/");
+        if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
+        if (!article) listPath = path;
+        bars();
+        list = new ListView(app);
+        list.setDividerHeight(0);
+        list.setCacheColorHint(Color.TRANSPARENT);
+        if (!article) {
+            TextView section = text(path.equals("/") ? "For you" : "Search results", 16, accent, Typeface.DEFAULT_BOLD);
+            section.setPadding(dp(20), dp(16), dp(20), dp(12));
+            list.addHeaderView(section, null, false);
+        }
+        list.addFooterView(button(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack",
+            () -> app.site(null)), null, false);
+        list.setAdapter(new BaseAdapter() {
+            public int getCount() { return rows.length(); }
+            public Object getItem(int index) { return rows.optJSONObject(index); }
+            public long getItemId(int index) { return index; }
+            public View getView(int index, View convert, ViewGroup parent) {
+                JSONObject row = rows.optJSONObject(index);
+                return article ? paragraph(row, convert) : card(row, convert);
+            }
+        });
+        content.addView(list);
+        list.setSelectionFromTop(first, top);
+    }
+
+    private View card(JSONObject row, View convert) {
+        LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
+        box.removeAllViews();
+        box.setPadding(dp(20), dp(14), dp(20), dp(14));
+        boolean post = "post".equals(row.optString("kind"));
+        String author = row.optString("author");
+        box.addView(text(author.isEmpty() ? post ? "Article" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
+        TextView body = text(row.optString("text"), post ? 22 : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
+        body.setLineSpacing(0, 1.2f);
+        body.setPadding(0, dp(8), 0, dp(10));
+        box.addView(body);
+        box.addView(text(post ? "Read article" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        box.setOnClickListener(v -> {
+            String target = row.optString("target");
+            if (post) app.navigate(target); else app.site(target);
+        });
+        return box;
+    }
+
+    private View paragraph(JSONObject row, View convert) {
+        String kind = row.optString("kind");
+        String value = row.optString("text");
+        if (kind.equals("embed")) return button(value, () -> app.site(null));
+        boolean heading = kind.equals("title") || kind.equals("heading");
+        TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
+        label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
+        label.setTypeface(Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
+        label.setTextColor(kind.equals("blockquote") ? muted : ink);
+        label.setLineSpacing(0, heading ? 1.1f : 1.32f);
+        int x = dp(kind.equals("blockquote") ? 36 : 21);
+        label.setPadding(x, dp(8), x, dp(8));
+        label.setTextIsSelectable(true);
+        SpannableString styled = new SpannableString(value);
+        JSONArray rich = row.optJSONArray("rich");
+        for (int i = 0; rich != null && i < rich.length(); i++) {
+            JSONArray span = rich.optJSONArray(i);
+            String token = span.optString(1);
+            int start = value.indexOf(token);
+            if (start < 0 || token.isEmpty()) continue;
+            Object style = switch (span.optString(0)) {
+                case "A" -> new ForegroundColorSpan(accent);
+                case "CODE" -> new TypefaceSpan("monospace");
+                case "EM", "I" -> new StyleSpan(Typeface.ITALIC);
+                default -> new StyleSpan(Typeface.BOLD);
+            };
+            styled.setSpan(style, start, start + token.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        label.setText(styled);
+        return label;
+    }
+
+    private void menu() {
+        String[] names = {"Reading & appearance", "Switch to account " + (slot == 1 ? 2 : 1),
+            "Open Substack", SECTIONS[0], SECTIONS[1], SECTIONS[2], SECTIONS[3], SECTIONS[4],
+            SECTIONS[5], SECTIONS[6], "Accessibility settings"};
+        new AlertDialog.Builder(app).setTitle("Account " + slot).setItems(names, (dialog, i) -> {
+            if (i == 0) appearance();
+            else if (i == 1) app.switchAccount(slot == 1 ? 2 : 1);
+            else if (i == 2) app.site(null);
+            else if (i == names.length - 1) DebugControls.showSettings(app);
+            else app.site(PATHS[i - 3]);
+        }).show();
+    }
+
+    private void appearance() {
+        String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text"};
+        new AlertDialog.Builder(app).setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
+            if (i < 3) {
+                prefs.edit().putString("theme", THEMES[i]).apply();
+                palette(THEMES[i]);
+            } else {
+                size = Math.max(15, Math.min(31, size + (i == 3 ? -2 : 2)));
+                prefs.edit().putInt("size", size).apply();
+            }
+            if (page != null) show(page); else app.reload();
+        }).show();
+    }
+
+    private void search() {
+        EditText query = new EditText(app);
+        query.setSingleLine();
+        query.setHint("Posts, publications or people");
+        new AlertDialog.Builder(app).setTitle("Search Substack").setView(query)
+            .setPositiveButton("Search", (d, i) -> {
+                String value = query.getText().toString().trim();
+                if (!value.isEmpty()) app.navigate("/search/" + Uri.encode(value));
+            }).setNegativeButton("Cancel", null).show();
+    }
+}
