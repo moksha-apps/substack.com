@@ -369,7 +369,8 @@ final class Reader {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
-        boolean post = "post".equals(row.optString("kind"));
+        boolean publication = "publication".equals(row.optString("kind"));
+        boolean post = publication || "post".equals(row.optString("kind"));
         boolean reply = "reply".equals(row.optString("kind"));
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
@@ -380,10 +381,11 @@ final class Reader {
         body.setPadding(0, dp(8), 0, dp(10));
         box.addView(body);
         addArtwork(box, row);
-        box.addView(text(post ? "Read article" : episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        box.addView(text(publication ? "Open publication · separate session" : post ? "Read article" : episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
         box.setOnClickListener(v -> {
             String target = row.optString("target");
-            if (episode || post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
+            if (publication) app.link(target);
+            else if (episode || post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
         });
         return box;
     }

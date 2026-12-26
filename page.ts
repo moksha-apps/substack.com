@@ -147,6 +147,35 @@ function discussion(doc: Document, path: string, rows: object[]) {
   }
 }
 
+const inboxRoutes = new Map<string, string>();
+
+function indexInbox(body: string) {
+  // Use only a post's own canonical URL and numeric ID, never an enclosing publication ID.
+  let remaining = 3000;
+  function visit(record: unknown, depth: number) {
+    if (!record || typeof record !== 'object' || depth > 7 || --remaining < 0) return;
+    if ('canonical_url' in record && typeof record.canonical_url === 'string' && 'id' in record) {
+      const id = record.id;
+      if ((typeof id === 'string' || Number.isSafeInteger(id)) && /^\d+$/.test(String(id))) {
+        try {
+          const url = new URL(record.canonical_url);
+          if (url.protocol === 'https:' && !url.username && !url.password && /^\/p\/[^/]+$/.test(url.pathname)) {
+            const key = url.origin + url.pathname;
+            const path = '/home/post/p-' + id;
+            if (inboxRoutes.size < 256)
+              inboxRoutes.set(key, (inboxRoutes.get(key) ?? path) === path ? path : '');
+          }
+        } catch { /* Ignore an unusable link. */ }
+      }
+    }
+    for (const child of Object.values(record)) {
+      if (remaining < 0) break;
+      visit(child, depth + 1);
+    }
+  }
+  try { visit(JSON.parse(body), 0); } catch { return; }
+}
+
 function extract(doc: Document) {
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
@@ -188,9 +217,29 @@ function extract(doc: Document) {
         ...artwork(card), target: '/home/post/p-' + id});
       if (data.rows.length >= 24) break;
     }
-    if (path === '/inbox/saved' && !data.rows.length) {
-      const empty = 'You’re all caught up.';
-      if (doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
+    if (path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts')) {
+      for (const card of doc.querySelectorAll<HTMLAnchorElement>('a.reader2-inbox-post[href]')) {
+        if (data.rows.length >= 24) break;
+        if (card.protocol !== 'https:' || card.username || card.password || !/^\/p\/[^/]+$/.test(card.pathname)) continue;
+        const url = card.origin + card.pathname;
+        const target = inboxRoutes.get(url);
+        const key = target?.split('p-').pop() || url;
+        const text = (card.innerText || card.textContent || '').trim();
+        if (!text || seen.has(key) || url.length > 2048) continue;
+        seen.add(key);
+        data.rows.push({kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
+          text: text.slice(0, 500), ...artwork(card), target: target || url});
+      }
+    }
+    if (!data.rows.length) {
+      const messages: Record<string,string> = {
+        '/inbox/paid': 'You’re all caught up.',
+        '/inbox/saved': 'You’re all caught up.',
+        '/inbox/podcasts/latest': 'New episodes from shows you subscribe to show up here.',
+        '/inbox/podcasts/saved': 'Nothing saved yet',
+      };
+      const empty = messages[path];
+      if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
     }
   } else if (path === '/' || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
@@ -246,6 +295,13 @@ function sections(raw: string) {
 startAgent(definePageModule({
   start(page) {
     page.net.holdMedia(true);
+    if (page.net.supported && location.pathname.startsWith('/inbox')) {
+      const route = location.pathname;
+      page.net.tap(['/api/v1/inbox/', '/api/vn/inbox/'], response => {
+        if (location.pathname !== route || response.status !== 200 || response.method !== 'GET') return;
+        if (new URL(response.url).origin === 'https://substack.com') indexInbox(response.body);
+      });
+    }
   },
   controls: {
     playback(args: {route: string; operation: string}, doc: Document) {
