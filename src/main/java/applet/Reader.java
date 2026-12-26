@@ -38,7 +38,8 @@ final class Reader {
     private final LinearLayout header, footer;
     private final FrameLayout content;
     private final int slot;
-    private int ink, muted, accent, surface, size;
+    private int ink, muted, surface, size;
+    int accent;
     int paper;
     private boolean article, confirmed;
     private JSONObject page;
@@ -179,7 +180,12 @@ final class Reader {
     boolean hasRows() { return page != null || confirmed; }
 
     void message(String status, boolean retry) {
+        message(status, retry, false);
+    }
+
+    private void message(String status, boolean retry, boolean verified) {
         clear();
+        confirmed = verified;
         bars();
         LinearLayout box = column();
         box.setGravity(Gravity.CENTER_VERTICAL);
@@ -194,7 +200,7 @@ final class Reader {
         shape.setCornerRadius(dp(14));
         login.setBackground(shape);
         login.setTextColor(paper);
-        if (status.startsWith("Sign in") || status.startsWith("Check") || status.startsWith("Opening")) box.addView(login);
+        if (!confirmed) box.addView(login);
         box.addView(button("Open website", () -> app.site(null)));
         if (retry) box.addView(button("Reload", app::reload));
         ScrollView scroll = new ScrollView(app);
@@ -212,8 +218,7 @@ final class Reader {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0) {
             String empty = data.optString("empty");
-            message(empty.isEmpty() ? "No readable items yet" : empty, true);
-            confirmed = !empty.isEmpty();
+            message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
         String path = data.optString("path");

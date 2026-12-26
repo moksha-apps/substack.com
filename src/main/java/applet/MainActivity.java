@@ -62,7 +62,6 @@ public final class MainActivity extends ComponentActivity {
             StringBuilder id = new StringBuilder();
             for (byte b : bytes) id.append(String.format("%02x", b & 255));
             profile = id.toString();
-
         }
         getOnBackPressedDispatcher().addCallback(this, back);
         root = new FrameLayout(this);
@@ -264,7 +263,7 @@ public final class MainActivity extends ComponentActivity {
         ready.whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
-            visit = session.showWebsite("main", new WebsiteSheet("Substack", "Close to return to your reader"));
+            visit = session.showWebsite("main", new WebsiteSheet("Substack", "Close to return to your reader", reader.paper, reader.accent));
             visit.whenCompleteAsync((opened, error) -> {
                 if (current(ticket) && (error != null || !opened)) read(true);
             }, main);
