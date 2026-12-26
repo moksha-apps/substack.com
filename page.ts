@@ -128,7 +128,9 @@ function discussion(doc: Document, path: string, rows: object[]) {
 }
 
 function extract(doc: Document) {
-  const path = doc.location.pathname;
+  const pathname = doc.location.pathname;
+  const posts = pathname.startsWith('/search/') && new URLSearchParams(doc.location.search).get('searching') === 'all_posts';
+  const path = posts ? pathname + '?searching=all_posts' : pathname;
   const data = { path, rows: [] as object[], overflow: false, empty: '' };
   if (!owner(doc)) return '';
   const body = doc.querySelector('article .available-content .body.markup');
@@ -139,7 +141,7 @@ function extract(doc: Document) {
     articleRows(body, data.rows);
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
-  } else if (path.startsWith('/inbox') || path === '/activity') {
+  } else if (posts || path.startsWith('/inbox') || path === '/activity') {
     const seen = new Set<string>();
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
       const id = link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
@@ -153,12 +155,12 @@ function extract(doc: Document) {
       const text = (card.innerText || card.textContent || '').trim();
       if (text.length < 4) continue;
       seen.add(id);
-      const audio = path.startsWith('/inbox/podcasts');
+      const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
       data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500),
         ...artwork(card), target: '/home/post/p-' + id});
       if (data.rows.length >= 24) break;
     }
-    if (!data.rows.length) {
+    if (!posts && !data.rows.length) {
       const empty = path === '/activity' ? 'You don’t have any activity yet.' : 'You’re all caught up.';
       if (doc.body?.textContent?.includes(empty)) data.empty = empty;
     }

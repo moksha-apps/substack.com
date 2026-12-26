@@ -37,6 +37,10 @@ final class Reader {
     final LinearLayout screen;
     private final LinearLayout header, footer;
     private final FrameLayout content;
+    private final HorizontalScrollView filters;
+    private String destination = "/";
+    private static final String[] INBOX_NAMES = {"All", "Listen", "Paid", "Saved", "History"};
+    private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
     private int ink, muted, surface, size;
     int accent;
@@ -68,6 +72,7 @@ final class Reader {
     }
 
     void destination(String path) {
+        destination = path;
         article = MainActivity.isDetail(path);
         note = article && !path.startsWith("/home/post/");
         if (!article) { articlePosition = 0; articleOffset = 0; }
@@ -83,7 +88,10 @@ final class Reader {
         header = bar();
         content = new FrameLayout(app);
         footer = bar();
+        filters = new HorizontalScrollView(app);
+        filters.setHorizontalScrollBarEnabled(false);
         screen.addView(header, -1, -2);
+        screen.addView(filters, -1, -2);
         screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         screen.addView(footer, -1, -2);
         ViewCompat.setOnApplyWindowInsetsListener(screen, (view, insets) -> {
@@ -141,7 +149,47 @@ final class Reader {
         b.setOnClickListener(v -> action.run());
         return b;
     }
+    private void selection(Button tab, boolean active) {
+        tab.setSelected(active);
+        if (!active) return;
+        tab.setTypeface(Typeface.DEFAULT_BOLD);
+        tab.setTextColor(ink);
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(15));
+        background.setColor(surface);
+        tab.setBackground(background);
+    }
+
+    private void filterBar() {
+        filters.removeAllViews();
+        boolean search = destination.startsWith("/search/");
+        if (!search && !java.util.Arrays.asList(INBOX_ROUTES).contains(destination)) {
+            filters.setVisibility(View.GONE);
+            return;
+        }
+        filters.setVisibility(View.VISIBLE);
+        LinearLayout strip = bar();
+        filters.addView(strip);
+        String query = destination.split("[?]", 2)[0];
+        String[] labels = search ? new String[]{"Top", "Posts", "Publications", "People", "Podcasts"} : INBOX_NAMES;
+        String[] routes = search ? new String[]{query, query + "?searching=all_posts", query + "?searching=publication",
+            query + "?searching=profile", query + "?searching=podcast"} : INBOX_ROUTES;
+        for (int i = 0; i < labels.length; i++) {
+            boolean website = search && i > 1;
+            String route = routes[i];
+            Button tab = button(labels[i], () -> {
+                if (website) app.site(route);
+                else if (!destination.equals(route)) app.navigate(route);
+            });
+            if (website) tab.setContentDescription(labels[i] + " on Substack");
+            strip.addView(tab);
+            selection(tab, destination.equals(route));
+            if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
+        }
+    }
+
     private void bars() {
+        filterBar();
         header.removeAllViews();
         footer.removeAllViews();
         if (article) header.addView(button("‹ Back", app::back));
@@ -158,6 +206,7 @@ final class Reader {
             String route = paths[i];
             Button b = button(names[i], () -> { if (route.equals("/chat")) app.site(route); else app.navigate(route); });
             b.setPadding(0, dp(8), 0, dp(8));
+            selection(b, route.equals(destination) || (route.equals("/inbox") && destination.startsWith("/inbox/")));
             footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
     }
@@ -243,6 +292,7 @@ final class Reader {
         list.setCacheColorHint(Color.TRANSPARENT);
         if (!article) {
             String name = path.equals("/") ? "For you" : "Search results";
+            for (int i = 0; i < INBOX_ROUTES.length; i++) if (path.equals(INBOX_ROUTES[i])) name = INBOX_NAMES[i];
             for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
             TextView section = text(name, 16, accent, Typeface.DEFAULT_BOLD);
             section.setPadding(dp(20), dp(16), dp(20), dp(12));
