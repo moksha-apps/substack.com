@@ -39,9 +39,12 @@ type Span = [string, number, number, string?];
 function readBlock(block: Element, kind: string, prefix = '') {
   let text = prefix;
   const rich: Span[] = [];
+  const anchors: string[] = [];
   const visit = (node: Node) => {
     if (node.nodeType === Node.TEXT_NODE) { text += node.textContent; return; }
     if (!(node instanceof Element) || node.matches('script,style,noscript,[hidden],button,svg')) return;
+    const id = node.id || (node instanceof HTMLAnchorElement ? node.name : '');
+    if (id && id.length <= 160 && anchors.length < 16) anchors.push(id);
     if (node.tagName === 'BR') { text += '\n'; return; }
     const start = text.length;
     for (const child of node.childNodes) visit(child);
@@ -60,7 +63,7 @@ function readBlock(block: Element, kind: string, prefix = '') {
   visit(block);
   text = text.trimEnd();
   for (const span of rich) span[2] = Math.min(span[2], text.length);
-  return { kind, text, rich };
+  return { kind, text, rich, ...(anchors.length ? {anchors} : {}) };
 }
 
 function artwork(container: Element) {
@@ -92,7 +95,11 @@ function articleRows(body: Element, rows: object[]) {
     }
     if (block.matches('ul,ol')) {
       let n = Number(block.getAttribute('start')) || 1;
-      for (const item of block.children) rows.push(readBlock(item, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
+      for (const item of block.children) {
+        rows.push(readBlock(item, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
+        if (item.querySelector('img,video,audio,iframe,embed,object,table'))
+          rows.push({kind: 'embed', ...artwork(item), text: 'Open embedded content on Substack'});
+      }
       continue;
     }
     const only = block.firstElementChild;

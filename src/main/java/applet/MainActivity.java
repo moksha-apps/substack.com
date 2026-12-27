@@ -189,9 +189,13 @@ public final class MainActivity extends ComponentActivity {
     void link(String url) {
         android.net.Uri uri = android.net.Uri.parse(url);
         if (session == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return;
-        if ("substack.com".equals(uri.getEncodedAuthority()) && uri.getEncodedFragment() == null) {
+        if ("substack.com".equals(uri.getEncodedAuthority())) {
             String route = uri.getEncodedPath();
             if (route == null || route.isEmpty()) route = "/";
+            if (uri.getFragment() != null && samePage(path, route)) {
+                if (!reader.jumpToFragment(uri.getFragment())) site(null);
+                return;
+            }
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
@@ -227,7 +231,7 @@ public final class MainActivity extends ComponentActivity {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
-        } else history.clear();
+        } else if (!target.startsWith("/search/")) history.clear();
         display(target);
     }
 

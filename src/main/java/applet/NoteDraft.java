@@ -112,11 +112,13 @@ final class NoteDraft {
         if (prefs.contains("pending")) { recover(); return; }
         boolean transferred = prefs.getBoolean("transferred", false);
         EditText input = new EditText(app);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         input.setHint("What’s on your mind?");
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setMinLines(5);
         input.setMaxLines(12);
-        input.setSaveEnabled(false);
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});
         input.setText(prefs.getString("body", ""));
         input.setSelection(input.length());
@@ -137,7 +139,9 @@ final class NoteDraft {
                 : "Saved on this device. Review copies the text to Substack. Only Post publishes it.")
             .setNeutralButton(transferred ? "Start new Note" : null, null)
             .setView(input).setNegativeButton("Close", null)
-            .setPositiveButton("Review on Substack", null).show();
+            .setPositiveButton("Review on Substack", null).create();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
         if (transferred) {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {

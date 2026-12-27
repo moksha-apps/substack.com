@@ -756,6 +756,22 @@ final class Reader {
         time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
     }
 
+    boolean jumpToFragment(String fragment) {
+        if (page == null || list == null || !article || fragment.isEmpty()) return false;
+        JSONArray rows = page.optJSONArray("rows");
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray anchors = rows.optJSONObject(i).optJSONArray("anchors");
+            if (anchors == null) continue;
+            for (int j = 0; j < anchors.length(); j++) {
+                if (!fragment.equals(anchors.optString(j))) continue;
+                pendingPosition = -1;
+                list.setSelectionFromTop(i + list.getHeaderViewsCount(), 0);
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void tableOfContents() {
         if (page == null || list == null || !article || note) return;
         JSONArray rows = page.optJSONArray("rows");
