@@ -211,6 +211,8 @@ public final class MainActivity extends ComponentActivity {
         if ("substack.com".equals(uri.getEncodedAuthority())) {
             String route = uri.getEncodedPath();
             if (route == null || route.isEmpty()) route = "/";
+            // A body link must not bypass the same mark-read warning as the tab.
+            if (sensitive(route)) { reader.openSection(route); return; }
             if (uri.getFragment() != null && samePage(path, route)) {
                 if (!reader.jumpToFragment(uri.getFragment())) site(null);
                 return;
@@ -777,7 +779,14 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (!target.isEmpty()) { site(target); return; }
+            if (path.equals("/activity") && isDetail(target)) {
+                navigate(target);
+                return;
+            }
+            if (path.equals("/chat") && target.matches("/chat/(?:thread/)?[0-9]+")) {
+                site(target);
+                return;
+            }
             if (!path.equals("/settings")) return;
             String args = "{\"title\":" + JSONObject.quote(title) + "}";
             session.control("main", "revealSetting", args, JSON, "true"::equals)

@@ -603,10 +603,11 @@ final class Reader {
             box.addView(text(row.optString("title"), 19, ink, Typeface.DEFAULT_BOLD));
             String target = row.optString("target");
             String route = destination;
-            box.addView(text("Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
+            boolean articleLink = route.equals("/activity") && MainActivity.isDetail(target);
+            box.addView(text(articleLink ? "Open in reader" : "Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
             box.setOnClickListener(v -> {
                 if (!route.equals(destination) || page == null) return;
-                contents = readerDialog().setTitle("Continue on Substack?")
+                contents = readerDialog().setTitle(articleLink ? "Open in reader?" : "Continue on Substack?")
                     .setMessage(route.equals("/settings") ? "Review this section on the website. Changes require your action."
                         : "Opening this item may mark it read. Nothing will be sent automatically.")
                     .setNegativeButton("Cancel", null)
