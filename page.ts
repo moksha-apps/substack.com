@@ -234,13 +234,32 @@ function extract(doc: Document) {
   const profile = owner(doc);
   if (!profile) return '';
   const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
+  const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies))?$/);
+  const main = doc.querySelector('main,[role="main"]');
+  if (person) {
+    const selected = main?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().toLowerCase();
+    if (!main || selected !== (person[1] || 'activity')) return '';
+    if (selected === 'posts') {
+      const seen = new Set<string>();
+      for (const card of main.querySelectorAll<HTMLAnchorElement>('a.reader2-inbox-post[href]')) {
+        const id = card.pathname.match(/^\/@[\w.-]+\/(p-\d+)$/)?.[1];
+        const text = card.innerText.trim();
+        if (!id || seen.has(id) || card.origin !== 'https://substack.com' || !text) continue;
+        seen.add(id);
+        data.rows.push({kind: 'post', text: text.slice(0, 500), ...artwork(card), target: '/home/post/' + id});
+        if (data.rows.length >= 24) break;
+      }
+    }
+  }
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
     data.media = media[0].tagName === 'VIDEO' ? 'Video' : 'Audio';
     data.rows.push({kind: 'player', text: data.media});
   }
-  if (notePath.test(path)) {
+  if (person?.[1] === 'posts') {
+    data.overflow = true;
+  } else if (notePath.test(path)) {
     discussion(doc, path, data.rows);
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
@@ -292,9 +311,9 @@ function extract(doc: Document) {
       const empty = messages[path];
       if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
     }
-  } else if (path === '/' || path === '/explore' || path.startsWith('/search/')) {
+  } else if (person || path === '/' || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
-    for (const item of doc.querySelectorAll<HTMLElement>('[data-entity-key]')) {
+    for (const item of (person && main ? main : doc).querySelectorAll<HTMLElement>('[data-entity-key]')) {
       const key = item.dataset.entityKey || '';
       if (!/^[cp]-\d+$/.test(key) || seen.has(key)) continue;
       seen.add(key);

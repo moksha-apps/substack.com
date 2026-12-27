@@ -60,11 +60,12 @@ public final class MainActivity extends ComponentActivity {
     private int recoveryAttempts, proofAttempts;
     private long stableTicket = -1;
     private int slot;
-    private String path = "/", previous = "/", epoch;
+    private String path = "/", epoch;
+    private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             if (player != null) { stopMedia(); return; }
-            if (isDetail(path)) navigate(previous);
+            if (!history.isEmpty()) display(history.removeLast());
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
             else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
         }
@@ -89,9 +90,10 @@ public final class MainActivity extends ComponentActivity {
         reader = new Reader(this, prefs);
         if (saved != null && saved.getInt("slot") == slot) {
             path = saved.getString("route", "/");
-            previous = saved.getString("previous", "/");
+            var routes = saved.getStringArrayList("history");
+            if (routes != null) history.addAll(routes);
             back.setEnabled(!path.equals("/"));
-            reader.restorePosition(saved, isDetail(path) ? previous : path);
+            reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
             reader.destination(path);
             dirty = true;
         }
@@ -197,9 +199,23 @@ public final class MainActivity extends ComponentActivity {
         return left.replaceFirst("^p-", "").equals(right.replaceFirst("^p-", ""));
     }
 
+    static boolean isProfile(String route) {
+        return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies))?");
+    }
+
     void navigate(String target) {
+        if (isDetail(target) || isProfile(target)) {
+            boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
+            if (!tab && !target.equals(path)) {
+                if (history.size() == 24) history.removeFirst();
+                history.addLast(path);
+            }
+        } else history.clear();
+        display(target);
+    }
+
+    private void display(String target) {
         proofAttempts = recoveryAttempts = 0;
-        if (isDetail(target)) previous = path;
         path = target;
         back.setEnabled(!path.equals("/"));
         read(true);
@@ -534,7 +550,7 @@ public final class MainActivity extends ComponentActivity {
         if (switching) return;
         out.putInt("slot", slot);
         out.putString("route", path);
-        out.putString("previous", previous);
+        out.putStringArrayList("history", new java.util.ArrayList<>(history));
         reader.savePosition(out);
     }
 

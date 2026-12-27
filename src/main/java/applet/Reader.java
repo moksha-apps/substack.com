@@ -178,6 +178,20 @@ final class Reader {
 
     private void filterBar() {
         filters.removeAllViews();
+        if (MainActivity.isProfile(destination)) {
+            filters.setVisibility(View.VISIBLE);
+            LinearLayout tabs = bar();
+            filters.addView(tabs);
+            String base = "/" + destination.split("/")[1];
+            for (String label : new String[]{"Activity", "Posts", "Replies", "Likes"}) {
+                String route = label.equals("Activity") ? base : base + "/" + label.toLowerCase(java.util.Locale.ROOT);
+                Button tab = button(label, () -> { if (!destination.equals(route)) app.navigate(route); });
+                selection(tab, destination.equals(route));
+                tabs.addView(tab);
+            }
+            tabs.addView(button("Full profile", () -> app.site(base)));
+            return;
+        }
         boolean search = destination.startsWith("/search/");
         boolean podcasts = java.util.Arrays.asList(PODCAST_ROUTES).contains(destination);
         if (!search && !podcasts && !java.util.Arrays.asList(INBOX_ROUTES).contains(destination)) {
@@ -206,7 +220,7 @@ final class Reader {
         filterBar();
         header.removeAllViews();
         footer.removeAllViews();
-        if (article) header.addView(button("‹ Back", app::back));
+        if (article || MainActivity.isProfile(destination)) header.addView(button("‹ Back", app::back));
         if (article && !note && page != null) header.addView(button("Comments", this::comments));
         TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
         title.setPadding(dp(10), 0, 0, 0);
@@ -326,6 +340,7 @@ final class Reader {
             String name = path.equals("/") ? "For you" : path.startsWith("/inbox/podcasts") ? "Podcasts" : "Search results";
             for (int i = 0; i < INBOX_ROUTES.length; i++) if (path.equals(INBOX_ROUTES[i])) name = INBOX_NAMES[i];
             for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
+            if (MainActivity.isProfile(path)) name = path.split("/")[1];
             TextView section = text(name, 16, accent, Typeface.DEFAULT_BOLD);
             section.setPadding(dp(20), dp(16), dp(20), dp(12));
             list.addHeaderView(section, null, false);
@@ -388,7 +403,11 @@ final class Reader {
             String label = "Open " + row.optString("category");
             if (row.optBoolean("external")) label += " · separate session";
             box.addView(text(label, 14, accent, Typeface.DEFAULT_BOLD));
-            box.setOnClickListener(v -> app.link(row.optString("target")));
+            box.setOnClickListener(v -> {
+                String target = row.optString("target");
+                if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
+                else app.link(target);
+            });
             return box;
         }
         boolean publication = "publication".equals(row.optString("kind"));
@@ -430,7 +449,10 @@ final class Reader {
     private View profile(JSONObject row) {
         String name = row.optString("author", "View Note");
         String path = row.optString("profile");
-        Button open = button(name, () -> app.site(path.isEmpty() ? null : path));
+        Button open = button(name, () -> {
+            if (MainActivity.isProfile(path)) app.navigate(path);
+            else app.site(path.isEmpty() ? null : path);
+        });
         open.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         open.setPadding(dp(2), 0, dp(2), 0);
         open.setContentDescription(path.isEmpty() ? name : "View profile · " + name);
@@ -620,7 +642,7 @@ final class Reader {
         add.accept("Switch to account " + other, () -> app.switchAccount(other));
         if (page != null && !page.optString("profile").isEmpty()) {
             add.accept("My profile", () -> {
-                if (page != null && !page.optString("profile").isEmpty()) app.site(page.optString("profile"));
+                if (page != null && !page.optString("profile").isEmpty()) app.navigate(page.optString("profile"));
             });
             add.accept("Create on Substack", app::createOnSite);
         }
