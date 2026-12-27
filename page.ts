@@ -1,4 +1,8 @@
+// Bind native Resume to the same element and source the person already played.
+// Keep the source in the page, never expose it to the applet.
+let resumable: { item: HTMLMediaElement; source: string; key: string; route: string } | undefined;
 function pauseLocal(doc: Document) {
+  resumable = undefined;
   const local = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'))
     .filter(item => item.remote?.state !== 'connected');
   for (const item of local) if (!item.paused) item.pause();
@@ -497,6 +501,15 @@ startAgent(definePageModule({
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
+    doc.addEventListener('playing', event => {
+      const item = event.target;
+      if (!(item instanceof HTMLMediaElement) || !item.closest('article') || doc.hidden ||
+          !item.currentSrc || item.remote?.state === 'connected') return;
+      resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname};
+    }, true);
+    doc.addEventListener('emptied', event => {
+      if (resumable?.item === event.target) resumable = undefined;
+    }, true);
     page.net.holdMedia(true);
     if (page.net.supported && location.pathname.startsWith('/inbox')) {
       const route = location.pathname;
@@ -507,15 +520,25 @@ startAgent(definePageModule({
     }
   },
   controls: {
-    playback(args: {route: string; operation: string}, doc: Document) {
+    playback(args: {route: string; operation: string; key?: string}, doc: Document) {
       if (args.operation === 'stopLocal') return pauseLocal(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
       const player = candidates[0];
+      if (player.remote?.state === 'connected') return null;
+      const key = resumable?.item === player && resumable.source === player.currentSrc &&
+        resumable.route === args.route && !player.ended && !player.error ? resumable.key : '';
       if (args.operation === 'pause') player.pause();
       else {
         if (!owner(doc)) return null;
         switch (args.operation) {
+          case 'resume':
+            if (!key || key !== args.key || doc.hidden || !player.paused) return null;
+            // Never hold up Pause waiting on the network. The next status refresh confirms play.
+            void player.play().catch(() => {
+              if (resumable?.key === key) resumable = undefined;
+            });
+            break;
           case 'rewind': player.currentTime = Math.max(0, player.currentTime - 15); break;
           case 'forward':
             if (Number.isFinite(player.duration)) player.currentTime = Math.min(player.duration, player.currentTime + 15);
@@ -524,7 +547,7 @@ startAgent(definePageModule({
           default: return null;
         }
       }
-      return { paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      return { key, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {

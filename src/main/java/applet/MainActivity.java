@@ -220,7 +220,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void navigate(String target) {
-        if (isDetail(target) || isProfile(target) || isPodcastList(target)) {
+        if (isDetail(target) || isProfile(target) || isPodcastList(target) ||
+                (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
             if (!tab && !target.equals(path)) {
                 if (history.size() == 24) history.removeFirst();
@@ -377,7 +378,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private CompletableFuture<JSONObject> control(String operation) {
-        String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation) + "}";
+        String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation)
+            + ",\"key\":" + JSONObject.quote(resumeKey) + "}";
         return session.control("main", "playback", args, JSON, value -> {
             try { return new JSONObject(value); }
             catch (Exception invalid) { throw new IllegalArgumentException(); }
@@ -387,6 +389,7 @@ public final class MainActivity extends ComponentActivity {
     void mediaCommand(String operation) {
         if (player == null || !current(generation)) return;
         if (controlling) {
+            if (operation.equals("resume")) return;
             if (operation.equals("pause")) {
                 if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
             } else if (!operation.equals("status") && queuedControls.size() < 12) {
@@ -417,6 +420,7 @@ public final class MainActivity extends ComponentActivity {
                     }
                 } else {
                     statusFailures = 0;
+                    resumeKey = state.optString("key");
                     reader.playerState(strip, state);
                 }
                 if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
@@ -425,6 +429,7 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    private String resumeKey = "";
     private int pauseTicket;
     private boolean pauseUnconfirmed;
     private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
@@ -470,6 +475,7 @@ public final class MainActivity extends ComponentActivity {
         handler.removeCallbacks(refreshPlayer);
         root.removeView(player);
         player = null;
+        resumeKey = "";
         queuedControls.clear();
         statusFailures = 0;
         controlling = false;

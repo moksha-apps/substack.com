@@ -708,9 +708,11 @@ final class Reader {
     void playerState(LinearLayout strip, JSONObject state) {
         Button play = (Button) strip.getChildAt(2);
         boolean paused = state.optBoolean("paused", true);
-        play.setText(paused ? "Paused" : "Pause");
-        play.setEnabled(!paused);
-        play.setContentDescription(paused ? "Paused. Tap the website player to resume." : "Pause");
+        boolean resume = paused && !state.optString("key").isEmpty();
+        play.setText(resume ? "Resume" : paused ? "Paused" : "Pause");
+        play.setEnabled(!paused || resume);
+        play.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
+        play.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
         int seconds = state.optInt("elapsed");
         TextView time = (TextView) strip.getChildAt(4);
         time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
