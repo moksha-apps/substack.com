@@ -51,7 +51,7 @@ final class Reader {
     private boolean article, note, confirmed;
     private JSONObject page;
     private ListView list;
-    private AlertDialog discussion;
+    private AlertDialog discussion, contents;
     private BaseAdapter commentAdapter;
     private TextView commentStatus;
     private BaseAdapter adapter;
@@ -256,6 +256,8 @@ final class Reader {
 
     void clear() {
         capturePosition();
+        if (contents != null) contents.dismiss();
+        contents = null;
         if (discussion != null) discussion.dismiss();
         discussion = null;
         commentAdapter = null;
@@ -636,6 +638,39 @@ final class Reader {
         time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
     }
 
+    private void tableOfContents() {
+        if (page == null || list == null || !article || note) return;
+        JSONArray rows = page.optJSONArray("rows");
+        java.util.ArrayList<String> titles = new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> positions = new java.util.ArrayList<>();
+        titles.add("Beginning");
+        positions.add(0);
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject block = rows.optJSONObject(i);
+            if (!"heading".equals(block.optString("kind"))) continue;
+            String title = block.optString("text").trim();
+            if (title.isEmpty()) continue;
+            titles.add(title.length() > 120 ? title.substring(0, 119) + "…" : title);
+            positions.add(i + list.getHeaderViewsCount());
+        }
+        titles.add("End of available text");
+        positions.add(rows.length() + list.getHeaderViewsCount());
+        ListView current = list;
+        contents = new AlertDialog.Builder(app).setTitle("Jump to section")
+            .setItems(titles.toArray(new String[0]), (dialog, which) -> {
+                if (list != current) return;
+                pendingPosition = -1;
+                current.setSelectionFromTop(positions.get(which), 0);
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void share(String route) {
+        if (page == null || !route.equals(destination) || !MainActivity.isDetail(route)) return;
+        android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "https://substack.com" + route);
+        app.startActivity(android.content.Intent.createChooser(send, "Share link"));
+    }
+
     private void menu() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
@@ -643,6 +678,14 @@ final class Reader {
             labels.add(name);
             actions.add(action);
         };
+        if (article && page != null) {
+            String route = destination;
+            if (!note) add.accept("Jump to section", this::tableOfContents);
+            add.accept("Share link", () -> share(route));
+            add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
+                if (page != null && route.equals(destination)) app.site(null);
+            });
+        }
         add.accept("Reading & appearance", this::appearance);
         int other = slot == 1 ? 2 : 1;
         add.accept("Switch to account " + other, () -> app.switchAccount(other));
