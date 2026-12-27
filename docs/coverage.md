@@ -35,3 +35,15 @@ The synthetic text entered locally on 5a82884 was present after the upgrade and 
 ## Reader follow-up
 
 Podcast lists now follow validated show and collection links. Native Resume is restricted to an already played local element on the same article and media source. Website controls handle first play. Test a changed source, Pause and a denied resume. The activity keeps its browser on keyboard, font scale and density changes. Check text sizing, active dialogs, playback and reading position on a device.
+
+## Samsung on 1c15473
+
+Search → Posts → Read article returned a native article with Back, Comments, Aa and Menu after the in-place upgrade. This checks routing. Section jumps, actual footnote targets, long reading position and interrupted media still need separate checks. Browser mute is independent of pause. A top document with no observed media cannot confirm silence. Check Menu → Restore browser sound after an interruption.
+
+On 515818c Show more reads another 24 loaded rows up to the size or 120-row limit. Verify Back with a long loaded list and different search filters. It does not request additional content from a server. On e52093b the local article editor reports disk save results and warns about truncated input. Reopen an existing synthetic draft without changing or publishing it. Check that rotating with comments open retains the discussion and resizes its list.
+
+Revision a9f70ef clears exposure to earlier site media after a proven main document replacement. Outside links can outlive that document, so they keep interruption protection. Muted player entry offers a direct sound confirmation. Article positions now start independently when following another article link. Check A → B → A as well as returning to a reordered list. The Android transfer exclusion applies on supported newer phones and remains unverified on Android 11.
+
+## Samsung on 9e38775 and 95155a8
+
+On 9e38775 the existing private article opened. Switching to the Music app and returning landed on For you, losing the open editor. c8bc522 records the interrupted editor type before the window loses proof. It requires the same owner to reopen it. 95155a8 also adds a subtitle and local preview. After upgrading in place, Menu → Local article draft → Preview on device showed Private preview. Back to editing returned to the editor. After the same switch to Music and back the editor was visible in two consecutive inspections. This verifies the dialog flow only. No content was changed, sent or transferred. No live publishing, purchase or recipient action was tested. Process recreation, a disk failure and an interrupted Note transfer need separate evidence.
