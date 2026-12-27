@@ -828,6 +828,38 @@ final class Reader {
         return false;
     }
 
+    private void findInArticle() {
+        if (page == null || list == null || !article || note) return;
+        ListView current = list;
+        EditText field = new EditText(app);
+        field.setHint("Text in loaded paragraphs");
+        field.setSingleLine();
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(150)});
+        contents = new AlertDialog.Builder(app).setTitle("Find in article").setView(field)
+            .setPositiveButton("Find", null).setNegativeButton("Cancel", null).show();
+        AlertDialog prompt = contents;
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (list != current || page == null) { prompt.dismiss(); return; }
+            String term = field.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            if (term.isEmpty()) { field.setError("Enter a word or phrase"); return; }
+            JSONArray rows = page.optJSONArray("rows");
+            int start = Math.max(0, current.getFirstVisiblePosition() - current.getHeaderViewsCount() + 1);
+            for (int step = 0; step < rows.length(); step++) {
+                int row = (start + step) % rows.length();
+                String body = rows.optJSONObject(row).optString("text");
+                if (!body.toLowerCase(java.util.Locale.ROOT).contains(term)) continue;
+                pendingPosition = -1;
+                current.setSelectionFromTop(row + current.getHeaderViewsCount(), 0);
+                prompt.dismiss();
+                return;
+            }
+            field.setError("No match in the loaded text");
+        });
+    }
+
     private void tableOfContents() {
         if (page == null || list == null || !article || note) return;
         JSONArray rows = page.optJSONArray("rows");
@@ -846,11 +878,24 @@ final class Reader {
         titles.add("End of available text");
         positions.add(rows.length() + list.getHeaderViewsCount());
         ListView current = list;
+        JSONArray original = rows;
         contents = new AlertDialog.Builder(app).setTitle("Jump to section")
             .setItems(titles.toArray(new String[0]), (dialog, which) -> {
-                if (list != current) return;
+                if (list != current || page == null) return;
+                JSONArray latest = page.optJSONArray("rows");
+                int position = positions.get(which);
+                if (which == titles.size() - 1) position = latest.length() + current.getHeaderViewsCount();
+                else if (which > 0) {
+                    int index = position - current.getHeaderViewsCount();
+                    JSONObject now = latest.optJSONObject(index);
+                    if (now == null || !"heading".equals(now.optString("kind")) ||
+                            !now.optString("text").equals(original.optJSONObject(index).optString("text"))) {
+                        tableOfContents();
+                        return;
+                    }
+                }
                 pendingPosition = -1;
-                current.setSelectionFromTop(positions.get(which), 0);
+                current.setSelectionFromTop(position, 0);
             }).setNegativeButton("Cancel", null).show();
     }
 
@@ -870,7 +915,10 @@ final class Reader {
         };
         if (article && page != null) {
             String route = destination;
-            if (!note) add.accept("Jump to section", this::tableOfContents);
+            if (!note) {
+                add.accept("Jump to section", this::tableOfContents);
+                add.accept("Find in article", this::findInArticle);
+            }
             add.accept("Share link", () -> share(route));
             add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
                 if (page != null && route.equals(destination)) app.site(null);
