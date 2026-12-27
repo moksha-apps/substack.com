@@ -19,7 +19,8 @@ final class ArticleDraft {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences storage;
     private final AlertDialog dialog;
-    private final EditText title, body;
+    private final EditText title, subtitle, body;
+    private AlertDialog preview;
     private final TextView status;
     private final BooleanSupplier live;
     private final Runnable saveFailed;
@@ -28,7 +29,7 @@ final class ArticleDraft {
     private int revision;
     private final java.util.concurrent.Executor worker;
 
-    ArticleDraft(MainActivity app, String scope, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
+    ArticleDraft(MainActivity app, Reader reader, String scope, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
         this.live = live;
         this.worker = worker;
         this.saveFailed = saveFailed;
@@ -39,6 +40,8 @@ final class ArticleDraft {
         page.setPadding(pad, pad, pad, pad);
         title = field(app, "Title", 240);
         title.setSingleLine(true);
+        subtitle = field(app, "Subtitle (optional)", 500);
+        subtitle.setMaxLines(2);
         body = field(app, "Write an article", 60000);
         body.setGravity(Gravity.TOP | Gravity.START);
         body.setMinLines(4);
@@ -46,9 +49,25 @@ final class ArticleDraft {
         status = new TextView(app);
         status.setText("Private copy on this device. Publishing and formatting are on Substack.");
         page.addView(title);
+        page.addView(subtitle);
         page.addView(body, new LinearLayout.LayoutParams(-1, -2, 1));
         page.addView(status);
+        android.widget.Button review = new android.widget.Button(app);
+        review.setText("Preview on device");
+        review.setOnClickListener(v -> {
+            if (!live.getAsBoolean() || preview != null) return;
+            saveChanges();
+            preview = new AlertDialog.Builder(app).setTitle("Private preview")
+                .setView(reader.localPreview(title.getText().toString(), subtitle.getText().toString(),
+                    body.getText().toString()))
+                .setPositiveButton("Back to editing", null).create();
+            preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            preview.setOnDismissListener(d -> preview = null);
+            preview.show();
+        });
+        page.addView(review);
         title.setText(storage.getString("title", ""));
+        subtitle.setText(storage.getString("subtitle", ""));
         body.setText(storage.getString("body", ""));
         int cursor = Math.min(body.length(), Math.max(0, storage.getInt("cursor", 0)));
         body.setSelection(cursor);
@@ -65,6 +84,7 @@ final class ArticleDraft {
             }
         };
         title.addTextChangedListener(changes);
+        subtitle.addTextChangedListener(changes);
         body.addTextChangedListener(changes);
         dialog = new AlertDialog.Builder(app).setTitle("Article draft").setView(page)
             .setPositiveButton("Close", null)
@@ -114,6 +134,7 @@ final class ArticleDraft {
         // The preferences instance belongs to the original owner even during proof retirement.
         int edit = revision;
         SharedPreferences.Editor snapshot = storage.edit().putString("title", title.getText().toString())
+            .putString("subtitle", subtitle.getText().toString())
             .putString("body", body.getText().toString()).putInt("cursor", body.getSelectionStart());
         dirty = false;
         if (live.getAsBoolean()) status.setText("Saving on this device…");
@@ -137,6 +158,7 @@ final class ArticleDraft {
     boolean editing() { return dialog.isShowing(); }
 
     void close() {
+        if (preview != null) preview.dismiss();
         main.removeCallbacks(save);
         saveChanges();
         dialog.dismiss();

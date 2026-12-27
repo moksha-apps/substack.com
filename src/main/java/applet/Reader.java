@@ -267,6 +267,28 @@ final class Reader {
         label.setIncludeFontPadding(false);
         return label;
     }
+    View localPreview(String title, String subtitle, String body) {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(app);
+        scroll.setBackgroundColor(paper);
+        LinearLayout copy = column();
+        copy.setPadding(dp(21), dp(20), dp(21), dp(28));
+        TextView heading = text(title.isEmpty() ? "Untitled" : title, size + 10, ink, Typeface.SERIF);
+        heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        copy.addView(heading);
+        if (!subtitle.isEmpty()) {
+            TextView deck = text(subtitle, size, muted, Typeface.DEFAULT);
+            deck.setPadding(0, dp(8), 0, 0);
+            copy.addView(deck);
+        }
+        TextView articleText = text(body, size, ink, Typeface.SERIF);
+        articleText.setLineSpacing(0, LEADING[spacing]);
+        articleText.setPadding(0, dp(20), 0, 0);
+        copy.addView(articleText);
+        scroll.addView(copy);
+        return scroll;
+    }
+
     private Button button(String title, Runnable action) {
         Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
         b.setText(title);
