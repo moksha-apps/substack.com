@@ -200,7 +200,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     static boolean isProfile(String route) {
-        return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies))?");
+        return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies|reads))?");
     }
 
     void navigate(String target) {

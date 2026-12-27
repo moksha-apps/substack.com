@@ -183,13 +183,14 @@ final class Reader {
             LinearLayout tabs = bar();
             filters.addView(tabs);
             String base = "/" + destination.split("/")[1];
-            for (String label : new String[]{"Activity", "Posts", "Replies", "Likes"}) {
+            for (String label : new String[]{"Activity", "Posts", "Reads", "Replies", "Likes"}) {
                 String route = label.equals("Activity") ? base : base + "/" + label.toLowerCase(java.util.Locale.ROOT);
                 Button tab = button(label, () -> { if (!destination.equals(route)) app.navigate(route); });
                 selection(tab, destination.equals(route));
                 tabs.addView(tab);
+                if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
             }
-            tabs.addView(button("Full profile", () -> app.site(base)));
+            tabs.addView(button("Full profile", () -> app.site(destination)));
             return;
         }
         boolean search = destination.startsWith("/search/");

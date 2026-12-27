@@ -234,9 +234,26 @@ function extract(doc: Document) {
   const profile = owner(doc);
   if (!profile) return '';
   const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
-  const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies))?$/);
+  const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
-  if (person) {
+  if (person?.[1] === 'reads') {
+    const tabs = [...doc.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')]
+      .filter(tab => tab.innerText.trim() === 'Subscriptions');
+    const panel = tabs.length === 1 && tabs[0].closest('[class*="body-"]');
+    if (!panel) return '';
+    const seen = new Set<string>();
+    for (const link of panel.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (link.protocol !== 'https:' || link.username || link.password || link.pathname !== '/' ||
+          link.origin === doc.location.origin || seen.has(link.origin) || !link.parentElement?.querySelector(':scope > button')) continue;
+      const lines = link.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+      const title = lines.shift()?.slice(0, 140);
+      if (!title) continue;
+      seen.add(link.origin);
+      data.rows.push({kind: 'directory', category: 'publication', title, target: link.origin + '/',
+        text: lines.join('\n').slice(0, 450), external: true});
+      if (data.rows.length >= 24) break;
+    }
+  } else if (person) {
     const selected = main?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().toLowerCase();
     if (!main || selected !== (person[1] || 'activity')) return '';
     if (selected === 'posts') {
@@ -257,7 +274,7 @@ function extract(doc: Document) {
     data.media = media[0].tagName === 'VIDEO' ? 'Video' : 'Audio';
     data.rows.push({kind: 'player', text: data.media});
   }
-  if (person?.[1] === 'posts') {
+  if (person?.[1] === 'posts' || person?.[1] === 'reads') {
     data.overflow = true;
   } else if (notePath.test(path)) {
     discussion(doc, path, data.rows);
