@@ -211,12 +211,16 @@ public final class MainActivity extends ComponentActivity {
         return left.replaceFirst("^p-", "").equals(right.replaceFirst("^p-", ""));
     }
 
+    static boolean isPodcastList(String route) {
+        return route.matches("/inbox/podcasts/(show|see-all)/[a-zA-Z0-9_-]{1,128}");
+    }
+
     static boolean isProfile(String route) {
         return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies|reads))?");
     }
 
     void navigate(String target) {
-        if (isDetail(target) || isProfile(target)) {
+        if (isDetail(target) || isProfile(target) || isPodcastList(target)) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
             if (!tab && !target.equals(path)) {
                 if (history.size() == 24) history.removeFirst();

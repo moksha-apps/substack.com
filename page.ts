@@ -301,6 +301,23 @@ function extract(doc: Document) {
     directoryResults(doc, filter, data.rows);
   } else if (posts || path.startsWith('/inbox')) {
     const seen = new Set<string>();
+    if (path.startsWith('/inbox/podcasts')) {
+      const links = (main ?? doc).querySelectorAll<HTMLAnchorElement>('a[href*="/inbox/podcasts/"]');
+      for (const link of links) {
+        const target = link.pathname;
+        if (link.origin !== 'https://substack.com' || link.username || link.password ||
+            !/^\/inbox\/podcasts\/(show|see-all)\/[a-zA-Z0-9_-]{1,128}$/.test(target) ||
+            target === path || seen.has(target) || !link.getClientRects().length ||
+            link.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
+        const title = (link.innerText.trim() || link.getAttribute('aria-label') ||
+          link.querySelector('img')?.alt || '').trim().slice(0, 160);
+        if (!title) continue;
+        seen.add(target);
+        data.rows.push({kind: 'directory', title, category: target.includes('/show/') ? 'show' : 'collection',
+          target, external: false});
+        if (data.rows.length >= 8) break;
+      }
+    }
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
       const id = link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
       if (!id || link.origin !== 'https://substack.com' || seen.has(id)) continue;

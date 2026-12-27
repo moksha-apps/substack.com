@@ -284,7 +284,7 @@ final class Reader {
         filterBar();
         header.removeAllViews();
         footer.removeAllViews();
-        if (article || MainActivity.isProfile(destination)) header.addView(button("‹ Back", app::back));
+        if (article || MainActivity.isProfile(destination) || MainActivity.isPodcastList(destination)) header.addView(button("‹ Back", app::back));
         if (article && !note && page != null) header.addView(button("Comments", this::comments));
         TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
         title.setPadding(dp(10), 0, 0, 0);
@@ -485,6 +485,7 @@ final class Reader {
             box.setOnClickListener(v -> {
                 String target = row.optString("target");
                 if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
+                else if (MainActivity.isPodcastList(target)) app.navigate(target);
                 else app.link(target);
             });
             return box;
