@@ -233,12 +233,12 @@ public final class MainActivity extends ComponentActivity {
     void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 
     private void read(boolean load) {
+        dirty |= load;
         if (!started || website || switching || session == null) return;
         invalidate();
         long ticket = generation;
         reader.destination(path);
         reader.message("Opening Substack…", false);
-        dirty |= load;
         CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
@@ -310,6 +310,7 @@ public final class MainActivity extends ComponentActivity {
                         observedScope = owner;
                         path = actual;
                         dirty = false;
+                        reader.verifyOwner(owner);
                         reader.show(page);
                         if (path.equals("/") && draft == null) {
                             draft = new NoteDraft(this, session, owner, main, worker,
@@ -408,7 +409,7 @@ public final class MainActivity extends ComponentActivity {
         @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
             if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 if (player != null) stopMedia();
-                else pauseOutput();
+                else if (website) pauseOutput();
             }
         }
     };
@@ -431,7 +432,7 @@ public final class MainActivity extends ComponentActivity {
         if (session != client || ticket != pauseTicket || isDestroyed()) return;
         control("stopLocal").whenCompleteAsync((state, error) -> {
             if (session != client || ticket != pauseTicket || isDestroyed()) return;
-            if (error == null && state != null && state.optBoolean("paused")) {
+            if (error == null && state != null && state.optBoolean("paused") && state.optInt("observed") > 0) {
                 pauseTicket++;
                 pauseUnconfirmed = false;
                 return;
@@ -582,7 +583,13 @@ public final class MainActivity extends ComponentActivity {
     void switchAccount(int slot) {
         invalidate();
         switching = true;
-        CompletableFuture.supplyAsync(() -> getSharedPreferences("reader", MODE_PRIVATE).edit().putInt("slot", slot).commit(), worker)
+        int previous = this.slot;
+        CompletableFuture.supplyAsync(() -> {
+            SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
+            if (prefs.edit().putInt("slot", slot).commit()) return true;
+            prefs.edit().putInt("slot", previous).commit();
+            return false;
+        }, worker)
             .whenCompleteAsync((ok, error) -> {
                 if (isDestroyed()) return;
                 if (error != null || !ok) { switching = false; disconnect(); }
@@ -630,14 +637,13 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onStart() {
         super.onStart();
-        pauseTicket++;
         started = true;
         if (pauseUnconfirmed) showPauseWarning();
         read(false);
     }
     @Override protected void onStop() {
         started = false;
-        if (player == null) pauseOutput();
+        if (player == null && website) pauseOutput();
         invalidate();
         super.onStop();
     }

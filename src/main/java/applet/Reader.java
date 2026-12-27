@@ -58,7 +58,70 @@ final class Reader {
     private Button more;
     private final ProgressBar progress;
     private int pendingPosition, pendingOffset;
+    private boolean scrolling;
     private int position, offset;
+    // Keep a bounded in-memory history. Never put story text or targets into saved state.
+    private static final class Anchor {
+        final int index, top, occurrence;
+        final String target;
+        Anchor(int index, int top, String target, int occurrence) {
+            this.index = index;
+            this.top = top;
+            this.target = target;
+            this.occurrence = occurrence;
+        }
+    }
+    private String anchorOwner;
+    private final java.util.LinkedHashMap<String, Anchor> anchors = new java.util.LinkedHashMap<>();
+
+    void verifyOwner(String owner) {
+        if (anchorOwner != null && !anchorOwner.equals(owner)) {
+            anchors.clear();
+            position = offset = articlePosition = articleOffset = 0;
+            listPath = "";
+        }
+        anchorOwner = owner;
+    }
+
+    private String targetAt(int row) {
+        JSONObject block = page.optJSONArray("rows").optJSONObject(row);
+        if (block == null) return "";
+        String target = block.optString("target");
+        if (!target.isEmpty()) return target;
+        if (!article) return "";
+        // The same paragraph can move when the media strip arrives late.
+        return block.optString("kind") + ":" + block.optString("text").hashCode();
+    }
+
+    private void rememberAnchor() {
+        if (page == null || list == null || list.getChildCount() == 0 || pendingPosition >= 0) return;
+        int index = list.getFirstVisiblePosition();
+        int row = index - list.getHeaderViewsCount();
+        String target = targetAt(row);
+        int occurrence = 0;
+        if (!target.isEmpty()) {
+            for (int i = 0; i < row; i++) if (target.equals(targetAt(i))) occurrence++;
+        }
+        String key = page.optString("path");
+        anchors.remove(key);
+        anchors.put(key, new Anchor(index, list.getChildAt(0).getTop(), target, occurrence));
+        if (anchors.size() > 25) anchors.remove(anchors.keySet().iterator().next());
+    }
+
+    private void resolveAnchor(String path) {
+        Anchor anchor = anchors.get(path);
+        if (anchor == null) return;
+        pendingPosition = anchor.index;
+        pendingOffset = anchor.top;
+        if (anchor.target.isEmpty()) return;
+        int occurrence = 0;
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (anchor.target.equals(targetAt(i)) && occurrence++ == anchor.occurrence) {
+                pendingPosition = i + list.getHeaderViewsCount();
+                return;
+            }
+        }
+    }
     private String listPath = "";
     private int articlePosition, articleOffset;
     private int spacing;
@@ -244,6 +307,7 @@ final class Reader {
     }
 
     private void capturePosition() {
+        rememberAnchor();
         if (list == null || list.getChildCount() == 0) return;
         if (article) {
             articlePosition = list.getFirstVisiblePosition();
@@ -264,6 +328,7 @@ final class Reader {
         commentStatus = null;
         if (list != null) list.setAdapter(null);
         list = null;
+        scrolling = false;
         adapter = null;
         more = null;
         page = null;
@@ -319,7 +384,10 @@ final class Reader {
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (same && data != page) {
+            boolean restore = !scrolling && list.getChildCount() > 0;
+            if (restore) rememberAnchor();
             page = data;
+            if (restore) resolveAnchor(path);
             more.setText(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack");
             adapter.notifyDataSetChanged();
             if (commentAdapter != null) updateComments();
@@ -337,6 +405,7 @@ final class Reader {
         if (!article) listPath = path;
         bars();
         list = new ListView(app);
+        list.setItemsCanFocus(true);
         list.setDividerHeight(0);
         list.setCacheColorHint(Color.TRANSPARENT);
         if (!article) {
@@ -369,8 +438,11 @@ final class Reader {
         content.addView(list);
         pendingPosition = first;
         pendingOffset = top;
+        resolveAnchor(path);
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView view, int state) {
+                if (view != list) return;
+                scrolling = state != SCROLL_STATE_IDLE;
                 if (state == SCROLL_STATE_TOUCH_SCROLL) pendingPosition = -1;
             }
             public void onScroll(AbsListView view, int first, int visible, int total) {
@@ -393,6 +465,10 @@ final class Reader {
     private View card(JSONObject row, View convert) {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
+        box.setFocusable(true);
+        android.util.TypedValue focus = new android.util.TypedValue();
+        if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
+            box.setBackgroundResource(focus.resourceId);
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
         if ("directory".equals(row.optString("kind"))) {
             box.addView(text(row.optString("title"), 21, ink, Typeface.DEFAULT_BOLD));
@@ -568,6 +644,7 @@ final class Reader {
         commentStatus.setPadding(dp(16), dp(16), dp(16), dp(16));
         panel.addView(commentStatus);
         ListView comments = new ListView(app);
+        comments.setItemsCanFocus(true);
         commentAdapter = new BaseAdapter() {
             public int getCount() {
                 JSONArray rows = page == null ? null : page.optJSONArray("comments");

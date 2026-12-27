@@ -21,3 +21,5 @@ See [site observations](site.md), [plan](plan.md) and [earlier device evidence](
 ## Samsung on c9714db
 
 After the in-place upgrade, the reader returned to For you and then opened Inbox. Saved, History, Subscriptions and an article entry were visible. No account change or new sign-in was needed. These observations supersede the earlier emulator-only scope for these journeys.
+
+On the same build a public astronomy search reached Top and Posts. A result opened with Back, Comments, Aa and Menu. Jump to section showed Beginning and End of available text. The latter reached Continue on Substack. The loaded portion contained no named headings. Verify title selection with a different post and repeat Back after a feed reorder.
