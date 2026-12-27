@@ -255,7 +255,7 @@ final class Reader {
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
-        if (sampleScale == 1f) EdgeToEdge.enable(app, bars, bars);
+        if (!previewOnly) EdgeToEdge.enable(app, bars, bars);
     }
 
     private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
@@ -1441,11 +1441,13 @@ final class Reader {
     }
 
     // A standalone typography sample. Never attach account views or a browser here.
+    private boolean previewOnly;
     private float sampleScale = 1f;
-    private void previewLayout() {
+    private void previewLayout(boolean large) {
         Reader sample = new Reader(app, prefs);
-        sample.sampleScale = 1.45f;
-        sample.palette(THEMES[1]);
+        sample.previewOnly = true;
+        sample.sampleScale = large ? 1.45f : 1f;
+        sample.palette(THEMES[large ? 1 : 0]);
         android.app.Dialog preview = new android.app.Dialog(app, android.R.style.Theme_Material_Light_NoActionBar);
         FrameLayout frame = new FrameLayout(app);
         sample.screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
@@ -1525,7 +1527,10 @@ final class Reader {
             });
         }
         if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
-        if (app.getPackageName().endsWith(".dev")) add.accept("Preview layout", this::previewLayout);
+        if (app.getPackageName().endsWith(".dev")) {
+            add.accept("Preview layout", () -> previewLayout(true));
+            add.accept("Preview normal", () -> previewLayout(false));
+        }
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
         int other = slot == 1 ? 2 : 1;
