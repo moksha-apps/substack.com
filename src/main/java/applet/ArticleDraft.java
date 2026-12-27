@@ -22,14 +22,16 @@ final class ArticleDraft {
     private final EditText title, body;
     private final TextView status;
     private final BooleanSupplier live;
+    private final Runnable saveFailed;
     private final Runnable save = this::saveChanges;
     private boolean dirty;
     private int revision;
     private final java.util.concurrent.Executor worker;
 
-    ArticleDraft(MainActivity app, String scope, java.util.concurrent.Executor worker, BooleanSupplier live) {
+    ArticleDraft(MainActivity app, String scope, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
         this.live = live;
         this.worker = worker;
+        this.saveFailed = saveFailed;
         storage = app.getSharedPreferences("article-" + scope, MainActivity.MODE_PRIVATE);
         LinearLayout page = new LinearLayout(app);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -118,7 +120,11 @@ final class ArticleDraft {
         worker.execute(() -> {
             boolean saved = snapshot.commit();
             main.post(() -> {
-                if (revision != edit || !live.getAsBoolean()) return;
+                if (revision != edit) return;
+                if (!live.getAsBoolean()) {
+                    if (!saved) saveFailed.run();
+                    return;
+                }
                 dirty = !saved;
                 status.setText(saved ? "Local copy · " + body.length() + " / 60000 · Not sent"
                     : "Could not save. Keep the editor open and copy your text.");
@@ -127,6 +133,8 @@ final class ArticleDraft {
             });
         });
     }
+
+    boolean editing() { return dialog.isShowing(); }
 
     void close() {
         main.removeCallbacks(save);

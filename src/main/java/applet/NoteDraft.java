@@ -107,6 +107,9 @@ final class NoteDraft {
             }, main);
     }
 
+    private AlertDialog editor;
+    boolean editing() { return editor != null && editor.isShowing(); }
+
     void edit() {
         if (!active() || busy || (dialog != null && dialog.isShowing())) return;
         if (prefs.contains("pending")) { recover(); return; }
@@ -140,6 +143,7 @@ final class NoteDraft {
             .setNeutralButton(transferred ? "Start new Note" : null, null)
             .setView(input).setNegativeButton("Close", null)
             .setPositiveButton("Review on Substack", null).create();
+        editor = dialog;
         dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
         if (transferred) {

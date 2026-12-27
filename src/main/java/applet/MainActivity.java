@@ -40,6 +40,7 @@ public final class MainActivity extends ComponentActivity {
     private Reader reader;
     private NoteDraft draft;
     private ArticleDraft articleDraft;
+    private String resumeArticle, resumeNote, failedDraft;
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
@@ -284,6 +285,7 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                resumeArticle = resumeNote = failedDraft = null;
                 limits.clear();
                 history.clear();
                 lastOwner = scope.get();
@@ -369,7 +371,19 @@ public final class MainActivity extends ComponentActivity {
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
+                            if (owner.equals(failedDraft)) {
+                                failedDraft = null;
+                                android.widget.Toast.makeText(this, "Previous article save failed. Check your local draft.",
+                                    android.widget.Toast.LENGTH_LONG).show();
+                            }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
+                            else if (owner.equals(resumeArticle)) {
+                                resumeArticle = null;
+                                writeArticle();
+                            } else if (owner.equals(resumeNote) && draft != null) {
+                                resumeNote = null;
+                                draft.edit();
+                            }
                             else if (draft != null) draft.recover();
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
@@ -684,7 +698,7 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (articleDraft == null) articleDraft = new ArticleDraft(this, owner, worker,
+            if (articleDraft == null) articleDraft = new ArticleDraft(this, owner, worker, () -> failedDraft = owner,
                 () -> current(ticket) && owner.equals(observedScope));
             articleDraft.show();
         }, main);
@@ -793,6 +807,10 @@ public final class MainActivity extends ComponentActivity {
         read(false);
     }
     @Override protected void onStop() {
+        if (!switching && !website && observedScope != null) {
+            if (articleDraft != null && articleDraft.editing()) resumeArticle = observedScope;
+            if (draft != null && draft.editing()) resumeNote = observedScope;
+        }
         started = false;
         interruptAudio();
         invalidate();
