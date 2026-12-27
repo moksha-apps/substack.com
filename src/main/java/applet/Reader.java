@@ -644,6 +644,7 @@ final class Reader {
             more.setPadding(dp(20),dp(10),dp(20),dp(18));
         }
         app.restoreExpansion();
+        if (!article) more.setPadding(dp(12),dp(10),dp(12),dp(26));
         list.addFooterView(more, null, false);
         adapter = new BaseAdapter() {
             private JSONArray rows() { return page.optJSONArray("rows"); }
@@ -773,7 +774,9 @@ final class Reader {
                 ImageView discussion = new ImageView(app);
                 discussion.setImageDrawable(new Glyph("Comments",muted,dp(18)));
                 discussion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-                byline.addView(discussion);
+                LinearLayout.LayoutParams cue = new LinearLayout.LayoutParams(dp(20),dp(24));
+                cue.setMarginStart(dp(10));
+                byline.addView(discussion,cue);
             }
             box.addView(byline);
         }
@@ -855,7 +858,13 @@ final class Reader {
         label.setPadding(dp(10),0,dp(8),0);
         team.addView(label,new LinearLayout.LayoutParams(0,-2,1));
         String time = row.optString("when");
-        if (!time.isBlank()) team.addView(text(time,13,muted,Typeface.DEFAULT));
+        if (!time.isBlank()) {
+            TextView age = text(time,13,muted,Typeface.DEFAULT);
+            age.setMaxWidth(dp(92));
+            age.setMaxLines(2);
+            age.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            team.addView(age);
+        }
         String path = row.optString("profile");
         if (MainActivity.isProfile(path) || path.matches("/profile/[0-9]+-[a-zA-Z0-9_-]+")) {
             boolean local = MainActivity.isProfile(path);
@@ -957,7 +966,8 @@ final class Reader {
             if (caption) label.setTextColor(muted);
         }
         int x = dp(kind.equals("blockquote") ? 36 : 21);
-        label.setPadding(x, dp(kind.equals("title") ? 24 : heading ? 18 : 7), x, dp(8));
+        int gap = Math.max(dp(8), Math.round(label.getTextSize() * .4f));
+        label.setPadding(x, heading ? dp(kind.equals("title") ? 24 : 18) : gap, x, gap);
         label.setLetterSpacing(heading ? -.025f : 0f);
         label.setTextIsSelectable(true);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
