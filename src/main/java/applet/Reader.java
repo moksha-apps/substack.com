@@ -575,6 +575,19 @@ final class Reader {
             public int getCount() { return rows().length(); }
             public Object getItem(int index) { return rows().optJSONObject(index); }
             public long getItemId(int index) { return index; }
+            public int getViewTypeCount() { return 4; }
+            public int getItemViewType(int index) {
+                JSONObject row = rows().optJSONObject(index);
+                String kind = row.optString("kind");
+                if (article && !kind.equals("reply")) {
+                    switch (kind) {
+                        case "player": case "byline": case "actions": case "hr": case "embed": return 1;
+                        default: return 0;
+                    }
+                }
+                if (kind.equals("accountLink") || kind.equals("directory")) return 1;
+                return row.optString("profile").isEmpty() ? 2 : 3;
+            }
             public View getView(int index, View convert, ViewGroup parent) {
                 JSONObject row = rows().optJSONObject(index);
                 return article ? paragraph(row, convert, index) : card(row, convert);
@@ -614,6 +627,10 @@ final class Reader {
 
     private View card(JSONObject row, View convert) {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
+        if (box.getTag() instanceof FeedCard) {
+            ((FeedCard) box.getTag()).bind(row);
+            return box;
+        }
         box.removeAllViews();
         box.setFocusable(true);
         android.util.TypedValue focus = new android.util.TypedValue();
@@ -666,28 +683,74 @@ final class Reader {
             });
             return box;
         }
-        boolean publication = "publication".equals(row.optString("kind"));
-        boolean post = publication || "post".equals(row.optString("kind"));
-        boolean reply = "reply".equals(row.optString("kind"));
-        boolean episode = "episode".equals(row.optString("kind"));
-        String author = row.optString("author");
-        if (!row.optString("profile").isEmpty()) box.addView(profile(row));
-        else box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
-        TextView body = text(row.optString("text"), post ? 22 : reply ? size : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
-        body.setLineSpacing(0, reply ? LEADING[spacing] : 1.2f);
-        body.setPadding(0, dp(8), 0, dp(10));
-        box.addView(body);
-        addArtwork(box, row);
-        box.addView(text(publication ? "Open publication · separate session" : post ? "Read article" : episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
-        box.setOnClickListener(v -> {
-            String target = row.optString("target");
-            if (publication) app.link(target);
-            else if (episode || post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
-        });
+        FeedCard holder = new FeedCard(box, !row.optString("profile").isEmpty());
+        holder.bind(row);
         return box;
     }
 
+    // The adapter keeps linked and plain bylines in separate recycling pools.
+    // Image attach listeners belong to one URL, so only the text controls are reused.
+    private final class FeedCard {
+        final LinearLayout box;
+        final TextView byline, body, action;
+        JSONObject entry;
+
+        FeedCard(LinearLayout box, boolean linked) {
+            this.box = box;
+            box.setTag(this);
+            if (linked) {
+                byline = button("", () -> {
+                    String path = entry.optString("profile");
+                    if (MainActivity.isProfile(path)) app.navigate(path);
+                    else app.site(path);
+                });
+                byline.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                byline.setPadding(dp(2), 0, dp(2), 0);
+            } else byline = text("", 15, ink, Typeface.DEFAULT_BOLD);
+            body = text("", 17, ink, Typeface.DEFAULT);
+            body.setPadding(0, dp(8), 0, dp(10));
+            action = text("", 14, accent, Typeface.DEFAULT_BOLD);
+            box.addView(byline);
+            box.addView(body);
+            box.addView(action);
+            box.setOnClickListener(v -> {
+                String target = entry.optString("target");
+                String kind = entry.optString("kind");
+                if ("publication".equals(kind)) app.link(target);
+                else if ("episode".equals(kind) || "post".equals(kind) || "note".equals(kind)) app.navigate(target);
+                else app.site(target);
+            });
+        }
+
+        void bind(JSONObject row) {
+            entry = row;
+            String kind = row.optString("kind");
+            boolean publication = "publication".equals(kind);
+            boolean post = publication || "post".equals(kind);
+            boolean reply = "reply".equals(kind);
+            boolean episode = "episode".equals(kind);
+            String author = row.optString("author");
+            if (byline instanceof Button) {
+                String name = author.isEmpty() ? "View Note" : author;
+                byline.setText(name);
+                byline.setContentDescription("View profile · " + name);
+            } else byline.setText(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author);
+            body.setTextSize(post ? 22 : reply ? size : 17);
+            body.setTypeface(post ? Typeface.SERIF : Typeface.DEFAULT);
+            body.setLineSpacing(0, reply ? LEADING[spacing] : 1.2f);
+            body.setText(row.optString("text"));
+            action.setText(publication ? "Open publication · separate session" : post ? "Read article" :
+                episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion");
+            if (box.getChildCount() > 3) box.removeViewAt(2);
+            addArtwork(box, row, 2);
+        }
+    }
+
     private void addArtwork(LinearLayout box, JSONObject row) {
+        addArtwork(box, row, -1);
+    }
+
+    private void addArtwork(LinearLayout box, JSONObject row, int index) {
         String url = row.optString("src");
         if (url.isEmpty()) return;
         ImageView view = new ImageView(app);
@@ -698,7 +761,7 @@ final class Reader {
         int width = Math.max(dp(160), screen.getWidth() - dp(40));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
         params.bottomMargin = dp(10);
-        box.addView(view, params);
+        box.addView(view, index, params);
         artwork.bind(view, url);
     }
 
