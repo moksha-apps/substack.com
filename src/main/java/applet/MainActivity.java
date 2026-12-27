@@ -152,6 +152,7 @@ public final class MainActivity extends ComponentActivity {
         if (session == null) return;
         if (signal instanceof SessionSignal.Website site) {
             website = site.getVisible();
+            if (restorePrompt != null) restorePrompt.dismiss();
             if (website) exposedMedia = true;
             visit = null;
             invalidate();
@@ -266,7 +267,9 @@ public final class MainActivity extends ComponentActivity {
     private void read(boolean load) {
         dirty |= load;
         if (!started || website || switching || session == null) return;
+        String samePageEpoch = dirty ? null : epoch;
         invalidate();
+        epoch = samePageEpoch;
         long ticket = generation;
         reader.destination(path);
         reader.message("Opening Substack…", false);
@@ -507,7 +510,19 @@ public final class MainActivity extends ComponentActivity {
             setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
     }
 
+    private android.app.AlertDialog restorePrompt;
+
     private void soundNotice() {
+        if (website && started && !switching) {
+            if (restorePrompt != null && restorePrompt.isShowing()) return;
+            restorePrompt = new android.app.AlertDialog.Builder(this)
+                .setMessage("Restore browser sound? Embedded media may still be playing.")
+                .setNegativeButton("Keep muted", null)
+                .setPositiveButton("Restore sound", (dialog, which) -> {
+                    if (website && started && !switching && quiet) setQuiet(false);
+                }).show();
+            return;
+        }
         String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
             : "Sound state unknown. Check the website player and Menu.";
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
@@ -770,6 +785,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void fail(long ticket) {
         if (!current(ticket)) return;
+        rememberEditor();
         invalidate();
         reader.message("Could not read this page", true);
     }
@@ -852,6 +868,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onStop() {
         started = false;
+        if (restorePrompt != null) restorePrompt.dismiss();
         interruptAudio();
         invalidate();
         super.onStop();

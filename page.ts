@@ -257,7 +257,7 @@ function extract(doc: Document, profile: string, visible: number) {
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
-  const data = { path, rows: [] as object[], more: false, overflow: false, empty: '', media: '', profile };
+  const data = { path, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (person?.[1] === 'reads') {
@@ -411,6 +411,7 @@ function extract(doc: Document, profile: string, visible: number) {
   while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 170000) {
     data.overflow = true;
     data.more = false;
+    data.truncated = true;
     data.rows.splice(Math.floor(data.rows.length * .9));
   }
   return JSON.stringify(data);

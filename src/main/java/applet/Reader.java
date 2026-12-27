@@ -215,7 +215,7 @@ final class Reader {
         var params = progress.getLayoutParams();
         params.height = dp(2);
         progress.setLayoutParams(params);
-        if (page != null && discussion != null) {
+        if (page != null && (discussion != null || (contents != null && contents.isShowing()))) {
             if (adapter != null) adapter.notifyDataSetChanged();
         } else if (page != null) show(page);
         else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
@@ -396,6 +396,8 @@ final class Reader {
         capturePosition();
         if (contents != null) contents.dismiss();
         contents = null;
+        searchPhrase = "";
+        matchRow = matchOffset = -1;
         if (discussion != null) discussion.dismiss();
         discussion = null;
         commentAdapter = null;
@@ -453,6 +455,7 @@ final class Reader {
     }
 
     private String continuation(JSONObject data) {
+        if (data.optBoolean("truncated")) return "Shortened for this view · Continue on Substack";
         if (data.optBoolean("more")) return "Show more";
         return data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack";
     }
@@ -520,7 +523,7 @@ final class Reader {
             public long getItemId(int index) { return index; }
             public View getView(int index, View convert, ViewGroup parent) {
                 JSONObject row = rows().optJSONObject(index);
-                return article ? paragraph(row, convert) : card(row, convert);
+                return article ? paragraph(row, convert, index) : card(row, convert);
             }
         };
         list.setAdapter(adapter);
@@ -632,7 +635,7 @@ final class Reader {
         return open;
     }
 
-    private View paragraph(JSONObject row, View convert) {
+    private View paragraph(JSONObject row, View convert, int index) {
         String kind = row.optString("kind");
         String value = row.optString("text");
         if (kind.equals("player")) return button("Open " + value.toLowerCase(java.util.Locale.ROOT), app::playMedia);
@@ -684,7 +687,9 @@ final class Reader {
         label.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         JSONArray rich = row.optJSONArray("rich");
         boolean links = false;
-        if (rich == null || rich.length() == 0) {
+        boolean highlight = index == matchRow && matchOffset >= 0 && !searchPhrase.isEmpty() &&
+            searchable(value).regionMatches(true, matchOffset, searchPhrase, 0, searchPhrase.length());
+        if (!highlight && (rich == null || rich.length() == 0)) {
             label.setMovementMethod(android.text.method.ArrowKeyMovementMethod.getInstance());
             label.setText(value);
             return label;
@@ -706,6 +711,11 @@ final class Reader {
                 default -> new StyleSpan(Typeface.BOLD);
             };
             styled.setSpan(style, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (highlight) {
+            int end = matchOffset + searchPhrase.length();
+            styled.setSpan(new BackgroundColorSpan(0xffffdf72), matchOffset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(new android.text.style.ForegroundColorSpan(Color.BLACK), matchOffset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         label.setLinkTextColor(accent);
         label.setMovementMethod(links ? LinkMovementMethod.getInstance()
@@ -828,11 +838,63 @@ final class Reader {
         return false;
     }
 
+    private String searchPhrase = "";
+    private int matchRow = -1, matchOffset = -1;
+
+    // Preserve UTF-16 offsets so spans and line positions still point at the original text.
+    private String searchable(String value) {
+        return value.replace('’', (char) 39).replace('‘', (char) 39).replace('“', '"').replace('”', '"')
+            .replace('–', '-').replace('—', '-').replace((char) 160, ' ').replace((char) 8239, ' ');
+    }
+
+    private int occurrence(String value, String term, int from) {
+        String normalized = searchable(value);
+        for (int i = from; i <= normalized.length() - term.length(); i++)
+            if (normalized.regionMatches(true, i, term, 0, term.length())) return i;
+        return -1;
+    }
+
+    private boolean findNext(String term) {
+        if (page == null || list == null || !article || note || term.isEmpty()) return false;
+        ListView current = list;
+        JSONArray rows = page.optJSONArray("rows");
+        int start = term.equals(searchPhrase) && matchRow >= 0 && matchRow < rows.length() ? matchRow : 0;
+        int from = term.equals(searchPhrase) && start == matchRow ? matchOffset + term.length() : 0;
+        for (int step = 0; step <= rows.length() && rows.length() > 0; step++) {
+            int index = (start + step) % rows.length();
+            JSONObject block = rows.optJSONObject(index);
+            if ("embed".equals(block.optString("kind")) || "player".equals(block.optString("kind"))) continue;
+            int offset = occurrence(block.optString("text"), term, step == 0 ? from : 0);
+            if (offset < 0) continue;
+            searchPhrase = term;
+            matchRow = index;
+            matchOffset = offset;
+            pendingPosition = -1;
+            adapter.notifyDataSetChanged();
+            int position = index + current.getHeaderViewsCount();
+            current.setSelectionFromTop(position, 0);
+            current.post(() -> {
+                if (list != current || matchRow != index || matchOffset != offset ||
+                        page.optJSONArray("rows").optJSONObject(index) != block) return;
+                View row = current.getChildAt(position - current.getFirstVisiblePosition());
+                if (row instanceof TextView label && label.getLayout() != null) {
+                    android.text.Layout layout = label.getLayout();
+                    int top = layout.getLineTop(layout.getLineForOffset(offset));
+                    current.setSelectionFromTop(position, -Math.max(0, top - dp(24)));
+                }
+            });
+            return true;
+        }
+        return false;
+    }
+
     private void findInArticle() {
         if (page == null || list == null || !article || note) return;
         ListView current = list;
         EditText field = new EditText(app);
         field.setHint("Text in loaded paragraphs");
+        field.setText(searchPhrase);
+        field.selectAll();
         field.setSingleLine();
         field.setSaveEnabled(false);
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -843,19 +905,9 @@ final class Reader {
         AlertDialog prompt = contents;
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             if (list != current || page == null) { prompt.dismiss(); return; }
-            String term = field.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+            String term = searchable(field.getText().toString()).trim();
             if (term.isEmpty()) { field.setError("Enter a word or phrase"); return; }
-            JSONArray rows = page.optJSONArray("rows");
-            int start = Math.max(0, current.getFirstVisiblePosition() - current.getHeaderViewsCount() + 1);
-            for (int step = 0; step < rows.length(); step++) {
-                int row = (start + step) % rows.length();
-                String body = rows.optJSONObject(row).optString("text");
-                if (!body.toLowerCase(java.util.Locale.ROOT).contains(term)) continue;
-                pendingPosition = -1;
-                current.setSelectionFromTop(row + current.getHeaderViewsCount(), 0);
-                prompt.dismiss();
-                return;
-            }
+            if (findNext(term)) { prompt.dismiss(); return; }
             field.setError("No match in the loaded text");
         });
     }
@@ -918,6 +970,9 @@ final class Reader {
             if (!note) {
                 add.accept("Jump to section", this::tableOfContents);
                 add.accept("Find in article", this::findInArticle);
+                if (!searchPhrase.isEmpty()) add.accept("Next match", () -> {
+                    if (!findNext(searchPhrase)) findInArticle();
+                });
             }
             add.accept("Share link", () -> share(route));
             add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
