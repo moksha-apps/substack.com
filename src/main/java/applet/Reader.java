@@ -981,16 +981,58 @@ final class Reader {
         }, 9000);
     }
 
+    private final class Position extends SeekBar implements SeekBar.OnSeekBarChangeListener {
+        private String key = "", dragging;
+        Position() {
+            super(app);
+            setContentDescription("Episode position");
+            setMinimumHeight(dp(48));
+            setVisibility(GONE);
+            setOnSeekBarChangeListener(this);
+        }
+        void update(JSONObject state) {
+            int length = state.optInt("duration");
+            key = state.optString("key");
+            boolean allowed = !key.isEmpty() && length > 0 && state.optBoolean("seekable");
+            setVisibility(allowed ? VISIBLE : GONE);
+            if (dragging != null && !dragging.equals(key)) dragging = "";
+            if (!allowed) { if (dragging != null) dragging = ""; return; }
+            if (dragging == null) {
+                setMax(length);
+                setProgress(state.optInt("elapsed"));
+            }
+        }
+        public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
+        public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
+            if (user && dragging == null) app.seekMedia(key, seconds);
+        }
+        public void onStopTrackingTouch(SeekBar bar) {
+            if (dragging != null && dragging.equals(key)) app.seekMedia(key, getProgress());
+            dragging = null;
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event) {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) dragging = key;
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) dragging = "";
+            boolean handled = super.onTouchEvent(event);
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL ||
+                event.getActionMasked() == android.view.MotionEvent.ACTION_UP) dragging = null;
+            return handled;
+        }
+    }
+
     LinearLayout playerBar() {
-        LinearLayout strip = bar();
+        LinearLayout strip = column();
+        LinearLayout controls = bar();
+        strip.addView(new Position(), -1, -2);
+        strip.addView(controls, -1, -2);
         strip.setBackgroundColor(paper);
-        strip.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
-        strip.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
         Button pause = button("Pause", () -> app.mediaCommand("pause"));
         pause.setEnabled(false);
-        strip.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
-        strip.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
-        strip.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
+        controls.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
         ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
             var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
@@ -1004,7 +1046,9 @@ final class Reader {
     }
 
     void playerState(LinearLayout strip, JSONObject state) {
-        Button play = (Button) strip.getChildAt(2);
+        ((Position) strip.getChildAt(0)).update(state);
+        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
+        Button play = (Button) controls.getChildAt(2);
         boolean paused = state.optBoolean("paused", true);
         boolean resume = paused && !state.optString("key").isEmpty();
         play.setText(resume ? "Resume" : paused ? "Paused" : "Pause");
@@ -1012,7 +1056,7 @@ final class Reader {
         play.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
         play.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
         int seconds = state.optInt("elapsed");
-        TextView time = (TextView) strip.getChildAt(4);
+        TextView time = (TextView) controls.getChildAt(4);
         time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
     }
 

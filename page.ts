@@ -585,7 +585,7 @@ startAgent(definePageModule({
       section.scrollIntoView({block: 'center', behavior: 'instant'});
       return true;
     },
-    playback(args: {route: string; operation: string; key?: string}, doc: Document) {
+    playback(args: {route: string; operation: string; key?: string; seconds?: number}, doc: Document) {
       if (args.operation === 'stopLocal') return pauseLocal(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
@@ -604,6 +604,22 @@ startAgent(definePageModule({
               if (resumable?.key === key) resumable = undefined;
             });
             break;
+          case 'seek': {
+            const seconds = args.seconds;
+            if (!key || key !== args.key || doc.hidden || !Number.isFinite(player.duration) ||
+                typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 0 || seconds > player.duration)
+              return null;
+            let accepted = false;
+            for (let i = 0; i < player.seekable.length; i++) {
+              if (seconds >= player.seekable.start(i) && seconds <= player.seekable.end(i)) {
+                player.currentTime = seconds;
+                accepted = true;
+                break;
+              }
+            }
+            if (!accepted) return null;
+            break;
+          }
           case 'rewind': player.currentTime = Math.max(0, player.currentTime - 15); break;
           case 'forward':
             if (Number.isFinite(player.duration)) player.currentTime = Math.min(player.duration, player.currentTime + 15);
@@ -612,7 +628,7 @@ startAgent(definePageModule({
           default: return null;
         }
       }
-      return { key, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      return { key, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {

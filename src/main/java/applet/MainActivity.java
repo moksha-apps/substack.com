@@ -198,6 +198,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void invalidate() {
         expanding = retryExpansion = false;
+        if (restorePrompt != null && !website) restorePrompt.dismiss();
         stopMedia();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
@@ -473,7 +474,8 @@ public final class MainActivity extends ComponentActivity {
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
         if (quiet) {
-            new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
+            if (restorePrompt != null && restorePrompt.isShowing()) return;
+            restorePrompt = new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
                 .setMessage("Other embedded media may still be playing.")
                 .setPositiveButton("Restore and open", (dialog, which) -> {
                     if (current(ticket)) setQuiet(false, confirmed -> { if (current(ticket)) playMedia(); });
@@ -492,9 +494,21 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    private int seekSeconds = -1;
+    private String seekKey = "";
+
+    void seekMedia(String key, int seconds) {
+        if (player == null || !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
+        seekKey = key;
+        seekSeconds = seconds;
+        queuedControls.remove("seek");
+        mediaCommand("seek");
+    }
+
     private CompletableFuture<JSONObject> control(String operation) {
         String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation)
-            + ",\"key\":" + JSONObject.quote(resumeKey) + "}";
+            + ",\"key\":" + JSONObject.quote(resumeKey)
+            + (operation.equals("seek") ? ",\"seconds\":" + seekSeconds : "") + "}";
         return session.control("main", "playback", args, JSON, value -> {
             try { return new JSONObject(value); }
             catch (Exception invalid) { throw new IllegalArgumentException(); }
@@ -528,12 +542,17 @@ public final class MainActivity extends ComponentActivity {
                 fail(ticket);
                 return;
             }
-            control(operation).whenCompleteAsync((state, error) -> {
+            boolean seek = operation.equals("seek");
+            if (seek) queuedControls.remove("seek");
+            String action = seek && !seekKey.equals(resumeKey) ? "status" : operation;
+            control(action).whenCompleteAsync((state, error) -> {
                 if (!current(ticket) || player != strip) return;
                 controlling = false;
                 if (error != null || state == null) {
                     queuedControls.remove("resume");
-                    if (!operation.equals("status") || ++statusFailures >= 3) {
+                    if (seek) {
+                        android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
+                    } else if (!operation.equals("status") || ++statusFailures >= 3) {
                         stopMedia();
                         android.widget.Toast.makeText(this, "Player unavailable. Open the original on Substack.",
                             android.widget.Toast.LENGTH_LONG).show();
@@ -664,6 +683,8 @@ public final class MainActivity extends ComponentActivity {
         root.removeView(player);
         player = null;
         resumeKey = "";
+        seekKey = "";
+        seekSeconds = -1;
         queuedControls.clear();
         statusFailures = 0;
         controlling = false;
