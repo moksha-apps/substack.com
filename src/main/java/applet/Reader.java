@@ -410,6 +410,11 @@ final class Reader {
         content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     }
 
+    private String continuation(JSONObject data) {
+        if (data.optBoolean("more")) return "Show more";
+        return data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack";
+    }
+
     void show(JSONObject data) {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0) {
@@ -425,7 +430,7 @@ final class Reader {
             if (restore) rememberAnchor();
             page = data;
             if (restore) resolveAnchor(path);
-            more.setText(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack");
+            more.setText(continuation(data));
             adapter.notifyDataSetChanged();
             if (commentAdapter != null) updateComments();
             restoreListPosition();
@@ -460,7 +465,11 @@ final class Reader {
             notice.setPadding(dp(20), dp(12), dp(20), dp(12));
             list.addHeaderView(notice, null, false);
         }
-        more = button(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack", () -> app.site(null));
+        more = button(continuation(data), () -> {
+            if (page == null) return;
+            if (page.optBoolean("more")) app.showMore();
+            else app.site(null);
+        });
         list.addFooterView(more, null, false);
         adapter = new BaseAdapter() {
             private JSONArray rows() { return page.optJSONArray("rows"); }

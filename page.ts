@@ -227,7 +227,7 @@ function readComments(doc: Document) {
   return rows;
 }
 
-function directoryResults(doc: Document, filter: string, rows: object[]) {
+function directoryResults(doc: Document, filter: string, rows: object[], limit: number) {
   const seen = new Set<string>();
   const selector = '.reader2-page-body [class*="searchResultRow-"] > a[href]';
   for (const link of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
@@ -244,11 +244,12 @@ function directoryResults(doc: Document, filter: string, rows: object[]) {
     seen.add(target);
     rows.push({kind: 'directory', title, target, text: lines.join('\n').slice(0, 450),
       category: profile ? 'profile' : filter, external: link.origin !== 'https://substack.com'});
-    if (rows.length === 24) break;
+    if (rows.length >= limit) break;
   }
 }
 
-function extract(doc: Document, profile: string) {
+function extract(doc: Document, profile: string, visible: number) {
+  const limit = visible + 1;
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
   const directory = pathname.startsWith('/search/') && filter && ['profile','publication','podcast'].includes(filter);
@@ -256,7 +257,7 @@ function extract(doc: Document, profile: string) {
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
-  const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
+  const data = { path, rows: [] as object[], more: false, overflow: false, empty: '', media: '', profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (person?.[1] === 'reads') {
@@ -274,7 +275,7 @@ function extract(doc: Document, profile: string) {
       seen.add(link.origin);
       data.rows.push({kind: 'directory', category: 'publication', title, target: link.origin + '/',
         text: lines.join('\n').slice(0, 450), external: true});
-      if (data.rows.length >= 24) break;
+      if (data.rows.length >= limit) break;
     }
   } else if (person) {
     const selected = main?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().toLowerCase();
@@ -287,7 +288,7 @@ function extract(doc: Document, profile: string) {
         if (!id || seen.has(id) || card.origin !== 'https://substack.com' || !text) continue;
         seen.add(id);
         data.rows.push({kind: 'post', text: text.slice(0, 500), ...artwork(card), target: '/home/post/' + id});
-        if (data.rows.length >= 24) break;
+        if (data.rows.length >= limit) break;
       }
     }
   }
@@ -307,7 +308,7 @@ function extract(doc: Document, profile: string) {
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
   } else if (directory && filter) {
-    directoryResults(doc, filter, data.rows);
+    directoryResults(doc, filter, data.rows, limit);
   } else if (posts || path.startsWith('/inbox')) {
     const seen = new Set<string>();
     if (path.startsWith('/inbox/podcasts')) {
@@ -324,7 +325,7 @@ function extract(doc: Document, profile: string) {
         seen.add(target);
         data.rows.push({kind: 'directory', title, category: target.includes('/show/') ? 'show' : 'collection',
           target, external: false});
-        if (data.rows.length >= 8) break;
+        if (data.rows.length >= limit) break;
       }
     }
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
@@ -342,11 +343,11 @@ function extract(doc: Document, profile: string) {
       const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
       data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500),
         ...artwork(card), target: '/home/post/p-' + id});
-      if (data.rows.length >= 24) break;
+      if (data.rows.length >= limit) break;
     }
     if (path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts')) {
       for (const card of doc.querySelectorAll<HTMLAnchorElement>('a.reader2-inbox-post[href]')) {
-        if (data.rows.length >= 24) break;
+        if (data.rows.length >= limit) break;
         if (card.protocol !== 'https:' || card.username || card.password || !/^\/p\/[^/]+$/.test(card.pathname)) continue;
         const url = card.origin + card.pathname;
         const target = inboxRoutes.get(url);
@@ -388,8 +389,14 @@ function extract(doc: Document, profile: string) {
       const image = artwork(preview || item);
       if (!lines.length && image.src) lines.push(image.alt || 'View image');
       if (lines.length) data.rows.push({...image, kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
-      if (data.rows.length >= 24) break;
+      if (data.rows.length >= limit) break;
     }
+  }
+  // Offer continuation only when the signed-in document contains another row.
+  if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
+    data.rows.length = visible;
+    data.more = visible < 120;
+    data.overflow = true;
   }
   // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
@@ -403,6 +410,7 @@ function extract(doc: Document, profile: string) {
   }
   while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 170000) {
     data.overflow = true;
+    data.more = false;
     data.rows.splice(Math.floor(data.rows.length * .9));
   }
   return JSON.stringify(data);
@@ -569,6 +577,8 @@ startAgent(definePageModule({
       keyed: true, max: 16,
       load(key, signal, output) {
         const initialOwner = owner(document);
+        const count = Number(String(key).split('-')[1]);
+        const visible = Number.isInteger(count) && count >= 24 && count <= 120 ? count : 24;
         const route = document.location.pathname + document.location.search;
         let last: string | undefined;
         let version = 0;
@@ -577,7 +587,7 @@ startAgent(definePageModule({
           timer = undefined;
           if (signal.aborted) return;
           const raw = initialOwner && initialOwner === owner(document) && document.location.pathname + document.location.search === route
-            ? extract(document, initialOwner) : '';
+            ? extract(document, initialOwner, visible) : '';
           if (raw === last) return;
           last = raw;
           const parts = sections(raw);

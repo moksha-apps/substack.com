@@ -20,3 +20,5 @@ The Note editor keeps one local working copy per verified account. Review transf
 The applet shows a bounded selection of available content. Open Substack for the full article, unsupported embeds, further results, relationship changes, reactions, messages, settings and publishing. A link marked separate session opens outside the main browser profile. It may require a separate sign-in.
 
 When leaving the app after opening media or a website, or when headphones disconnect, the reader requests a local browser mute and separately tries to pause visible media. Use Menu → Restore browser sound to unmute. This may reveal audio still playing in an embedded player. A mute does not verify that playback stopped.
+
+Lists show up to 24 items at first. Show more requests another 24 from the same document after checking the account again, up to 120 items or the document size limit. Use the site for rows it has not loaded. Search history stays in the current activity and is excluded from Android saved state.

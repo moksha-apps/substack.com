@@ -61,7 +61,17 @@ public final class MainActivity extends ComponentActivity {
     private int recoveryAttempts, proofAttempts;
     private long stableTicket = -1;
     private int slot;
-    private String path = "/", epoch;
+    private String path = "/", epoch, lastOwner;
+    private final java.util.LinkedHashMap<String, Integer> limits = new java.util.LinkedHashMap<>();
+
+    void showMore() {
+        if (!current(generation) || observedScope == null || isDetail(path)) return;
+        int count = limits.getOrDefault(path, 24);
+        if (count >= 120) return;
+        if (limits.size() >= 24 && !limits.containsKey(path)) limits.remove(limits.keySet().iterator().next());
+        limits.put(path, count + 24);
+        read(false);
+    }
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
@@ -273,6 +283,14 @@ public final class MainActivity extends ComponentActivity {
                 else reader.message("Couldn’t confirm your account", true);
                 return;
             }
+            if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                limits.clear();
+                history.clear();
+                lastOwner = scope.get();
+                display("/");
+                return;
+            }
+            lastOwner = scope.get();
             session.flushProfile();
             observe(ticket, scope.get());
         }, main);
@@ -298,7 +316,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void observe(long ticket, String owner) {
         Feed<String> source = new Feed<String>("main", "reading", json ->
-            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", Long.toString(ticket)).privateCache();
+            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", ticket + "-" + limits.getOrDefault(path, 24)).privateCache();
         session.observe(source, 0, 16, main, rows -> {
             if (!current(ticket) || rows.getItems().isEmpty()) return;
             CompletableFuture.supplyAsync(() -> {
@@ -729,6 +747,7 @@ public final class MainActivity extends ComponentActivity {
         super.onSaveInstanceState(out);
         if (switching) return;
         out.putInt("slot", slot);
+        if (path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;
         out.putString("route", path);
         out.putStringArrayList("history", new java.util.ArrayList<>(history));
         reader.savePosition(out);
