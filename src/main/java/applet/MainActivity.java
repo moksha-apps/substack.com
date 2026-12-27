@@ -65,13 +65,17 @@ public final class MainActivity extends ComponentActivity {
     private String path = "/", epoch, lastOwner;
     private final java.util.LinkedHashMap<String, Integer> limits = new java.util.LinkedHashMap<>();
 
+    private long feedRevision;
+
     void showMore() {
         if (!current(generation) || observedScope == null || isDetail(path)) return;
         int count = limits.getOrDefault(path, 24);
         if (count >= 120) return;
         if (limits.size() >= 24 && !limits.containsKey(path)) limits.remove(limits.keySet().iterator().next());
         limits.put(path, count + 24);
-        read(false);
+        // Keep this proven page and its anchor until the expanded feed arrives.
+        // Account invalidation still retires every revision immediately.
+        observe(generation, observedScope);
     }
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
@@ -213,6 +217,7 @@ public final class MainActivity extends ComponentActivity {
             if (route == null || route.isEmpty()) route = "/";
             // A body link must not bypass the same mark-read warning as the tab.
             String decoded = uri.getPath();
+            if (decoded != null) decoded = decoded.replaceAll("/+", "/").toLowerCase(java.util.Locale.ROOT);
             if (decoded != null && decoded.matches("/(?:chat|activity)(?:/.*)?")) {
                 String section = decoded.startsWith("/chat") ? "/chat" : "/activity";
                 if (decoded.replaceAll("/+$", "").equals(section)) reader.openSection(section);
@@ -356,10 +361,13 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void observe(long ticket, String owner) {
+        long revision = ++feedRevision;
+        if (subscription != null) subscription.close();
+        subscription = null;
         Feed<String> source = new Feed<String>("main", "reading", json ->
             new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", ticket + "-" + limits.getOrDefault(path, 24)).privateCache();
         session.observe(source, 0, 16, main, rows -> {
-            if (!current(ticket) || rows.getItems().isEmpty()) return;
+            if (revision != feedRevision || !current(ticket) || rows.getItems().isEmpty()) return;
             CompletableFuture.supplyAsync(() -> {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
@@ -367,7 +375,7 @@ public final class MainActivity extends ComponentActivity {
                 try { return new JSONObject(raw); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
-                if (!current(ticket)) return;
+                if (revision != feedRevision || !current(ticket)) return;
                 if (failure != null) { fail(ticket); return; }
                 if (page == null) return;
                 long sequence = ++delivery;
@@ -386,7 +394,7 @@ public final class MainActivity extends ComponentActivity {
                     return;
                 }
                 session.accountScope("main").whenCompleteAsync((scope, error) -> {
-                    if (!current(ticket) || sequence != delivery) return;
+                    if (revision != feedRevision || !current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
                         boolean firstProof = observedScope == null;
@@ -401,7 +409,7 @@ public final class MainActivity extends ComponentActivity {
                                 page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
                             // Ignore a brief empty DOM while this same signed-in route is rendering.
                             handler.postDelayed(() -> {
-                                if (current(ticket) && sequence == delivery && owner.equals(observedScope))
+                                if (revision == feedRevision && current(ticket) && sequence == delivery && owner.equals(observedScope))
                                     reader.show(page);
                             }, 450);
                         } else reader.show(page);
@@ -421,20 +429,20 @@ public final class MainActivity extends ComponentActivity {
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
                             handler.postDelayed(() -> {
-                                if (current(ticket) && reader.hasRows() && owner.equals(observedScope))
+                                if (revision == feedRevision && current(ticket) && reader.hasRows() && owner.equals(observedScope))
                                     proofAttempts = recoveryAttempts = 0;
                             }, 4000);
                         }
                     }
                 }, main);
             }, main);
-        }, fault -> fail(ticket)).whenCompleteAsync((sub, error) -> {
-            if (!current(ticket)) { if (sub != null) sub.close(); }
+        }, fault -> { if (revision == feedRevision) fail(ticket); }).whenCompleteAsync((sub, error) -> {
+            if (revision != feedRevision || !current(ticket)) { if (sub != null) sub.close(); }
             else if (error != null) fail(ticket);
             else subscription = sub;
         }, main);
         handler.postDelayed(() -> {
-            if (current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
+            if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
                 reader.message(sensitive(path) || path.equals("/settings")
                     ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
         }, 8000);
