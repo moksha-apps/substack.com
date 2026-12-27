@@ -279,7 +279,6 @@ function extract(doc: Document, profile: string, visible: number) {
     // Account-bound read only. Never infer a recipient or submit a setting from these rows.
     if (path === '/settings') {
       for (const title of settingsSections(doc).keys()) data.rows.push({kind: 'accountLink', title, target: ''});
-      if (!data.rows.length) data.empty = 'Open Substack to review your settings';
     } else if (main) {
       const seen = new Set<string>();
       const activity = path === '/activity';
@@ -290,10 +289,11 @@ function extract(doc: Document, profile: string, visible: number) {
         const target = node.pathname;
         if (activity && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
         if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]+$/.test(target)) continue;
-        const title = node.innerText.split('\n').map(x => x.trim()).find(Boolean)?.slice(0, 150);
+        const lines = node.innerText.split('\n').map(x => x.trim()).filter(Boolean);
+        const title = lines.slice(0, activity ? 2 : 1).join(' · ').slice(0, 150);
         if (!title) continue;
         if (target.length > 240) continue;
-        const key = target || title;
+        const key = activity ? target + '\n' + node.innerText : target;
         if (seen.has(key)) continue;
         seen.add(key);
         data.rows.push({kind: 'accountLink', title, target});

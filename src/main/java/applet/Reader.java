@@ -391,14 +391,14 @@ final class Reader {
         };
     }
 
-    private void openSection(String route) {
-        if (!route.equals("/chat") && !route.equals("/activity")) { app.navigate(route); return; }
+    void openSection(String route) {
+        if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
         String original = destination;
         contents = readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
             .setMessage("Substack may mark items read when this page loads.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Open", (dialog, which) -> {
-                if (original.equals(destination)) app.navigate(route);
+                if (original.equals(destination)) app.openConfirmed(route);
             }).show();
     }
 
@@ -463,7 +463,9 @@ final class Reader {
         login.setTextColor(paper);
         if (!confirmed && retry) box.addView(login);
         box.addView(button("Open website", () -> app.site(null)));
-        if (retry) box.addView(button("Reload", app::reload));
+        if (retry) box.addView(button("Reload", () -> {
+            if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
+        }));
         ScrollView scroll = new ScrollView(app);
         scroll.setFillViewport(true);
         scroll.addView(box);
@@ -1071,19 +1073,19 @@ final class Reader {
             add.accept(SECTIONS[i], () -> openSection(route));
         }
         add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
-        readerDialog().setTitle("Account " + slot)
+        contents = readerDialog().setTitle("Account " + slot)
             .setItems(labels.toArray(new String[0]), (dialog, i) -> actions.get(i).run()).show();
     }
 
     private void appearance() {
         String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
             "Line spacing · " + SPACING[spacing]};
-        readerDialog().setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
+        contents = readerDialog().setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
             if (i < 3) {
                 prefs.edit().putString("theme", THEMES[i]).apply();
                 palette(THEMES[i]);
             } else if (i == 5) {
-                readerDialog().setTitle("Line spacing")
+                contents = readerDialog().setTitle("Line spacing")
                     .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
                         spacing = choice;
                         prefs.edit().putInt("spacing", spacing).apply();
@@ -1106,7 +1108,7 @@ final class Reader {
         query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         query.setHint("Posts, publications or people");
-        readerDialog().setTitle("Search Substack").setView(query)
+        contents = readerDialog().setTitle("Search Substack").setView(query)
             .setPositiveButton("Search", (d, i) -> {
                 String value = query.getText().toString().trim();
                 if (!value.isEmpty()) app.navigate("/search/" + Uri.encode(value));

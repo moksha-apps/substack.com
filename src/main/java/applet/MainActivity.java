@@ -107,7 +107,8 @@ public final class MainActivity extends ComponentActivity {
         if (saved != null && saved.getInt("slot") == slot) {
             path = saved.getString("route", "/");
             var routes = saved.getStringArrayList("history");
-            if (routes != null) history.addAll(routes);
+            if (sensitive(path)) path = "/";
+            if (routes != null) for (String route : routes) if (!sensitive(route)) history.addLast(route);
             back.setEnabled(!path.equals("/"));
             reader.destination(path);
             reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
@@ -244,11 +245,25 @@ public final class MainActivity extends ComponentActivity {
         return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies|reads))?");
     }
 
+    static boolean sensitive(String target) {
+        return "/chat".equals(target) || "/activity".equals(target);
+    }
+
+    void openConfirmed(String target) {
+        if (!sensitive(target) || !started || switching || website || session == null) return;
+        history.clear();
+        path = target;
+        back.setEnabled(true);
+        proofAttempts = recoveryAttempts = 0;
+        read(true, true);
+    }
+
     void navigate(String target) {
+        if (sensitive(target)) { reader.openSection(target); return; }
         if (isDetail(target) || isProfile(target) || isPodcastList(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
-            if (!tab && !target.equals(path)) {
+            if (!tab && !target.equals(path) && !sensitive(path)) {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
@@ -266,9 +281,17 @@ public final class MainActivity extends ComponentActivity {
     void back() { back.handleOnBackPressed(); }
     void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 
-    private void read(boolean load) {
+    private void read(boolean load) { read(load, false); }
+
+    private void read(boolean load, boolean confirmedVisit) {
         dirty |= load;
         if (!started || website || switching || session == null) return;
+        // A new load may mark items read. A previous visit never authorizes recovery or replay.
+        if (dirty && sensitive(path) && !confirmedVisit) {
+            history.clear();
+            path = "/";
+            back.setEnabled(false);
+        }
         String samePageEpoch = dirty ? null : epoch;
         invalidate();
         epoch = samePageEpoch;
@@ -404,7 +427,8 @@ public final class MainActivity extends ComponentActivity {
         }, main);
         handler.postDelayed(() -> {
             if (current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
-                reader.message("Still waiting for this page…", true, observedScope != null);
+                reader.message(sensitive(path) || path.equals("/settings")
+                    ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
         }, 8000);
     }
 
@@ -832,7 +856,7 @@ public final class MainActivity extends ComponentActivity {
         super.onSaveInstanceState(out);
         if (switching) return;
         out.putInt("slot", slot);
-        if (path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;
+        if (sensitive(path) || path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;
         out.putString("route", path);
         out.putStringArrayList("history", new java.util.ArrayList<>(history));
         reader.savePosition(out);
