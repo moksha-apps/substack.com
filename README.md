@@ -1,6 +1,6 @@
 # Substack for Android
 
-This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK whose session builder supports named browser profiles. Check the installed API before building.
+This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Check the installed API before building.
 
 ```sh
 moksha applet kit api --target java --json
@@ -18,3 +18,5 @@ After sign-in, use Home for Notes and stories, Inbox for subscriptions and saved
 The Note editor keeps one local working copy per verified account. Review transfers text into an empty website editor. Only the person using Substack can press Post. Check Drafts on the website if the transfer is uncertain.
 
 The applet shows a bounded selection of available content. Open Substack for the full article, unsupported embeds, further results, relationship changes, reactions, messages, settings and publishing. A link marked separate session opens outside the main browser profile. It may require a separate sign-in.
+
+When leaving the app after opening media or a website, or when headphones disconnect, the reader requests a local browser mute and separately tries to pause visible media. Use Menu → Restore browser sound to unmute. This may reveal audio still playing in an embedded player. A mute does not verify that playback stopped.

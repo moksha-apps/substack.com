@@ -130,6 +130,8 @@ public final class MainActivity extends ComponentActivity {
                     signals = client.onSignal(this::signal);
                     client.mount("main", root, reader.screen, reader.paper,
                         new SiteOptions(false, new DesktopPage()), fault -> fail(generation));
+                    if (getSharedPreferences("sound", MODE_PRIVATE).getBoolean("quiet-" + slot, false))
+                        setQuiet(true);
                     read(false);
                 }
             }, main);
@@ -139,6 +141,7 @@ public final class MainActivity extends ComponentActivity {
         if (session == null) return;
         if (signal instanceof SessionSignal.Website site) {
             website = site.getVisible();
+            if (website) exposedMedia = true;
             visit = null;
             invalidate();
             if (!website) reload();
@@ -199,6 +202,7 @@ public final class MainActivity extends ComponentActivity {
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
+            exposedMedia = true;
             session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"));
         }
     }
@@ -370,6 +374,8 @@ public final class MainActivity extends ComponentActivity {
     void playMedia() {
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
+        if (quiet) { soundNotice(); return; }
+        exposedMedia = true;
         pauseTicket++;
         LinearLayout strip = reader.playerBar();
         player = strip;
@@ -393,8 +399,13 @@ public final class MainActivity extends ComponentActivity {
     void mediaCommand(String operation) {
         if (player == null || !current(generation)) return;
         if (controlling) {
-            if (operation.equals("resume")) return;
+            if (operation.equals("resume")) {
+                if (!resumeKey.isEmpty() && !queuedControls.contains("pause") && !queuedControls.contains("resume"))
+                    queuedControls.addLast(operation);
+                return;
+            }
             if (operation.equals("pause")) {
+                queuedControls.remove("resume");
                 if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
             } else if (!operation.equals("status") && queuedControls.size() < 12) {
                 queuedControls.addLast(operation);
@@ -416,6 +427,7 @@ public final class MainActivity extends ComponentActivity {
                 if (!current(ticket) || player != strip) return;
                 controlling = false;
                 if (error != null || state == null) {
+                    queuedControls.remove("resume");
                     if (!operation.equals("status") || ++statusFailures >= 3) {
                         stopMedia();
                         android.widget.Toast.makeText(this, "Player unavailable. Open the original on Substack.",
@@ -424,6 +436,8 @@ public final class MainActivity extends ComponentActivity {
                     }
                 } else {
                     statusFailures = 0;
+                    if (!resumeKey.equals(state.optString("key")) || !state.optBoolean("paused"))
+                        queuedControls.remove("resume");
                     resumeKey = state.optString("key");
                     reader.playerState(strip, state);
                 }
@@ -439,11 +453,51 @@ public final class MainActivity extends ComponentActivity {
     private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
         @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
             if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                if (player != null) stopMedia();
-                else if (website) pauseOutput(false);
+                interruptAudio();
             }
         }
     };
+
+    private boolean exposedMedia, quiet, muteConfirmed;
+    private int soundTicket;
+
+    boolean needsSoundRestore() { return quiet; }
+
+    void restoreSound() {
+        if (quiet && started && !switching) setQuiet(false);
+    }
+
+    private void soundNotice() {
+        String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
+            : "Sound state unknown. Check the website player and Menu.";
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void setQuiet(boolean muted) {
+        Session client = session;
+        if (client == null) return;
+        int ticket = ++soundTicket;
+        muteConfirmed = false;
+        if (muted) {
+            quiet = true;
+            getSharedPreferences("sound", MODE_PRIVATE).edit().putBoolean("quiet-" + slot, true).apply();
+        }
+        client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
+            if (session != client || soundTicket != ticket || isDestroyed()) return;
+            if (error == null && Boolean.TRUE.equals(ok)) {
+                quiet = muteConfirmed = muted;
+                if (!muted) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
+            }
+            if (started && quiet) soundNotice();
+        }, main);
+    }
+
+    private void interruptAudio() {
+        if (session == null || !(exposedMedia || website || player != null || visit != null)) return;
+        setQuiet(true);
+        if (player != null) stopMedia();
+        else pauseOutput(false);
+    }
 
     private void pauseOutput(boolean hadPlayer) {
         Session client = session;
@@ -464,8 +518,12 @@ public final class MainActivity extends ComponentActivity {
         control("stopLocal").whenCompleteAsync((state, error) -> {
             if (session != client || ticket != pauseTicket || isDestroyed()) return;
             int observed = error == null && state != null ? state.optInt("observed", -1) : -1;
-            // An ordinary website visit can have no player. Losing a known player is different.
-            if ((observed == 0 && !hadPlayer) || (observed > 0 && state.optBoolean("paused"))) {
+            // Mute covers outside sheets and embedded players. It cannot confirm a pause.
+            if (observed == 0 && !hadPlayer && muteConfirmed) {
+                pauseTicket++;
+                return;
+            }
+            if (observed > 0 && state.optBoolean("paused")) {
                 pauseTicket++;
                 pauseUnconfirmed = false;
                 return;
@@ -692,12 +750,13 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onStart() {
         super.onStart();
         started = true;
-        if (pauseUnconfirmed) showPauseWarning();
+        if (quiet) soundNotice();
+        else if (pauseUnconfirmed) showPauseWarning();
         read(false);
     }
     @Override protected void onStop() {
         started = false;
-        if (player == null && website) pauseOutput(false);
+        interruptAudio();
         invalidate();
         super.onStop();
     }

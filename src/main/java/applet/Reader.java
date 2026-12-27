@@ -820,6 +820,7 @@ final class Reader {
                 if (page != null && route.equals(destination)) app.site(null);
             });
         }
+        if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
         int other = slot == 1 ? 2 : 1;

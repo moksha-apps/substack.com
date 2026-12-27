@@ -248,7 +248,7 @@ function directoryResults(doc: Document, filter: string, rows: object[]) {
   }
 }
 
-function extract(doc: Document) {
+function extract(doc: Document, profile: string) {
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
   const directory = pathname.startsWith('/search/') && filter && ['profile','publication','podcast'].includes(filter);
@@ -256,8 +256,6 @@ function extract(doc: Document) {
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
-  const profile = owner(doc);
-  if (!profile) return '';
   const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
@@ -579,7 +577,7 @@ startAgent(definePageModule({
           timer = undefined;
           if (signal.aborted) return;
           const raw = initialOwner && initialOwner === owner(document) && document.location.pathname + document.location.search === route
-            ? extract(document) : '';
+            ? extract(document, initialOwner) : '';
           if (raw === last) return;
           last = raw;
           const parts = sections(raw);
@@ -588,11 +586,25 @@ startAgent(definePageModule({
             key: String(index), value: { value: revision + ':' + parts.length + ':' + index + ':' + text },
           })), { complete: true });
         }
-        const observer = new MutationObserver(() => {
+        const article = /^\/(home|inbox)\/post\//.test(route);
+        const observer = new MutationObserver(changes => {
+          if (timer !== undefined || signal.aborted) return;
+          // A running player updates its clock even when the article stays still.
+          // Keep structural updates and navigation rail changes for account proof.
+          if (article && document.location.pathname + document.location.search === route &&
+              document.querySelector('article .available-content .body.markup') &&
+              changes.every(change => {
+                if (change.type === 'attributes') return false;
+                if (change.type === 'childList' &&
+                    [...change.addedNodes, ...change.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE))
+                  return false;
+                const target = change.target instanceof Element ? change.target : change.target.parentElement;
+                return target && !target.closest('article .available-content .body.markup, article a[href*="/p/"], .comments-page');
+              })) return;
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
