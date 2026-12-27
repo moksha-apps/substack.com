@@ -37,6 +37,7 @@ public final class MainActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private FrameLayout root;
     private Reader reader;
+    private NoteDraft draft;
     private LinearLayout player;
     private String observedScope;
     private boolean controlling;
@@ -145,6 +146,8 @@ public final class MainActivity extends ComponentActivity {
 
     private void invalidate() {
         stopMedia();
+        if (draft != null) draft.close();
+        draft = null;
         observedScope = null;
         generation++;
         epoch = null;
@@ -280,6 +283,11 @@ public final class MainActivity extends ComponentActivity {
                         path = actual;
                         dirty = false;
                         reader.show(page);
+                        if (path.equals("/") && draft == null) {
+                            draft = new NoteDraft(this, session, owner, main, worker,
+                                () -> current(ticket) && owner.equals(observedScope));
+                            draft.recover();
+                        }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
                             handler.postDelayed(() -> {
@@ -374,6 +382,10 @@ public final class MainActivity extends ComponentActivity {
             control("pause");
             session.place("main", PagePlace.COVERED);
         }
+    }
+
+    void writeNote() {
+        if (draft != null) draft.edit();
     }
 
     void createOnSite() {

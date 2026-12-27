@@ -292,7 +292,51 @@ function sections(raw: string) {
   return parts;
 }
 
+const editorSelector = '[role="dialog"] .ProseMirror[contenteditable="true"]';
+const createSelector = 'button[aria-label="Create"]';
+let pendingDraft: { target: string; submissionId: string; attemptId: string; text: string; author: string } | undefined;
+let draftRevision = 1;
+
+function draftEvidence(doc: Document) {
+  const request = pendingDraft;
+  const editors = doc.querySelectorAll<HTMLElement>(editorSelector);
+  if (!request || request.author !== owner(doc) || editors.length !== 1 ||
+      editors[0].innerText.trim() !== request.text.trim()) return {revision: String(draftRevision)};
+  pendingDraft = undefined;
+  return { revision: String(++draftRevision), target: request.target, submissionId: request.submissionId,
+    attemptId: request.attemptId, accepted: true };
+}
+
 startAgent(definePageModule({
+  commands: {
+    prepareNote({ document: doc }, args) {
+      const author = owner(doc);
+      if (!author || doc.location.pathname !== '/' || args.target !== 'note-editor' ||
+          typeof args.text !== 'string' || !args.text.trim() || args.text.length > 3000 ||
+          doc.querySelector('[role="dialog"]') || doc.querySelectorAll(createSelector).length !== 1) {
+        throw new Error('Note composer unavailable');
+      }
+      const request = pendingDraft = {author, text: args.text, target: args.target,
+        submissionId: args.submissionId, attemptId: args.attemptId};
+      window.setTimeout(() => { if (pendingDraft === request) pendingDraft = undefined; }, 15000);
+      return {
+        steps: [
+          {op: 'click', target: {css: createSelector}},
+          {op: 'click', target: {role: 'menuitem', name: 'Note'}, timeoutMs: 2500},
+          {op: 'type', target: {css: editorSelector}, text: args.text, timeoutMs: 3000},
+        ],
+        guard(element: Element | null, completed: number) {
+          if (!element || doc.location.pathname !== '/' || owner(doc) !== author || pendingDraft !== request) return false;
+          if (completed === 0) return element.matches(createSelector);
+          if (completed === 1) return element.matches('button[role="menuitem"]') && element.textContent?.trim() === 'Note';
+          return completed === 2 && element.matches(editorSelector) && doc.querySelectorAll(editorSelector).length === 1 &&
+            !(element.textContent || '').trim() && !element.querySelector('img,video,audio') &&
+            !!element.closest('[role="dialog"]')?.querySelector('button');
+        },
+        until: () => doc.querySelector<HTMLElement>(editorSelector)?.innerText.trim() === args.text.trim(),
+      };
+    },
+  },
   start(page) {
     page.net.holdMedia(true);
     if (page.net.supported && location.pathname.startsWith('/inbox')) {
@@ -325,6 +369,7 @@ startAgent(definePageModule({
   },
   readers: {
     owner: value(owner),
+    draftEvidence: value(draftEvidence),
     reading: feed({
       keyed: true, max: 16,
       load(key, signal, output) {

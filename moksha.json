@@ -30,7 +30,14 @@
       }
     }
   },
-  "commands": {},
+  "commands": {
+    "prepareNote": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "owner",
+      "evidenceReader": "draftEvidence"
+    }
+  },
   "services": [],
   "classification": "memory"
 }

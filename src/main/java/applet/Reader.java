@@ -210,6 +210,7 @@ final class Reader {
         TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
         title.setPadding(dp(10), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (destination.equals("/") && page != null) header.addView(button("Note", app::writeNote));
         header.addView(article ? button("Aa", this::appearance) : button("Search", this::search));
         header.addView(button("Menu", this::menu));
         footer.setVisibility(article ? View.GONE : View.VISIBLE);

@@ -1,0 +1,175 @@
+package applet;
+
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.widget.EditText;
+import android.widget.Toast;
+import computer.nirvana.moksha.client.Codec;
+import computer.nirvana.moksha.javasdk.Session;
+import computer.nirvana.moksha.runtime.Submission;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
+import org.json.JSONObject;
+
+/** One private working copy per account. A handoff never presses Post. */
+final class NoteDraft {
+    private final MainActivity app;
+    private final Session session;
+    private final SharedPreferences prefs;
+    private final Executor main, worker;
+    private final BooleanSupplier live;
+    private final String scope;
+    private AlertDialog dialog;
+    private boolean closed, busy;
+
+    NoteDraft(MainActivity app, Session session, String scope, Executor main, Executor worker, BooleanSupplier live) {
+        this.app = app;
+        this.session = session;
+        this.scope = scope;
+        this.main = main;
+        this.worker = worker;
+        this.live = live;
+        this.prefs = app.getSharedPreferences("note-" + scope, MainActivity.MODE_PRIVATE);
+    }
+
+    void close() {
+        closed = true;
+        if (dialog != null) dialog.dismiss();
+        dialog = null;
+    }
+
+    private boolean active() { return !closed && live.getAsBoolean(); }
+
+    private void notice(String message) {
+        if (active()) Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+    }
+
+    void recover() {
+        String key = prefs.getString("pending", "");
+        if (key.isEmpty() || !active() || busy) return;
+        String[] parts = key.split(",", -1);
+        if (parts.length != 3) return;
+        Submission action = new Submission("main", "prepareNote", "note-editor", parts[0], parts[1], parts[2]);
+        busy = true;
+        session.lookup(action).whenCompleteAsync((receipt, error) -> {
+            if (!active()) return;
+            busy = false;
+            if (error != null) { notice("Couldn’t check the previous draft transfer."); return; }
+            if (receipt.isEmpty()) { clearKey(); return; }
+            String status = receipt.get().getStatus();
+            if (status.equals("dispatched")) { notice("Checking the previous transfer. Try again later."); return; }
+            if (prefs.getBoolean("reviewed", false)) review(action, false);
+            else acknowledge(action, status);
+        }, main);
+    }
+
+    private void clearKey() {
+        prefs.edit().remove("pending").remove("reviewed").apply();
+    }
+
+    private void acknowledge(Submission action, String status) {
+        if (!active()) return;
+        String detail = status.equals("confirmed") ? "The text reached the website editor."
+            : "Check Substack Drafts before transferring again. Your local copy is still here.";
+        dialog = new AlertDialog.Builder(app).setTitle("Previous Note transfer")
+            .setMessage(detail + " The applet did not press Post.")
+            .setPositiveButton("Acknowledge", (d, which) -> review(action, false))
+            .setNegativeButton("Open Substack", (d, which) -> app.site(null)).show();
+    }
+
+    private void review(Submission action, boolean showEditor) {
+        busy = true;
+        CompletableFuture.supplyAsync(() -> prefs.edit().putBoolean("reviewed", true).commit(), worker)
+            .whenCompleteAsync((ok, failure) -> {
+                if (!active()) return;
+                if (failure != null || !ok) { busy = false; notice("Couldn’t save review."); return; }
+                session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
+                    if (!active()) return;
+                    busy = false;
+                    if (error == null) clearKey();
+                    else notice("Couldn’t finish checking the transfer.");
+                    if (showEditor) app.site(null);
+                }, main);
+            }, main);
+    }
+
+    void edit() {
+        if (!active() || busy || (dialog != null && dialog.isShowing())) return;
+        if (prefs.contains("pending")) { recover(); return; }
+        EditText input = new EditText(app);
+        input.setHint("What’s on your mind?");
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setMinLines(5);
+        input.setMaxLines(12);
+        input.setSaveEnabled(false);
+        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});
+        input.setText(prefs.getString("body", ""));
+        input.setSelection(input.length());
+        input.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+            public void onTextChanged(CharSequence s, int start, int before, int count) { }
+            public void afterTextChanged(Editable value) {
+                if (active()) prefs.edit().putString("body", value.toString()).apply();
+            }
+        });
+        dialog = new AlertDialog.Builder(app).setTitle("Note")
+            .setMessage("Saved on this device. Review copies the text to Substack. Only Post publishes it.")
+            .setView(input).setNegativeButton("Close", null)
+            .setPositiveButton("Review on Substack", null).show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String body = input.getText().toString();
+            if (body.trim().isEmpty()) { input.setError("Enter a Note first"); return; }
+            if (!active() || busy) return;
+            dialog.dismiss();
+            prepare(body);
+        });
+    }
+
+    private void prepare(String body) {
+        busy = true;
+        session.actionRevision("main", "prepareNote", "note-editor").whenCompleteAsync((revision, failure) -> {
+            if (!active()) return;
+            if (failure != null) { busy = false; notice("Couldn’t open the editor. Local draft retained."); return; }
+            String id = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
+            Submission action = new Submission("main", "prepareNote", "note-editor", id, attempt, revision);
+            CompletableFuture.supplyAsync(() -> prefs.edit().putString("pending", id + "," + attempt + "," + revision)
+                .putBoolean("reviewed", false).putString("body", body).commit(), worker)
+                .whenCompleteAsync((ok, error) -> {
+                    if (!active()) return;
+                    if (error != null || !ok) { busy = false; notice("Couldn’t save the draft. Nothing transferred."); return; }
+                    session.accountScope("main").whenCompleteAsync((owner, missing) -> {
+                        if (!active()) return;
+                        if (missing != null || !owner.filter(scope::equals).isPresent()) {
+                            busy = false;
+                            clearKey();
+                            close();
+                            app.reload();
+                            return;
+                        }
+                        dispatch(body, action);
+                    }, main);
+                }, main);
+        }, main);
+    }
+
+    private void dispatch(String body, Submission action) {
+        String payload = "{\"text\":" + JSONObject.quote(body) + "}";
+        session.perform(action, payload, new Codec<String>() {
+            public String encode(String value) { return value; }
+            public String decode(String value) { return value; }
+        }).getOutcome().whenCompleteAsync((receipt, error) -> {
+            if (!active()) return;
+            busy = false;
+            if (error != null || receipt == null) { notice("Transfer not confirmed. Check Substack Drafts."); recover(); }
+            else if ("confirmed".equals(receipt.getStatus())) review(action, true);
+            else if (!"dispatched".equals(receipt.getStatus())) acknowledge(action, receipt.getStatus());
+            else notice("Transfer pending. Check Substack Drafts.");
+        }, main);
+    }
+}
