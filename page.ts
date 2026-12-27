@@ -382,7 +382,7 @@ function matchesDraft(doc: Document, expected: string) {
   // A visual gap between two paragraphs is not a second newline in the draft.
   const inline = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
-    if (node instanceof HTMLBRElement) return node.matches('.ProseMirror-trailingBreak,:only-child') ? '' : '\n';
+    if (node instanceof HTMLBRElement) return node.matches('.ProseMirror-trailingBreak') || node.parentNode?.childNodes.length === 1 ? '' : '\n';
     return [...node.childNodes].map(inline).join('');
   };
   const blocks = [...editor.childNodes].map(inline).join('\n');

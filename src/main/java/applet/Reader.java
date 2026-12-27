@@ -541,14 +541,19 @@ final class Reader {
         return label;
     }
 
+    boolean awaitingComments() {
+        return discussion != null && page != null && !page.has("comments");
+    }
+
     void commentsUnavailable() {
-        if (commentStatus != null && commentAdapter.getCount() == 0)
+        if (commentStatus != null && commentAdapter.getCount() == 0 && !page.has("comments"))
             commentStatus.setText("Open Substack to check this discussion.");
     }
 
     private void updateComments() {
         int count = commentAdapter.getCount();
         if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
+        else if (page.has("comments")) commentStatus.setText("No visible comments yet");
         commentAdapter.notifyDataSetChanged();
     }
 

@@ -39,7 +39,7 @@ public final class MainActivity extends ComponentActivity {
     private FrameLayout root;
     private Reader reader;
     private NoteDraft draft;
-    private boolean commentsBusy;
+    private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
     private boolean controlling;
@@ -152,7 +152,7 @@ public final class MainActivity extends ComponentActivity {
         stopMedia();
         if (draft != null) draft.close();
         draft = null;
-        commentsBusy = false;
+        commentsBusy = waitingForComments = false;
         observedScope = null;
         generation++;
         epoch = null;
@@ -300,14 +300,16 @@ public final class MainActivity extends ComponentActivity {
                     else {
                         boolean firstProof = observedScope == null;
                         observedScope = owner;
-                        if (firstProof) recoverComments(owner, ticket);
                         path = actual;
                         dirty = false;
                         reader.show(page);
                         if (path.equals("/") && draft == null) {
                             draft = new NoteDraft(this, session, owner, main, worker,
                                 () -> current(ticket) && owner.equals(observedScope));
-                            draft.recover();
+                        }
+                        if (firstProof) {
+                            if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
+                            else if (draft != null) draft.recover();
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
@@ -409,10 +411,22 @@ public final class MainActivity extends ComponentActivity {
         return getSharedPreferences("comments-" + scope, MODE_PRIVATE);
     }
 
+    private void commentsSettled(boolean resolved) {
+        commentsBusy = false;
+        if (draft != null) draft.recover();
+        if (!waitingForComments) return;
+        waitingForComments = false;
+        if (reader.awaitingComments()) {
+            if (resolved) openComments();
+            else reader.commentsUnavailable();
+        }
+    }
+
     private void recoverComments(String owner, long ticket) {
         SharedPreferences store = commentActions(owner);
         String[] key = store.getString("pending", "").split(",", -1);
-        if (key.length != 4 || commentsBusy) return;
+        if (commentsBusy) return;
+        if (key.length != 4) { commentsSettled(false); return; }
         Submission action = new Submission("main", "openComments", key[0], key[1], key[2], key[3]);
         commentsBusy = true;
         if (store.getBoolean("reviewed", false)) {
@@ -421,10 +435,12 @@ public final class MainActivity extends ComponentActivity {
         }
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!current(ticket)) return;
-            commentsBusy = false;
-            if (error != null || (receipt.isPresent() && "dispatched".equals(receipt.get().getStatus()))) return;
-            if (receipt.isEmpty()) store.edit().remove("pending").apply();
-            else finishComments(action, owner, ticket);
+            if (error != null || (receipt.isPresent() && "dispatched".equals(receipt.get().getStatus()))) {
+                commentsSettled(false);
+            } else if (receipt.isEmpty()) {
+                store.edit().remove("pending").apply();
+                commentsSettled(true);
+            } else finishComments(action, owner, ticket);
         }, main);
     }
 
@@ -434,21 +450,23 @@ public final class MainActivity extends ComponentActivity {
         CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", true).commit(), worker)
             .whenCompleteAsync((saved, failure) -> {
                 if (!current(ticket)) return;
-                if (failure != null || !saved) { commentsBusy = false; return; }
+                if (failure != null || !saved) { commentsSettled(false); return; }
                 session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
                     if (!current(ticket)) return;
-                    commentsBusy = false;
                     if (error == null) store.edit().remove("pending").remove("reviewed").apply();
+                    commentsSettled(error == null);
                 }, main);
             }, main);
     }
 
     void openComments() {
-        if (observedScope == null || !current(generation) || commentsBusy) return;
+        if (observedScope == null || !current(generation)) return;
+        if (commentsBusy) { waitingForComments = true; return; }
         String owner = observedScope, target = path;
         long ticket = generation;
         SharedPreferences store = commentActions(owner);
         if (store.contains("pending")) {
+            waitingForComments = true;
             recoverComments(owner, ticket);
             return;
         }
@@ -475,14 +493,17 @@ public final class MainActivity extends ComponentActivity {
                             return;
                         }
                         if (!"confirmed".equals(receipt.getStatus())) reader.commentsUnavailable();
-                        finishComments(action, owner, ticket);
+                        if ("cancelled".equals(receipt.getStatus())) recoverComments(owner, ticket);
+                        else finishComments(action, owner, ticket);
                     }, main);
                 }, main);
         }, main);
     }
 
     void writeNote() {
-        if (draft != null) draft.edit();
+        if (commentsBusy) {
+            android.widget.Toast.makeText(this, "Checking the previous discussion. Try again shortly.", android.widget.Toast.LENGTH_SHORT).show();
+        } else if (draft != null) draft.edit();
     }
 
     void createOnSite() {

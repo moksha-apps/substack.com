@@ -197,6 +197,10 @@ final class NoteDraft {
                 prefs.edit().putBoolean("transferred", true).apply();
                 review(action, true);
             }
+            else if ("cancelled".equals(receipt.getStatus())) {
+                notice("Transfer cancelled. Your local copy is still here.");
+                recover();
+            }
             else if (!"dispatched".equals(receipt.getStatus())) acknowledge(action, receipt.getStatus());
             else notice("Transfer pending. Check Substack Drafts.");
         }, main);
