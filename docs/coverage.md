@@ -79,3 +79,9 @@ On the Samsung both Chat and Activity showed Cancel. Cancelling each returned to
 A live article opened Comments. The first observation showed No visible comments yet. The list then populated and offered Draft reply on multiple rows. The first opened a private editor with Select text, Close and Review on site. Close returned to the discussion, then to the article. No reply text was entered, copied, sent or transferred.
 
 Drafts use the verified owner, post and comment. Edits are limited to 5,000 characters and saved locally after 450 ms or when closing. The website review step checks the selected comment and current proof again. It never pre-fills the website. Verify save failure, interrupted writes, reopen, long comments and recipient changes separately. The temporary empty state can appear while comments are loading.
+
+## Samsung on 5643f6d
+
+A loaded discussion offered multiple private reply editors. The first empty field accepted synthetic text and displayed the local saved status. Closing and reopening restored it. Switching to another Dev app and returning restored the article. Reopening Comments and the same editor restored the same text again. No clipboard action, website transfer, or send. The synthetic sample is retained on the phone. The return hint and changed-comment warning were not independently observed.
+
+One warmup down/up pair and three measured pairs on the native reader produced 14 missed deadlines in 306 frames, then 12 in 306 after switching apps and returning to the article. An earlier build missed 9 in 306 on a possibly different feed article. Verify on the same content before comparing revisions.
