@@ -51,6 +51,9 @@ final class Reader {
     private boolean article, note, confirmed;
     private JSONObject page;
     private ListView list;
+    private AlertDialog discussion;
+    private BaseAdapter commentAdapter;
+    private TextView commentStatus;
     private BaseAdapter adapter;
     private Button more;
     private final ProgressBar progress;
@@ -207,6 +210,7 @@ final class Reader {
         header.removeAllViews();
         footer.removeAllViews();
         if (article) header.addView(button("‹ Back", app::back));
+        if (article && !note && page != null) header.addView(button("Comments", this::comments));
         TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
         title.setPadding(dp(10), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -240,6 +244,10 @@ final class Reader {
 
     void clear() {
         capturePosition();
+        if (discussion != null) discussion.dismiss();
+        discussion = null;
+        commentAdapter = null;
+        commentStatus = null;
         if (list != null) list.setAdapter(null);
         list = null;
         adapter = null;
@@ -300,6 +308,7 @@ final class Reader {
             page = data;
             more.setText(data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack");
             adapter.notifyDataSetChanged();
+            if (commentAdapter != null) updateComments();
             restoreListPosition();
             return;
         }
@@ -496,6 +505,62 @@ final class Reader {
             : android.text.method.ArrowKeyMovementMethod.getInstance());
         label.setText(styled);
         return label;
+    }
+
+    void commentsUnavailable() {
+        if (commentStatus != null && commentAdapter.getCount() == 0)
+            commentStatus.setText("Open Substack to check this discussion.");
+    }
+
+    private void updateComments() {
+        int count = commentAdapter.getCount();
+        if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
+        commentAdapter.notifyDataSetChanged();
+    }
+
+    private void comments() {
+        if (page == null || discussion != null) return;
+        LinearLayout panel = column();
+        panel.setBackgroundColor(paper);
+        commentStatus = text("Looking for comments…", 15, muted, Typeface.DEFAULT);
+        commentStatus.setPadding(dp(16), dp(16), dp(16), dp(16));
+        panel.addView(commentStatus);
+        ListView comments = new ListView(app);
+        commentAdapter = new BaseAdapter() {
+            public int getCount() {
+                JSONArray rows = page == null ? null : page.optJSONArray("comments");
+                return rows == null ? 0 : rows.length();
+            }
+            public JSONObject getItem(int i) { return page.optJSONArray("comments").optJSONObject(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View recycled, ViewGroup parent) {
+                JSONObject row = getItem(i);
+                LinearLayout box = recycled instanceof LinearLayout ? (LinearLayout) recycled : column();
+                box.removeAllViews();
+                box.setPadding(dp(16 + row.optInt("depth") * 12), dp(12), dp(16), dp(12));
+                box.addView(text(row.optString("author", "Comment"), 14, accent, Typeface.DEFAULT_BOLD));
+                TextView body = text(row.optString("text"), Math.max(16, size - 2), ink, Typeface.DEFAULT);
+                body.setPadding(0, dp(5), 0, 0);
+                body.setLineSpacing(0, LEADING[spacing]);
+                body.setTextIsSelectable(true);
+                box.addView(body);
+                return box;
+            }
+        };
+        comments.setAdapter(commentAdapter);
+        int available = app.getResources().getDisplayMetrics().heightPixels;
+        panel.addView(comments, new LinearLayout.LayoutParams(-1, available / 2));
+        panel.addView(button("View all or reply on Substack", () -> app.site(null)));
+        AlertDialog opened = new AlertDialog.Builder(app).setView(panel).setNegativeButton("Close", null).create();
+        discussion = opened;
+        opened.setOnDismissListener(d -> {
+            comments.setAdapter(null);
+            if (discussion == opened) { discussion = null; commentAdapter = null; commentStatus = null; }
+        });
+        opened.show();
+        updateComments();
+        if (!page.has("comments")) app.openComments();
+        panel.postDelayed(() -> { if (discussion == opened) commentsUnavailable(); }, 9000);
     }
 
     LinearLayout playerBar() {

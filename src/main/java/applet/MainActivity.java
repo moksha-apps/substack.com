@@ -10,6 +10,7 @@ import android.widget.LinearLayout;
 import android.view.Gravity;
 import computer.nirvana.moksha.client.Codec;
 import computer.nirvana.moksha.runtime.PagePlace;
+import computer.nirvana.moksha.runtime.Submission;
 import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import computer.nirvana.moksha.client.SessionSignal;
@@ -38,6 +39,7 @@ public final class MainActivity extends ComponentActivity {
     private FrameLayout root;
     private Reader reader;
     private NoteDraft draft;
+    private boolean commentsBusy;
     private LinearLayout player;
     private String observedScope;
     private boolean controlling;
@@ -148,6 +150,7 @@ public final class MainActivity extends ComponentActivity {
         stopMedia();
         if (draft != null) draft.close();
         draft = null;
+        commentsBusy = false;
         observedScope = null;
         generation++;
         epoch = null;
@@ -279,7 +282,9 @@ public final class MainActivity extends ComponentActivity {
                     if (!current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
+                        boolean firstProof = observedScope == null;
                         observedScope = owner;
+                        if (firstProof) recoverComments(owner, ticket);
                         path = actual;
                         dirty = false;
                         reader.show(page);
@@ -382,6 +387,82 @@ public final class MainActivity extends ComponentActivity {
             control("pause");
             session.place("main", PagePlace.COVERED);
         }
+    }
+
+    private SharedPreferences commentActions(String scope) {
+        return getSharedPreferences("comments-" + scope, MODE_PRIVATE);
+    }
+
+    private void recoverComments(String owner, long ticket) {
+        SharedPreferences store = commentActions(owner);
+        String[] key = store.getString("pending", "").split(",", -1);
+        if (key.length != 4 || commentsBusy) return;
+        Submission action = new Submission("main", "openComments", key[0], key[1], key[2], key[3]);
+        commentsBusy = true;
+        if (store.getBoolean("reviewed", false)) {
+            finishComments(action, owner, ticket);
+            return;
+        }
+        session.lookup(action).whenCompleteAsync((receipt, error) -> {
+            if (!current(ticket)) return;
+            commentsBusy = false;
+            if (error != null || (receipt.isPresent() && "dispatched".equals(receipt.get().getStatus()))) return;
+            if (receipt.isEmpty()) store.edit().remove("pending").apply();
+            else finishComments(action, owner, ticket);
+        }, main);
+    }
+
+    private void finishComments(Submission action, String owner, long ticket) {
+        SharedPreferences store = commentActions(owner);
+        commentsBusy = true;
+        CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", true).commit(), worker)
+            .whenCompleteAsync((saved, failure) -> {
+                if (!current(ticket)) return;
+                if (failure != null || !saved) { commentsBusy = false; return; }
+                session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
+                    if (!current(ticket)) return;
+                    commentsBusy = false;
+                    if (error == null) store.edit().remove("pending").remove("reviewed").apply();
+                }, main);
+            }, main);
+    }
+
+    void openComments() {
+        if (observedScope == null || !current(generation) || commentsBusy) return;
+        String owner = observedScope, target = path;
+        long ticket = generation;
+        SharedPreferences store = commentActions(owner);
+        if (store.contains("pending")) {
+            recoverComments(owner, ticket);
+            return;
+        }
+        commentsBusy = true;
+        session.actionRevision("main", "openComments", target).whenCompleteAsync((revision, failure) -> {
+            if (!current(ticket)) return;
+            if (failure != null) { commentsBusy = false; reader.commentsUnavailable(); return; }
+            String id = java.util.UUID.randomUUID().toString(), attempt = java.util.UUID.randomUUID().toString();
+            Submission action = new Submission("main", "openComments", target, id, attempt, revision);
+            String key = String.join(",", target, id, attempt, revision);
+            CompletableFuture.supplyAsync(() -> store.edit().putString("pending", key).putBoolean("reviewed", false).commit(), worker)
+                .whenCompleteAsync((saved, error) -> {
+                    if (!current(ticket)) return;
+                    if (error != null || !saved || !target.equals(path) || !owner.equals(observedScope)) {
+                        commentsBusy = false;
+                        reader.commentsUnavailable();
+                        return;
+                    }
+                    session.perform(action, "{}", JSON).getOutcome().whenCompleteAsync((receipt, problem) -> {
+                        if (!current(ticket)) return;
+                        commentsBusy = false;
+                        if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {
+                            reader.commentsUnavailable();
+                            return;
+                        }
+                        if (!"confirmed".equals(receipt.getStatus())) reader.commentsUnavailable();
+                        finishComments(action, owner, ticket);
+                    }, main);
+                }, main);
+        }, main);
     }
 
     void writeNote() {

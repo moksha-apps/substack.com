@@ -176,6 +176,33 @@ function indexInbox(body: string) {
   try { visit(JSON.parse(body), 0); } catch { return; }
 }
 
+const viewer = '[class*="modalViewer-"]';
+const threadSelector = viewer + ' .comments-page';
+const commentsButton = viewer + ' button[aria-label="Comment"]';
+
+function readComments(doc: Document) {
+  const thread = doc.querySelector(threadSelector);
+  if (!thread) return undefined;
+  const rows: object[] = [];
+  let remaining = 18000;
+  for (const item of thread.querySelectorAll('.comment')) {
+    const content = item.querySelector(':scope > .comment-content');
+    const body = content?.querySelector<HTMLElement>('.comment-body');
+    const anchor = item.querySelector(':scope > .comment-anchor[id^="comment-"]');
+    if (!content || !body || !anchor || !/^comment-\d+$/.test(anchor.id)) continue;
+    const author = content.querySelector('.comment-author-name')?.textContent?.trim().slice(0, 100);
+    const text = (body.innerText || body.textContent || '').trim();
+    if (!text) continue;
+    let depth = 0;
+    for (let parent = item.parentElement?.closest('.comment'); parent && depth < 3; parent = parent.parentElement?.closest('.comment')) depth++;
+    const excerpt = text.length > 1200 ? text.slice(0, 1200) + '…' : text;
+    rows.push({ author, text: excerpt, depth });
+    remaining -= excerpt.length;
+    if (rows.length >= 40 || remaining <= 0) break;
+  }
+  return rows;
+}
+
 function extract(doc: Document) {
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
@@ -266,6 +293,14 @@ function extract(doc: Document) {
   }
   // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
+  if (body && /^\/(home|inbox)\/post\//.test(path)) {
+    const comments = readComments(doc);
+    if (comments) {
+      // Give comments a separate budget so opening discussion never removes article blocks.
+      const enriched = JSON.stringify({...data, comments});
+      if (encoder.encode(JSON.stringify(enriched)).length < 170000) return enriched;
+    }
+  }
   while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 170000) {
     data.overflow = true;
     data.rows.splice(Math.floor(data.rows.length * .9));
@@ -321,8 +356,23 @@ function draftEvidence(doc: Document) {
     attemptId: request.attemptId, accepted: true };
 }
 
+let commentRequest: {target: string; submissionId: string; attemptId: string} | undefined;
+let commentRevision = 1;
 startAgent(definePageModule({
   commands: {
+    openComments({document: doc}, args) {
+      if (args.target !== doc.location.pathname || !doc.querySelector(viewer + ' article') ||
+          doc.querySelector(threadSelector) || doc.querySelectorAll(commentsButton).length !== 1) {
+        throw new Error('Discussion unavailable');
+      }
+      commentRequest = {target: args.target, submissionId: args.submissionId, attemptId: args.attemptId};
+      return {
+        steps: [{op: 'click', target: {css: commentsButton}}],
+        guard: (el: Element | null) => doc.location.pathname === args.target &&
+          !doc.querySelector(threadSelector) && !!el && el.matches(commentsButton) && doc.querySelectorAll(commentsButton).length === 1,
+        until: () => !!doc.querySelector(threadSelector),
+      };
+    },
     prepareNote({ document: doc }, args) {
       const author = owner(doc);
       if (!author || doc.location.pathname !== '/' || args.target !== 'note-editor' ||
@@ -384,6 +434,13 @@ startAgent(definePageModule({
   readers: {
     owner: value(owner),
     draftEvidence: value(draftEvidence),
+    commentsEvidence: value(doc => {
+      if (!commentRequest || doc.location.pathname !== commentRequest.target || !doc.querySelector(threadSelector))
+        return {revision: String(commentRevision)};
+      const action = commentRequest;
+      commentRequest = undefined;
+      return {...action, accepted: true, revision: String(++commentRevision)};
+    }),
     reading: feed({
       keyed: true, max: 16,
       load(key, signal, output) {
