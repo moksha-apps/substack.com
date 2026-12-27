@@ -56,6 +56,7 @@ final class Reader {
     private JSONObject page;
     private ListView list;
     private AlertDialog discussion, contents;
+    private Runnable flushReply;
     private BaseAdapter commentAdapter;
     private TextView commentStatus;
     private BaseAdapter adapter;
@@ -416,6 +417,8 @@ final class Reader {
 
     void clear() {
         capturePosition();
+        if (flushReply != null) flushReply.run();
+        flushReply = null;
         if (contents != null) contents.dismiss();
         contents = null;
         searchPhrase = "";
@@ -799,6 +802,102 @@ final class Reader {
         commentAdapter.notifyDataSetChanged();
     }
 
+    JSONObject selectedComment(String id) {
+        if (discussion == null || page == null) return null;
+        JSONArray rows = page.optJSONArray("comments");
+        JSONObject found = null;
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && id.equals(row.optString("id"))) {
+                if (found != null) return null;
+                found = row;
+            }
+        }
+        return found;
+    }
+
+    void composeReply(String id, android.content.SharedPreferences drafts, String key,
+            java.util.concurrent.Executor worker, Runnable failed) {
+        JSONObject row = selectedComment(id);
+        if (row == null || (contents != null && contents.isShowing())) return;
+        String author = row.optString("author", "Comment");
+        String excerpt = row.optString("text");
+        LinearLayout panel = column();
+        panel.setBackgroundColor(paper);
+        panel.setPadding(dp(20), dp(12), dp(20), dp(12));
+        TextView context = text(author + "\n" + excerpt, 15, muted, Typeface.DEFAULT);
+        context.setMaxLines(3);
+        panel.addView(context);
+        EditText input = ArticleDraft.draftField(app, "Write a private reply draft", 5000);
+        input.setTextColor(ink);
+        input.setHintTextColor(muted);
+        input.setMinLines(3);
+        input.setMaxLines(7);
+        input.setText(drafts.getString(key, ""));
+        input.setSelection(input.length());
+        panel.addView(input);
+        TextView status = text("Private draft on this device. Copy manually to reply on Substack.", 14, muted, Typeface.DEFAULT);
+        panel.addView(status);
+        AlertDialog editor = readerDialog().setTitle("Private reply draft").setView(panel)
+            .setNegativeButton("Close", null).setNeutralButton("Select text", null)
+            .setPositiveButton("Review on site", null).create();
+        contents = editor;
+        // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
+        int[] revision = { 0 };
+        boolean[] changed = { false };
+        Runnable save = () -> {
+            if (!changed[0]) return;
+            changed[0] = false;
+            String value = input.getText().toString();
+            int version = revision[0];
+            worker.execute(() -> {
+                boolean saved = (value.isEmpty() ? drafts.edit().remove(key) : drafts.edit().putString(key, value)).commit();
+                app.runOnUiThread(() -> {
+                    if (revision[0] != version) return;
+                    if (!editor.isShowing()) {
+                        if (!saved) failed.run();
+                        return;
+                    }
+                    changed[0] = !saved;
+                    status.setText(saved ? "Saved privately on this device. Nothing sent."
+                        : "Save failed. Copy the text before closing.");
+                });
+            });
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable value) {
+                revision[0]++;
+                changed[0] = true;
+                status.setText("Editing private draft…");
+                input.removeCallbacks(save);
+                input.postDelayed(save, 450);
+            }
+        });
+        flushReply = save;
+        editor.setOnDismissListener(d -> {
+            input.removeCallbacks(save);
+            if (flushReply == save) flushReply = null;
+            save.run();
+        });
+        editor.setOnCancelListener(d -> save.run());
+        editor.show();
+        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            input.requestFocus();
+            input.selectAll();
+        });
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            JSONObject live = selectedComment(id);
+            if (live == null || !author.equals(live.optString("author", "Comment")) ||
+                    !excerpt.equals(live.optString("text"))) {
+                status.setText("The comment changed. Close this draft and review the discussion.");
+                return;
+            }
+            app.reviewReply(id, editor);
+        });
+    }
+
     private void comments() {
         if (page == null || discussion != null) return;
         LinearLayout panel = column();
@@ -827,6 +926,10 @@ final class Reader {
                 body.setLineSpacing(0, LEADING[spacing]);
                 body.setTextIsSelectable(true);
                 box.addView(body);
+                String id = row.optString("id");
+                if (id.matches("comment-[0-9]{1,24}")) {
+                    box.addView(button("Draft reply", () -> app.writeReply(id)));
+                }
                 return box;
             }
         };

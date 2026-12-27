@@ -220,7 +220,7 @@ function readComments(doc: Document) {
     let depth = 0;
     for (let parent = item.parentElement?.closest('.comment'); parent && depth < 3; parent = parent.parentElement?.closest('.comment')) depth++;
     const excerpt = text.length > 1200 ? text.slice(0, 1200) + '…' : text;
-    rows.push({ author, text: excerpt, depth });
+    rows.push({ id: anchor.id, author, text: excerpt, depth });
     remaining -= excerpt.length;
     if (rows.length >= 40 || remaining <= 0) break;
   }

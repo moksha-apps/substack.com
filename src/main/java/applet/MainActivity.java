@@ -406,7 +406,7 @@ public final class MainActivity extends ComponentActivity {
                         if (firstProof) {
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
-                                android.widget.Toast.makeText(this, "Previous article save failed. Check your local draft.",
+                                android.widget.Toast.makeText(this, "Previous draft save failed. Check your local draft.",
                                     android.widget.Toast.LENGTH_LONG).show();
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
@@ -738,6 +738,38 @@ public final class MainActivity extends ComponentActivity {
                         else finishComments(action, owner, ticket);
                     }, main);
                 }, main);
+        }, main);
+    }
+
+    void writeReply(String id) {
+        long ticket = generation;
+        JSONObject selected = reader.selectedComment(id);
+        if (selected == null || !current(ticket)) return;
+        worker.execute(() -> main.execute(() -> {
+            if (current(ticket) && reader.selectedComment(id) == selected) withReply(id, null);
+        }));
+    }
+
+    void reviewReply(String id, android.app.AlertDialog editor) { withReply(id, editor); }
+
+    private void withReply(String id, android.app.AlertDialog editor) {
+        String owner = observedScope;
+        String route = path;
+        long ticket = generation;
+        JSONObject selected = reader.selectedComment(id);
+        if (selected == null || !isDetail(route) || !id.matches("comment-[0-9]{1,24}") ||
+                owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((proof, failure) -> {
+            if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
+            if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            if (reader.selectedComment(id) != selected) return;
+            if (editor != null) {
+                if (!editor.isShowing()) return;
+                site(null, "Check the recipient and paste manually. Nothing has been sent.");
+            } else {
+                String post = route.substring(route.lastIndexOf('/') + 1).replaceFirst("^p-", "");
+                reader.composeReply(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), post + "-" + id, worker, () -> failedDraft = owner);
+            }
         }, main);
     }
 
