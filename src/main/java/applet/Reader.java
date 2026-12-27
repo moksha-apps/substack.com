@@ -1223,6 +1223,49 @@ final class Reader {
         app.startActivity(android.content.Intent.createChooser(send, "Share link"));
     }
 
+    // A standalone typography sample. Never attach account views or a browser here.
+    private void previewLayout() {
+        Reader sample = new Reader(app, prefs);
+        android.app.Dialog preview = new android.app.Dialog(app, android.R.style.Theme_Material_Light_NoActionBar);
+        FrameLayout frame = new FrameLayout(app);
+        sample.screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        sample.screen.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        frame.addView(sample.screen, -1, -1);
+        View advance = new View(app);
+        advance.setClickable(true);
+        frame.addView(advance, -1, -1);
+        String headline = "Where the last train meets the sea";
+        try {
+            JSONArray feed = new JSONArray()
+                .put(new JSONObject().put("kind","note").put("author","Nora Ellis").put("profile","/@nora")
+                    .put("text","The station clock is still five minutes fast. I think everyone here likes it that way.").put("src","sample:coast"))
+                .put(new JSONObject().put("kind","post").put("text",headline + "\nA letter from the end of the line.").put("author","Field Journal").put("src","sample:evening"))
+                .put(new JSONObject().put("kind","note").put("author","Robin Brooks").put("profile","/@robin")
+                    .put("text","What is the smallest detail you remember about the place you grew up?"))
+                .put(new JSONObject().put("kind","post").put("text","On walking without a map"));
+            JSONArray article = new JSONArray().put(new JSONObject().put("kind","title").put("text",headline))
+                .put(new JSONObject().put("kind","byline").put("author","Field Journal"))
+                .put(new JSONObject().put("kind","p").put("text","At six in the morning the platform smells of salt. A gull lands on the timetable and watches us fold our maps."))
+                .put(new JSONObject().put("kind","p").put("text","We came for the railway. What we remember is the silence between the last two stops."))
+                .put(new JSONObject().put("kind","heading").put("text","A slower way home"))
+                .put(new JSONObject().put("kind","p").put("text","There is a bench facing west just beyond the signal box. From here the tracks seem to vanish into the water."));
+            JSONObject home = new JSONObject().put("path","/").put("rows",feed);
+            JSONObject story = new JSONObject().put("path","/home/post/p-1").put("rows",article);
+            Runnable turn = () -> {
+                JSONObject next = sample.article ? home : story;
+                sample.destination(next.optString("path"));
+                sample.show(next);
+                advance.setContentDescription(sample.article ? "Preview feed" : "Preview story");
+            };
+            sample.show(home);
+            advance.setContentDescription("Preview story");
+            advance.setOnClickListener(v -> turn.run());
+            preview.setContentView(frame);
+            preview.setOnDismissListener(d -> { sample.clear(); sample.artwork.close(); });
+            preview.show();
+        } catch (org.json.JSONException error) { sample.artwork.close(); }
+    }
+
     private void menu() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
@@ -1245,6 +1288,7 @@ final class Reader {
             });
         }
         if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
+        if (app.getPackageName().endsWith(".dev")) add.accept("Preview layout", this::previewLayout);
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
         int other = slot == 1 ? 2 : 1;
