@@ -297,11 +297,25 @@ const createSelector = 'button[aria-label="Create"]';
 let pendingDraft: { target: string; submissionId: string; attemptId: string; text: string; author: string } | undefined;
 let draftRevision = 1;
 
+function matchesDraft(doc: Document, expected: string) {
+  const editors = doc.querySelectorAll<HTMLElement>(editorSelector);
+  if (editors.length !== 1) return false;
+  const editor = editors[0];
+  // A visual gap between two paragraphs is not a second newline in the draft.
+  const inline = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+    if (node instanceof HTMLBRElement) return node.matches('.ProseMirror-trailingBreak,:only-child') ? '' : '\n';
+    return [...node.childNodes].map(inline).join('');
+  };
+  const blocks = [...editor.childNodes].map(inline).join('\n');
+  const normalize = (s: string) => s.replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim();
+  return normalize(blocks) === normalize(expected);
+}
+
 function draftEvidence(doc: Document) {
   const request = pendingDraft;
-  const editors = doc.querySelectorAll<HTMLElement>(editorSelector);
-  if (!request || request.author !== owner(doc) || editors.length !== 1 ||
-      editors[0].innerText.trim() !== request.text.trim()) return {revision: String(draftRevision)};
+  if (!request || request.author !== owner(doc) || !matchesDraft(doc, request.text))
+    return {revision: String(draftRevision)};
   pendingDraft = undefined;
   return { revision: String(++draftRevision), target: request.target, submissionId: request.submissionId,
     attemptId: request.attemptId, accepted: true };
@@ -333,7 +347,7 @@ startAgent(definePageModule({
             !(element.textContent || '').trim() && !element.querySelector('img,video,audio') &&
             !!element.closest('[role="dialog"]')?.querySelector('button');
         },
-        until: () => doc.querySelector<HTMLElement>(editorSelector)?.innerText.trim() === args.text.trim(),
+        until: () => matchesDraft(doc, args.text),
       };
     },
   },

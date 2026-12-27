@@ -56,6 +56,10 @@ final class NoteDraft {
         String[] parts = key.split(",", -1);
         if (parts.length != 3) return;
         Submission action = new Submission("main", "prepareNote", "note-editor", parts[0], parts[1], parts[2]);
+        if (prefs.getBoolean("reviewed", false)) {
+            review(action, false);
+            return;
+        }
         busy = true;
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!active()) return;
@@ -64,8 +68,7 @@ final class NoteDraft {
             if (receipt.isEmpty()) { clearKey(); return; }
             String status = receipt.get().getStatus();
             if (status.equals("dispatched")) { notice("Checking the previous transfer. Try again later."); return; }
-            if (prefs.getBoolean("reviewed", false)) review(action, false);
-            else acknowledge(action, status);
+            acknowledge(action, status);
         }, main);
     }
 
@@ -75,8 +78,12 @@ final class NoteDraft {
 
     private void acknowledge(Submission action, String status) {
         if (!active()) return;
-        String detail = status.equals("confirmed") ? "The text reached the website editor."
-            : "Check Substack Drafts before transferring again. Your local copy is still here.";
+        String detail = switch (status) {
+            case "confirmed" -> "The text reached the website editor.";
+            case "cancelled" -> "The transfer was cancelled. Your local copy is still here.";
+            default -> "Check Substack Drafts before transferring again. Your local copy is still here.";
+        };
+        if (status.equals("confirmed")) prefs.edit().putBoolean("transferred", true).apply();
         dialog = new AlertDialog.Builder(app).setTitle("Previous Note transfer")
             .setMessage(detail + " The applet did not press Post.")
             .setPositiveButton("Acknowledge", (d, which) -> review(action, false))
@@ -95,6 +102,7 @@ final class NoteDraft {
                     if (error == null) clearKey();
                     else notice("Couldn’t finish checking the transfer.");
                     if (showEditor) app.site(null);
+                    else if (error == null) app.reload();
                 }, main);
             }, main);
     }
@@ -102,6 +110,7 @@ final class NoteDraft {
     void edit() {
         if (!active() || busy || (dialog != null && dialog.isShowing())) return;
         if (prefs.contains("pending")) { recover(); return; }
+        boolean transferred = prefs.getBoolean("transferred", false);
         EditText input = new EditText(app);
         input.setHint("What’s on your mind?");
         input.setGravity(Gravity.TOP | Gravity.START);
@@ -115,18 +124,35 @@ final class NoteDraft {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
             public void afterTextChanged(Editable value) {
-                if (active()) prefs.edit().putString("body", value.toString()).apply();
+                if (!active()) return;
+                prefs.edit().putString("body", value.toString()).remove("transferred").apply();
+                if (dialog != null && dialog.isShowing()) {
+                    dialog.setMessage("Local draft. Review copies the text to Substack.");
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                }
             }
         });
         dialog = new AlertDialog.Builder(app).setTitle("Note")
-            .setMessage("Saved on this device. Review copies the text to Substack. Only Post publishes it.")
+            .setMessage(transferred ? "Already copied to Substack. Check your profile and Drafts before posting again. Edit to transfer a new version."
+                : "Saved on this device. Review copies the text to Substack. Only Post publishes it.")
+            .setNeutralButton(transferred ? "Start new Note" : null, null)
             .setView(input).setNegativeButton("Close", null)
             .setPositiveButton("Review on Substack", null).show();
+        if (transferred) {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+                if (!active()) return;
+                new AlertDialog.Builder(app).setMessage("Replace the local copy with a blank Note? Substack drafts stay unchanged.")
+                    .setNegativeButton("Keep editing", null)
+                    .setPositiveButton("Start new Note", (d, which) -> { if (active()) input.setText(""); }).show();
+            });
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String body = input.getText().toString();
             if (body.trim().isEmpty()) { input.setError("Enter a Note first"); return; }
             if (!active() || busy) return;
             dialog.dismiss();
+            notice("Opening the Substack editor…");
             prepare(body);
         });
     }
@@ -167,7 +193,10 @@ final class NoteDraft {
             if (!active()) return;
             busy = false;
             if (error != null || receipt == null) { notice("Transfer not confirmed. Check Substack Drafts."); recover(); }
-            else if ("confirmed".equals(receipt.getStatus())) review(action, true);
+            else if ("confirmed".equals(receipt.getStatus())) {
+                prefs.edit().putBoolean("transferred", true).apply();
+                review(action, true);
+            }
             else if (!"dispatched".equals(receipt.getStatus())) acknowledge(action, receipt.getStatus());
             else notice("Transfer pending. Check Substack Drafts.");
         }, main);
