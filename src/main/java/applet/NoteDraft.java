@@ -3,7 +3,6 @@ package applet;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.text.Editable;
-import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
 import android.widget.EditText;
@@ -114,15 +113,10 @@ final class NoteDraft {
         if (!active() || busy || (dialog != null && dialog.isShowing())) return;
         if (prefs.contains("pending")) { recover(); return; }
         boolean transferred = prefs.getBoolean("transferred", false);
-        EditText input = new EditText(app);
-        input.setSaveEnabled(false);
-        input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        input.setHint("What’s on your mind?");
+        EditText input = ArticleDraft.draftField(app, "What’s on your mind?", 3000);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setMinLines(5);
         input.setMaxLines(12);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(3000)});
         input.setText(prefs.getString("body", ""));
         input.setSelection(input.length());
         input.addTextChangedListener(new TextWatcher() {

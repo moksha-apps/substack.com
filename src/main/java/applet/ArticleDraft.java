@@ -38,11 +38,11 @@ final class ArticleDraft {
         page.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(18 * app.getResources().getDisplayMetrics().density);
         page.setPadding(pad, pad, pad, pad);
-        title = field(app, "Title", 240);
+        title = draftField(app, "Title", 240);
         title.setSingleLine(true);
-        subtitle = field(app, "Subtitle (optional)", 500);
+        subtitle = draftField(app, "Subtitle (optional)", 500);
         subtitle.setMaxLines(2);
-        body = field(app, "Write an article", 60000);
+        body = draftField(app, "Write an article", 60000);
         body.setGravity(Gravity.TOP | Gravity.START);
         body.setMinLines(4);
         body.setMaxLines(14);
@@ -99,7 +99,7 @@ final class ArticleDraft {
         });
     }
 
-    private static EditText field(MainActivity app, String hint, int max) {
+    static EditText draftField(MainActivity app, String hint, int max) {
         EditText input = new EditText(app);
         input.setHint(hint);
         input.setSaveEnabled(false);

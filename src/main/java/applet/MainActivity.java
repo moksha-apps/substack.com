@@ -158,6 +158,7 @@ public final class MainActivity extends ComponentActivity {
             if (!website) reload();
         } else if (signal instanceof SessionSignal.Account account) {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
+                rememberEditor();
                 invalidate();
                 // A document transition retires the old proof. Reloading here can
                 // repeatedly interrupt the replacement document before it settles.
@@ -214,7 +215,9 @@ public final class MainActivity extends ComponentActivity {
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
             outsideMedia = true;
-            session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"));
+            pendingLinks++;
+            session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"))
+                .whenCompleteAsync((shown, error) -> pendingLinks--, main);
         }
     }
 
@@ -377,12 +380,7 @@ public final class MainActivity extends ComponentActivity {
                                     android.widget.Toast.LENGTH_LONG).show();
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
-                            else if (interruption(owner).getBoolean("article", false)) {
-                                writeArticle();
-                            } else if (draft != null && interruption(owner).getBoolean("note", false)) {
-                                draft.edit();
-                                if (draft.editing()) interruption(owner).edit().remove("note").apply();
-                            } else if (draft != null) draft.recover();
+                            else resumeEditor(owner, ticket);
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
@@ -412,7 +410,7 @@ public final class MainActivity extends ComponentActivity {
             new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
                 .setMessage("Other embedded media may still be playing.")
                 .setPositiveButton("Restore and open", (dialog, which) -> {
-                    if (current(ticket)) setQuiet(false, () -> { if (current(ticket)) playMedia(); });
+                    if (current(ticket)) setQuiet(false, confirmed -> { if (current(ticket)) playMedia(); });
                 }).setNegativeButton("Cancel", null).show();
             return;
         }
@@ -500,12 +498,13 @@ public final class MainActivity extends ComponentActivity {
     };
 
     private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
-    private int soundTicket;
+    private int soundTicket, pendingLinks;
 
     boolean needsSoundRestore() { return quiet; }
 
     void restoreSound() {
-        if (quiet && started && !switching) setQuiet(false);
+        if (quiet && started && !switching && pendingLinks == 0)
+            setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
     }
 
     private void soundNotice() {
@@ -516,7 +515,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void setQuiet(boolean muted) { setQuiet(muted, null); }
 
-    private void setQuiet(boolean muted, Runnable restored) {
+    private void setQuiet(boolean muted, java.util.function.Consumer<Boolean> restored) {
         Session client = session;
         if (client == null) return;
         int ticket = ++soundTicket;
@@ -537,7 +536,7 @@ public final class MainActivity extends ComponentActivity {
             }
             if (!quiet) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
             if (started && quiet) soundNotice();
-            else if (started && restored != null) restored.run();
+            else if (started && restored != null) restored.accept(error == null && Boolean.TRUE.equals(ok));
         }, main);
     }
 
@@ -600,9 +599,19 @@ public final class MainActivity extends ComponentActivity {
         return getSharedPreferences("comments-" + scope, MODE_PRIVATE);
     }
 
+    private void resumeEditor(String owner, long ticket) {
+        if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
+        SharedPreferences state = interruption(owner);
+        if (state.getBoolean("article", false)) writeArticle();
+        else if (draft != null && state.getBoolean("note", false)) {
+            draft.edit();
+            if (draft.editing()) state.edit().remove("note").apply();
+        } else if (draft != null) draft.recover();
+    }
+
     private void commentsSettled(boolean resolved) {
         commentsBusy = false;
-        if (draft != null) draft.recover();
+        resumeEditor(observedScope, generation);
         if (!waitingForComments) return;
         waitingForComments = false;
         if (reader.awaitingComments()) {
@@ -693,6 +702,13 @@ public final class MainActivity extends ComponentActivity {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
+        // Wait behind any previous editor save before reading its preferences.
+        worker.execute(() -> main.execute(() -> {
+            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket);
+        }));
+    }
+
+    private void openArticleDraft(String owner, long ticket) {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
@@ -809,7 +825,7 @@ public final class MainActivity extends ComponentActivity {
         return getSharedPreferences("editor-interruption-" + owner, MODE_PRIVATE);
     }
 
-    @Override protected void onPause() {
+    private void rememberEditor() {
         // A stopped window can lose account proof before the activity receives onStop.
         // Store only the editor kind. The draft itself remains in the owner's existing store.
         if (!switching && !website && observedScope != null) {
@@ -818,6 +834,10 @@ public final class MainActivity extends ComponentActivity {
             if (article || note) interruption(observedScope).edit()
                 .putBoolean("article", article).putBoolean("note", note).apply();
         }
+    }
+
+    @Override protected void onPause() {
+        rememberEditor();
         super.onPause();
     }
 
