@@ -23,3 +23,7 @@ See [site observations](site.md), [plan](plan.md) and [earlier device evidence](
 After the in-place upgrade, the reader returned to For you and then opened Inbox. Saved, History, Subscriptions and an article entry were visible. No account change or new sign-in was needed. These observations supersede the earlier emulator-only scope for these journeys.
 
 On the same build a public astronomy search reached Top and Posts. A result opened with Back, Comments, Aa and Menu. Jump to section showed Beginning and End of available text. The latter reached Continue on Substack. The loaded portion contained no named headings. Verify title selection with a different post and repeat Back after a feed reorder.
+
+## Samsung on 5a82884
+
+The signed-in landing page opened the local article editor through Menu. Title, body, private copy notice, Select text, Open Substack and Close appeared. Verify that a private synthetic body survives reopening before relying on recovery. The next revision recognizes a heading wrapped in a single container and waits for a profile tab without reloading it. Check these against live content.

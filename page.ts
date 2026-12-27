@@ -91,9 +91,15 @@ function articleRows(body: Element, rows: object[]) {
       for (const item of block.children) rows.push(readBlock(item, 'item', block.tagName === 'OL' ? (n++) + '. ' : '• '));
       continue;
     }
-    const kind = /^H[1-6]$/.test(block.tagName) ? 'heading' : block.tagName.toLowerCase();
+    const only = block.firstElementChild;
+    const heading = /^H[1-6]$/.test(block.tagName) ||
+      (block.matches('div,section') && block.childElementCount === 1 && only &&
+        /^H[1-6]$/.test(only.tagName) && !only.matches('[hidden]') &&
+        block.textContent?.trim() === only.textContent?.trim());
+    const kind = heading ? 'heading' : block.tagName.toLowerCase();
     const row = readBlock(block, kind);
-    const media = 'img,video,audio,iframe,embed,object,canvas,table,button,form';
+    // Heading link buttons are navigation, not a missing interactive embed.
+    const media = 'img,video,audio,iframe,embed,object,canvas,table,form' + (heading ? '' : ',button');
     if (row.text.trim()) rows.push(row);
     if (block.matches(media) || block.querySelector(media) || (!row.text.trim() && !block.matches('p,br,hr'))) {
       rows.push({kind: 'embed', ...artwork(block), text: block.querySelector('img')?.alt || 'Open embedded content on Substack'});
@@ -235,7 +241,8 @@ function extract(doc: Document) {
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
   const directory = pathname.startsWith('/search/') && filter && ['profile','publication','podcast'].includes(filter);
-  if (pathname.startsWith('/search/') && filter && !directory && filter !== 'all_posts') return '';
+  if (pathname.startsWith('/search/') && filter && !directory && filter !== 'all_posts')
+    return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
   const profile = owner(doc);
@@ -247,7 +254,7 @@ function extract(doc: Document) {
     const tabs = [...doc.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')]
       .filter(tab => tab.innerText.trim() === 'Subscriptions');
     const panel = tabs.length === 1 && tabs[0].closest('[class*="body-"]');
-    if (!panel) return '';
+    if (!panel) return JSON.stringify({path, pendingTab: true});
     const seen = new Set<string>();
     for (const link of panel.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (link.protocol !== 'https:' || link.username || link.password || link.pathname !== '/' ||
@@ -262,7 +269,7 @@ function extract(doc: Document) {
     }
   } else if (person) {
     const selected = main?.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim().toLowerCase();
-    if (!main || selected !== (person[1] || 'activity')) return '';
+    if (!main || selected !== (person[1] || 'activity')) return JSON.stringify({path, pendingTab: true});
     if (selected === 'posts') {
       const seen = new Set<string>();
       for (const card of main.querySelectorAll<HTMLAnchorElement>('a.reader2-inbox-post[href]')) {

@@ -300,6 +300,13 @@ public final class MainActivity extends ComponentActivity {
                 if (page == null) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
+                if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
+                    reader.artwork.clear();
+                    reader.message(page.optBoolean("unsupported") ? "Open this filter on Substack"
+                        : "Waiting for this profile tab…", true, true);
+                    // A matching tab can arrive later on this subscription. Do not restart navigation.
+                    return;
+                }
                 if (!samePage(path, actual)) {
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
@@ -315,7 +322,14 @@ public final class MainActivity extends ComponentActivity {
                         path = actual;
                         dirty = false;
                         reader.verifyOwner(owner);
-                        reader.show(page);
+                        if (reader.hasRows() && page.optJSONArray("rows") != null &&
+                                page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
+                            // Ignore a brief empty DOM while this same signed-in route is rendering.
+                            handler.postDelayed(() -> {
+                                if (current(ticket) && sequence == delivery && owner.equals(observedScope))
+                                    reader.show(page);
+                            }, 450);
+                        } else reader.show(page);
                         if (path.equals("/") && draft == null) {
                             draft = new NoteDraft(this, session, owner, main, worker,
                                 () -> current(ticket) && owner.equals(observedScope));
