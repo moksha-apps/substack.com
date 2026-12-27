@@ -13,7 +13,7 @@ See [site observations](site.md), [plan](plan.md) and [earlier device evidence](
 | Author, publication and subscriptions | Native supported profiles and tabs, website for external domains and management | Verify profile identity, paid boundaries and publication exits without changing subscriptions. |
 | Long articles | Native blocks, typography, theme, progress, section selector and position restoration | Verify long headings, realistic offsets, recreation and missing blocks. Preserve the website exit for unsupported media and layouts. |
 | Notes and replies | Native local composition and recovery, site handoff for publication | Verify a private synthetic draft only where no existing draft is at risk. Confirm cancellation and no automatic sends. |
-| Comments, reactions and social actions | Comment opening and visible discussion. Site for replies, restack, save, react and follow | Verify changed targets and unknown outcomes without submitting. No native mutation parity claim. |
+| Comments, reactions and social actions | Visible discussion and private reply drafts. Site for submission, restack, save, react and follow | Verify changed targets and unknown outcomes without submitting. No native mutation parity claim. |
 | Chat, activity, settings | Prompt before opening Chat or Activity. Partial native indexes, native linked posts and Notes after confirmation, website for conversations and missing rows | Opening an unread item may mark it read. Keep real messages, alerts and account changes untouched. |
 | Writing and publishing | One native local article per verified owner, with title, 60,000-character body, debounced saves and manual handoff. Website handles publishing. | Verify reopening a synthetic draft when empty. Server revision reconciliation and attachment recovery remain open. Never publish or replace an existing draft. |
 | Podcast and video | Native foreground strip around website media, pause on stop and disconnect | Verify actual playback, seek, exit and interruption separately for inline media and visible site media. Background and lock-screen support unproven. |
@@ -73,3 +73,9 @@ Settings initially showed Still waiting. On b592777 it offered Open Substack to 
 ## Consent checks on bc4280e
 
 On the Samsung both Chat and Activity showed Cancel. Cancelling each returned to the signed-in feed. These routes are excluded from history and saved navigation. Automatic recovery chooses Home instead of loading either section again. Do not mark items read to test recovery. Confirmed Activity posts and Notes now target the native reader. Actual notification links and conversation contents remain unchecked.
+
+## Samsung on fdcb5a6
+
+A live article opened Comments. The first observation showed No visible comments yet. The list then populated and offered Draft reply on multiple rows. The first opened a private editor with Select text, Close and Review on site. Close returned to the discussion, then to the article. No reply text was entered, copied, sent or transferred.
+
+Drafts use the verified owner, post and comment. Edits are limited to 5,000 characters and saved locally after 450 ms or when closing. The website review step checks the selected comment and current proof again. It never pre-fills the website. Verify save failure, interrupted writes, reopen, long comments and recipient changes separately. The temporary empty state can appear while comments are loading.
