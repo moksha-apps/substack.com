@@ -26,9 +26,13 @@ final class NoteDraft {
     private final String scope;
     private AlertDialog dialog;
     private boolean closed, busy;
+    private Runnable flush;
+    private final Runnable failed;
+    private int revision;
 
-    NoteDraft(MainActivity app, Session session, String scope, Executor main, Executor worker, BooleanSupplier live) {
+    NoteDraft(MainActivity app, Session session, String scope, Executor main, Executor worker, Runnable failed, BooleanSupplier live) {
         this.app = app;
+        this.failed = failed;
         this.session = session;
         this.scope = scope;
         this.main = main;
@@ -38,6 +42,7 @@ final class NoteDraft {
     }
 
     void close() {
+        if (flush != null) flush.run();
         closed = true;
         if (dialog != null) dialog.dismiss();
         dialog = null;
@@ -66,7 +71,22 @@ final class NoteDraft {
             if (error != null) { notice("Couldn’t check the previous draft transfer."); return; }
             if (receipt.isEmpty()) { clearKey(); return; }
             String status = receipt.get().getStatus();
-            if (status.equals("dispatched")) { notice("Checking the previous transfer. Try again later."); return; }
+            if (status.equals("dispatched")) {
+                android.widget.TextView copy = new android.widget.TextView(app);
+                copy.setText(prefs.getString("body", ""));
+                copy.setTextIsSelectable(true);
+                copy.setSaveEnabled(false);
+                int inset = Math.round(20 * app.getResources().getDisplayMetrics().density);
+                copy.setPadding(inset, inset, inset, inset);
+                android.widget.ScrollView scroll = new android.widget.ScrollView(app);
+                scroll.addView(copy);
+                dialog = new AlertDialog.Builder(app).setTitle("Transfer pending")
+                    .setMessage("You can select your local text. Check Substack Drafts before trying again.")
+                    .setView(scroll).setNegativeButton("Close", null).create();
+                dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                dialog.show();
+                return;
+            }
             acknowledge(action, status);
         }, main);
     }
@@ -119,16 +139,73 @@ final class NoteDraft {
         input.setMaxLines(12);
         input.setText(prefs.getString("body", ""));
         input.setSelection(input.length());
+        // Submit only the latest edit after a typing burst. A proof change flushes
+        // the original owner's editor before dismissal, even when it is no longer live.
+        class Save implements Runnable {
+            boolean dirty, saving, closeWhenSaved;
+            public void run() {
+                input.removeCallbacks(this);
+                if (!dirty) return;
+                dirty = false;
+                saving = true;
+                int ticket = revision;
+                String body = input.getText().toString();
+                CompletableFuture.supplyAsync(() -> prefs.edit().putString("body", body)
+                    .remove("transferred").commit(), worker).whenCompleteAsync((saved, error) -> {
+                    if (ticket != revision) return;
+                    boolean ok = error == null && Boolean.TRUE.equals(saved);
+                    if (!active() || !editing()) {
+                        if (!ok) failed.run();
+                        return;
+                    }
+                    saving = false;
+                    dirty = !ok;
+                    dialog.setMessage(ok ? "Saved on this device. Review copies the text to Substack."
+                        : "Couldn’t save. Copy your text or try closing again to retry.");
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(ok);
+                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                    // Keep a failed draft open, but allow an explicit exit after copying.
+                    dialog.setCancelable(ok);
+                    if (!ok) {
+                        android.widget.Button leave = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                        leave.setText("Leave unsaved");
+                        leave.setVisibility(android.view.View.VISIBLE);
+                        leave.setOnClickListener(v -> {
+                            if (!active() || !dirty || saving) return;
+                            new AlertDialog.Builder(app).setMessage("Leave without saving the latest changes?")
+                                .setNegativeButton("Keep editing", null)
+                                .setPositiveButton("Leave", (d, which) -> {
+                                    if (active() && editing() && ticket == revision && dirty && !saving) {
+                                        dirty = false;
+                                        dialog.dismiss();
+                                    }
+                                }).show();
+                        });
+                    }
+                    if (ok) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(android.view.View.GONE);
+                    if (ok && closeWhenSaved) dialog.dismiss();
+                    closeWhenSaved = false;
+                }, main);
+            }
+        }
+        revision = 0;
+        Save save = new Save();
+        flush = save;
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
             public void afterTextChanged(Editable value) {
                 if (!active()) return;
-                prefs.edit().putString("body", value.toString()).remove("transferred").apply();
-                if (dialog != null && dialog.isShowing()) {
-                    dialog.setMessage("Local draft. Review copies the text to Substack.");
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
-                }
+                revision++;
+                save.dirty = true;
+                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(android.view.View.GONE);
+                save.closeWhenSaved = false;
+                input.removeCallbacks(save);
+                input.postDelayed(save, 400);
+                dialog.setCancelable(false);
+                dialog.setMessage("Saving on this device…");
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
             }
         });
         dialog = new AlertDialog.Builder(app).setTitle("Note")
@@ -140,6 +217,17 @@ final class NoteDraft {
         editor = dialog;
         dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
+        dialog.setOnDismissListener(d -> { if (flush == save) flush = null; });
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+            if (!active()) return;
+            if (!save.dirty && !save.saving) {
+                dialog.dismiss();
+            } else {
+                save.closeWhenSaved = true;
+                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                save.run();
+            }
+        });
         if (transferred) {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {

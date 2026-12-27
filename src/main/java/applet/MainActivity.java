@@ -438,7 +438,7 @@ public final class MainActivity extends ComponentActivity {
                             }, 450);
                         } else reader.show(page);
                         if (path.equals("/") && draft == null) {
-                            draft = new NoteDraft(this, session, owner, main, worker,
+                            draft = new NoteDraft(this, session, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
