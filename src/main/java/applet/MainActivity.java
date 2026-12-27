@@ -74,6 +74,9 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         DebugControls.install(this);
+        var noisy = new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(unplugged, noisy);
         SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
         slot = prefs.getInt("slot", 1);
         String key = "profile-" + slot;
@@ -100,7 +103,12 @@ public final class MainActivity extends ComponentActivity {
         root.addView(reader.screen);
         setContentView(root);
         String handle = profile;
-        CompletableFuture.supplyAsync(() -> prefs.contains(key) || prefs.edit().putString(key, handle).commit(), worker)
+        CompletableFuture.supplyAsync(() -> {
+            if (prefs.contains(key)) return true;
+            if (prefs.edit().putString(key, handle).commit()) return true;
+            prefs.edit().remove(key).commit();
+            return false;
+        }, worker)
             .whenCompleteAsync((stored, error) -> {
                 if (isDestroyed() || switching) return;
                 if (error != null || !stored) disconnect();
@@ -334,6 +342,7 @@ public final class MainActivity extends ComponentActivity {
     void playMedia() {
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
+        pauseTicket++;
         LinearLayout strip = reader.playerBar();
         player = strip;
         session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
@@ -393,6 +402,44 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    private int pauseTicket;
+    private boolean pauseUnconfirmed;
+    private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
+            if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                if (player != null) stopMedia();
+                else pauseOutput();
+            }
+        }
+    };
+
+    private void pauseOutput() {
+        Session client = session;
+        if (client == null) return;
+        int ticket = ++pauseTicket;
+        handler.postDelayed(() -> {
+            if (ticket == pauseTicket && session == client) {
+                pauseTicket++;
+                pauseUnconfirmed = true;
+                if (started) showPauseWarning();
+            }
+        }, 2000);
+        pauseAttempt(client, ticket, 0);
+    }
+
+    private void pauseAttempt(Session client, int ticket, int attempt) {
+        if (session != client || ticket != pauseTicket || isDestroyed()) return;
+        control("stopLocal").whenCompleteAsync((state, error) -> {
+            if (session != client || ticket != pauseTicket || isDestroyed()) return;
+            if (error == null && state != null && state.optBoolean("paused")) {
+                pauseTicket++;
+                pauseUnconfirmed = false;
+                return;
+            }
+            if (attempt < 2) handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1), 180);
+        }, main);
+    }
+
     void stopMedia() {
         if (player == null) return;
         handler.removeCallbacks(refreshPlayer);
@@ -402,7 +449,7 @@ public final class MainActivity extends ComponentActivity {
         statusFailures = 0;
         controlling = false;
         if (session != null) {
-            control("pause");
+            pauseOutput();
             session.place("main", PagePlace.COVERED);
         }
     }
@@ -575,9 +622,27 @@ public final class MainActivity extends ComponentActivity {
         reader.savePosition(out);
     }
 
-    @Override protected void onStart() { super.onStart(); started = true; read(false); }
-    @Override protected void onStop() { started = false; invalidate(); super.onStop(); }
+    private void showPauseWarning() {
+        pauseUnconfirmed = false;
+        android.widget.Toast.makeText(this, "Check playback on Substack. Pause was not confirmed.",
+            android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        pauseTicket++;
+        started = true;
+        if (pauseUnconfirmed) showPauseWarning();
+        read(false);
+    }
+    @Override protected void onStop() {
+        started = false;
+        if (player == null) pauseOutput();
+        invalidate();
+        super.onStop();
+    }
     @Override protected void onDestroy() {
+        unregisterReceiver(unplugged);
         close();
         handler.removeCallbacksAndMessages(null);
         reader.artwork.close();

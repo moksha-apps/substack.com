@@ -1,3 +1,10 @@
+function pauseLocal(doc: Document) {
+  const local = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'))
+    .filter(item => item.remote?.state !== 'connected');
+  for (const item of local) if (!item.paused) item.pause();
+  return { paused: local.every(item => item.paused), observed: local.length };
+}
+
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
 function owner(doc: Document) {
@@ -462,6 +469,10 @@ startAgent(definePageModule({
     },
   },
   start(page) {
+    const doc = page.document;
+    const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
+    doc.addEventListener('visibilitychange', silenceHidden);
+    doc.addEventListener('play', silenceHidden, true);
     page.net.holdMedia(true);
     if (page.net.supported && location.pathname.startsWith('/inbox')) {
       const route = location.pathname;
@@ -473,6 +484,7 @@ startAgent(definePageModule({
   },
   controls: {
     playback(args: {route: string; operation: string}, doc: Document) {
+      if (args.operation === 'stopLocal') return pauseLocal(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
       const player = candidates[0];
