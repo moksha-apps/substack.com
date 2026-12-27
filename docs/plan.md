@@ -30,3 +30,17 @@ These decisions refine the numbered sequence. The signed-in website is the parit
 ## Java implementation
 
 The developer chose Java after the Kotlin prototype. Keep the TypeScript adapter. Use the Java session builder with a random named profile, main-thread future callbacks and closeable feed subscriptions. Keep the application ID and profile keys stable across the upgrade. Require Java profile support in the installed SDK. A shared default profile is unsafe for this account switcher.
+
+## Android redesign · feed to story
+
+The live Samsung journey starts with a row of text commands, a small For you label, then an author button, prose, a fitted image and another orange instruction. A story opens below Back, Comments, Aa and Menu plus a repeated website notice. The reader returns to its saved row. Preserve the row and remove repeated navigation instructions. A 26:34 video and later a 13:27 video illustrated why a feed position alone cannot identify a media item.
+
+The [Android store reference](https://play.google.com/store/apps/details?id=com.substack.app) places identity above social prose and gives essays a distinct reading column. Adapt that relationship to the available data. The applet cannot assume follower status, read counts, available reactions or access.
+
+Compare a panoramic essay image before “Where the last train meets the sea” against a compact story with the same image beside the headline. The latter leaves room for the next writer and makes missing imagery inexpensive. Use full width for Nora Ellis’s illustrated Note. Keep text first in the article so the first paragraph fits.
+
+- Home opens with an orange publication mark, the wordmark, search and overflow. A compact section title anchors flat, divided rows. Pair circular identity images or initials with 15 sp names. Notes use 17 sp sans and uncropped media. Stories use bold 21 sp serif over a short deck and a trailing cropped thumbnail. A separate profile target opens the author. Pressing the body opens the discussion or article.
+- Place Home, Inbox, Compose, Chat and Activity along the bottom with line icons and 48 dp targets. The central action opens a private editor. Keep explicit review before marking items read. Show destination titles in search, inbox, profile and publication views. Separate categories with selected tabs. Use compact identity rows in directories and discussions.
+- A story replaces the bottom bar with uninterrupted space. Back and reading tools flank a discreet progress rule. Use a 31 sp serif title, attributed source and 19 sp body in a centered reading column. Preserve selectable text, links, themes and spacing. Put access information near continuation. Replies and Notes retain sans type. Long names wrap and missing imagery yields to text.
+- Use 18–22 dp margins, short dividers, high-contrast ink, subdued metadata, orange for primary actions, and the existing dark and warm palettes. Use local press feedback and standard Android transitions. Keep loading, retry and sign-in separate. Discard personal content on proof loss. Back restores the occurrence and offset only under matching proof.
+- First check the feed, story and return on the Samsung with synthetic examples, then compare actual navigation under account proof. Inspect a large type setting, themes, obscured keyboard, missing media and interrupted load before extending the same visual rules. No private screenshots.
