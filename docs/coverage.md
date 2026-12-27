@@ -1,0 +1,23 @@
+# Android coverage
+
+Problem ID: applet-integration
+Problem: Integrate and verify the three Android applets
+Spirit animal: 🦦 Otter
+
+See [site observations](site.md), [plan](plan.md) and [earlier device evidence](verification.md). Site means the action depends on the visible website and does not count as native coverage.
+
+| Journey | Implementation | Samsung evidence and remaining acceptance |
+| --- | --- | --- |
+| Login and account proof | Site login, Java named profile and verified scope | Native For you appeared after closing the original build's sheet. Recheck after upgrade and loss of proof. |
+| Home, inbox, saved, search and discovery | Native reader lists and filters, site continuation | Check realistic results, empty versus incomplete data and Back position. |
+| Author, publication and subscriptions | Native supported profiles and tabs, website for external domains and management | Verify profile identity, paid boundaries and publication exits without changing subscriptions. |
+| Long articles | Native blocks, typography, theme, progress, section selector and position restoration | Verify long headings, realistic offsets, recreation and missing blocks. Preserve the website exit for unsupported media and layouts. |
+| Notes and replies | Native local composition and recovery, site handoff for publication | Verify a private synthetic draft only where no existing draft is at risk. Confirm cancellation and no automatic sends. |
+| Comments, reactions and social actions | Comment opening and visible discussion. Site for replies, restack, save, react and follow | Verify changed targets and unknown outcomes without submitting. No native mutation parity claim. |
+| Chat, activity, settings | Site | Opening an unread item may mark it read. Keep real messages, alerts and account changes untouched. |
+| Writing and publishing | Site, role dependent | Native long-form drafting, revision reconciliation and attachment recovery remain open. Never publish or replace an existing draft. |
+| Podcast and video | Native foreground strip around website media, pause on stop and disconnect | Verify actual playback, seek, exit and interruption separately for inline media and visible site media. Background and lock-screen support unproven. |
+
+## Samsung on c9714db
+
+After the in-place upgrade, the reader returned to For you and then opened Inbox. Saved, History, Subscriptions and an article entry were visible. No account change or new sign-in was needed. These observations supersede the earlier emulator-only scope for these journeys.
