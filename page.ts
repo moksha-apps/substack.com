@@ -79,6 +79,9 @@ function artwork(container: Element) {
 function articleRows(body: Element, rows: object[]) {
   const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
   if (title) rows.push({ kind: 'title', text: title });
+  const article = body.closest('article');
+  const source = article && postIdentity(article);
+  if (source && 'author' in source) rows.push({kind: 'byline', ...source});
   for (const block of body.children) {
     if (block.matches('script,style,[hidden]')) continue;
     if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
@@ -121,10 +124,26 @@ function articleRows(body: Element, rows: object[]) {
 const notePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)\/note\/c-\d+$/;
 const profilePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)$/;
 
-function byline(card: Element, path: string) {
+function byline(card: Element, path: string): Partial<ReturnType<typeof identity>> {
   const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].find(a =>
     a.origin === 'https://substack.com' && profilePath.test(a.pathname) && path.startsWith(a.pathname + '/note/') && a.textContent?.trim());
-  return link ? { author: link.textContent!.trim().slice(0, 150), profile: link.pathname } : {};
+  return link ? identity(link, card) : {};
+}
+
+function identity(link: HTMLAnchorElement, card: Element) {
+  const author = link.textContent!.trim().slice(0, 150);
+  const image = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]'))
+    .find(a => a.origin === link.origin && a.pathname === link.pathname && a.querySelector('img'))?.querySelector('img');
+  const source = image?.currentSrc || image?.src || '';
+  const avatar = /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? source : '';
+  return {author, profile: link.pathname, avatar};
+}
+
+function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {
+  const links = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(a =>
+    a.origin === 'https://substack.com' && profilePath.test(a.pathname) && !a.closest('.FeedProseMirror,.body.markup') &&
+    a.textContent?.trim() && a.getClientRects().length);
+  return links.length && links.every(a => a.pathname === links[0].pathname) ? identity(links[0], card) : {};
 }
 
 function discussion(doc: Document, path: string, rows: object[]) {
@@ -424,7 +443,7 @@ function extract(doc: Document, profile: string, visible: number) {
         a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.endsWith('/' + key));
       const target = post ? '/home/post/' + key : link?.pathname;
       if (!target) continue;
-      const attribution = post ? {} : byline(item, target);
+      const attribution = post ? postIdentity(item) : byline(item, target);
       const author = attribution.author;
       const preview = item.querySelector<HTMLElement>('a[href*="/p/"]');
       const card = post ? (preview?.textContent?.trim() ? preview : item) : item.querySelector<HTMLElement>('.FeedProseMirror') || item;

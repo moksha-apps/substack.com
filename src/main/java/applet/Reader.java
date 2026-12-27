@@ -358,29 +358,75 @@ final class Reader {
         }
     }
 
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private ImageButton icon(String name, int color, Runnable tap) {
+        ImageButton key = new ImageButton(app, null, android.R.attr.borderlessButtonStyle);
+        key.setContentDescription(name);
+        key.setImageDrawable(new Glyph(name, color, dp(24)));
+        key.setMinimumWidth(dp(48));
+        key.setMinimumHeight(dp(48));
+        key.setPadding(dp(12),dp(12),dp(12),dp(12));
+        key.setOnClickListener(view -> tap.run());
+        return key;
+    }
+
     private void bars() {
         filterBar();
         header.removeAllViews();
         footer.removeAllViews();
-        if (article || MainActivity.isProfile(destination) || MainActivity.isPodcastList(destination)) header.addView(button("‹ Back", app::back));
-        if (article && !note && page != null) header.addView(button("Comments", this::comments));
-        TextView title = text(article ? "" : "Substack", 25, ink, Typeface.DEFAULT_BOLD);
-        title.setPadding(dp(10), 0, 0, 0);
+        boolean back = article || MainActivity.isProfile(destination) || MainActivity.isPodcastList(destination);
+        if (back) header.addView(icon("Back", ink, app::back));
+        if (!back) {
+            ImageView mark = new ImageView(app);
+            mark.setImageDrawable(new Glyph("brand", 0xffff6719, dp(24)));
+            mark.setPadding(dp(6),0,0,0);
+            header.addView(mark,dp(34),dp(48));
+        }
+        TextView title = text(article ? "" : "Substack", 24, ink, Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(-.035f);
+        title.setPadding(dp(5), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        if (destination.equals("/") && page != null) header.addView(button("Note", app::writeNote));
-        header.addView(article ? button("Aa", this::appearance) : button("Search", this::search));
-        header.addView(button("Menu", this::menu));
+        if (article && !note && page != null) header.addView(icon("Comments", ink, this::comments));
+        if (article) {
+            Button type = button("Aa", this::appearance);
+            type.setContentDescription("Reading & appearance");
+            type.setTextColor(ink);
+            type.setTextSize(19);
+            type.setMinimumWidth(dp(48));
+            header.addView(type);
+        } else header.addView(icon("Search", ink, this::search));
+        header.addView(icon("Menu", ink, this::menu));
         footer.setVisibility(article ? View.GONE : View.VISIBLE);
         progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
         if (article) return;
-        String[] names = {"Home", "Inbox", "Chat", "Activity"};
-        String[] paths = {"/", "/inbox", "/chat", "/activity"};
+        String[] names = {"Home", "Inbox", "Note", "Chat", "Activity"};
+        String[] paths = {"/", "/inbox", "", "/chat", "/activity"};
         for (int i = 0; i < names.length; i++) {
             String route = paths[i];
-            Button b = button(names[i], () -> openSection(route));
-            b.setPadding(0, dp(8), 0, dp(8));
-            selection(b, route.equals(destination) || (route.equals("/inbox") && destination.startsWith("/inbox/")));
-            footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+            if (route.isEmpty()) {
+                if (page == null) continue;
+                ImageButton write = icon("Note", Color.WHITE, app::writeNote);
+                write.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x33000000), shape(0xffe95008,24), null));
+                footer.addView(write, dp(48), dp(48));
+                continue;
+            }
+            boolean active = route.equals(destination) || route.equals("/inbox") && destination.startsWith("/inbox/");
+            Button tab = button(names[i], () -> openSection(route));
+            tab.setSelected(active);
+            tab.setTextColor(active ? ink : muted);
+            tab.setTextSize(12);
+            tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setPadding(0,dp(5),0,dp(3));
+            footer.addView(tab, new LinearLayout.LayoutParams(0,-2,1));
         }
     }
 
@@ -552,21 +598,24 @@ final class Reader {
         bars();
         list = new ListView(app);
         list.setItemsCanFocus(true);
-        list.setDividerHeight(0);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(surface));
+        list.setDividerHeight(article ? 0 : dp(1));
+        list.setVerticalScrollBarEnabled(false);
         list.setCacheColorHint(Color.TRANSPARENT);
         if (!article) {
             String name = path.equals("/") ? "For you" : path.startsWith("/inbox/podcasts") ? "Podcasts" : "Search results";
             for (int i = 0; i < INBOX_ROUTES.length; i++) if (path.equals(INBOX_ROUTES[i])) name = INBOX_NAMES[i];
             for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
             if (MainActivity.isProfile(path)) name = path.split("/")[1];
-            TextView section = text(name, 16, accent, Typeface.DEFAULT_BOLD);
-            section.setPadding(dp(20), dp(16), dp(20), dp(12));
+            TextView section = text(name, 22, ink, Typeface.DEFAULT_BOLD);
+            ViewCompat.setAccessibilityHeading(section, true);
+            section.setPadding(dp(20), dp(8), dp(20), dp(10));
             list.addHeaderView(section, null, false);
         }
         if (article) {
             TextView notice = text(note ? "Note and visible replies" : "Available text · Open Substack for the original and access options", 13, muted, Typeface.DEFAULT);
             notice.setPadding(dp(20), dp(12), dp(20), dp(12));
-            list.addHeaderView(notice, null, false);
+            list.addFooterView(notice, null, false);
         }
         more = button(continuation(data), () -> {
             if (page == null) return;
@@ -620,6 +669,7 @@ final class Reader {
     private View card(JSONObject row, View convert) {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
+        box.setAccessibilityDelegate(null);
         box.setFocusable(true);
         android.util.TypedValue focus = new android.util.TypedValue();
         if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
@@ -676,14 +726,51 @@ final class Reader {
         boolean reply = "reply".equals(row.optString("kind"));
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
-        if (!row.optString("profile").isEmpty()) box.addView(profile(row));
-        else box.addView(text(author.isEmpty() ? post ? "Article" : episode ? "Podcast" : "Note" : author, 15, ink, Typeface.DEFAULT_BOLD));
-        TextView body = text(row.optString("text"), post ? 22 : reply ? size : 17, ink, post ? Typeface.SERIF : Typeface.DEFAULT);
-        body.setLineSpacing(0, reply ? LEADING[spacing] : 1.2f);
-        body.setPadding(0, dp(8), 0, dp(10));
-        box.addView(body);
-        addArtwork(box, row);
-        box.addView(text(publication ? "Open publication · separate session" : post ? "Read article" : episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion", 14, accent, Typeface.DEFAULT_BOLD));
+        if (!author.isBlank()) box.addView(identity(row));
+        String[] parts = row.optString("text").split("\\n+", 2);
+        if (post || episode) {
+            LinearLayout lead = bar();
+            lead.setPadding(0,dp(6),0,dp(8));
+            LinearLayout words = column();
+            TextView title = text(parts[0], 22, ink, Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            title.setMaxLines(4);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(title);
+            if (parts.length > 1) {
+                TextView deck = text(parts[1], 15, muted, Typeface.DEFAULT);
+                deck.setMaxLines(2);
+                deck.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                deck.setPadding(0,dp(5),0,0);
+                words.addView(deck);
+            }
+            lead.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+            if (!row.optString("src").isEmpty()) {
+                ImageView art = picture(row, 10);
+                art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams thumbnail = new LinearLayout.LayoutParams(dp(90),dp(90));
+                thumbnail.setMarginStart(dp(14));
+                lead.addView(art,thumbnail);
+            }
+            box.addView(lead);
+        } else {
+            TextView body = text(row.optString("text"), reply ? size : 17, ink, Typeface.DEFAULT);
+            body.setLineSpacing(0, reply ? LEADING[spacing] : 1.16f);
+            body.setPadding(0,dp(5),0,dp(12));
+            box.addView(body);
+            addArtwork(box,row);
+        }
+        String action = publication ? "Open publication · separate session" : post ? "Read article" :
+            episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion";
+        if (publication || reply || episode) box.addView(text(action,14,accent,Typeface.DEFAULT_BOLD));
+        else {
+            box.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(view,info);
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, action));
+                }
+            });
+        }
         box.setOnClickListener(v -> {
             String target = row.optString("target");
             if (publication) app.link(target);
@@ -692,19 +779,60 @@ final class Reader {
         return box;
     }
 
+    private View identity(JSONObject row) {
+        String author = row.optString("author");
+        LinearLayout team = bar();
+        team.setPadding(0,0,0,0);
+        team.setMinimumHeight(dp(48));
+        String avatar = row.optString("avatar");
+        View face;
+        if (!avatar.isBlank()) {
+            ImageView photo = new ImageView(app);
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            artwork.bind(photo, avatar);
+            face = photo;
+        } else {
+            String initial = author.isBlank() ? "•" : author.substring(0,author.offsetByCodePoints(0,1));
+            TextView badge = text(initial,17,accent,Typeface.create(Typeface.SERIF,Typeface.BOLD));
+            badge.setGravity(Gravity.CENTER);
+            face = badge;
+        }
+        face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        face.setBackground(shape(surface,20));
+        face.setClipToOutline(true);
+        team.addView(face,dp(36),dp(36));
+        TextView label = text(author,15,ink,Typeface.DEFAULT_BOLD);
+        label.setPadding(dp(10),0,dp(8),0);
+        team.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        String path = row.optString("profile");
+        if (MainActivity.isProfile(path)) {
+            team.setContentDescription("View profile · " + author);
+            team.setFocusable(true);
+            team.setOnClickListener(v -> app.navigate(path));
+        }
+        return team;
+    }
+
+    private ImageView picture(JSONObject row, int radius) {
+        ImageView view = new ImageView(app);
+        view.setBackground(shape(surface,radius));
+        view.setClipToOutline(true);
+        view.setContentDescription(row.optString("alt"));
+        artwork.bind(view,row.optString("src"));
+        return view;
+    }
+
     private void addArtwork(LinearLayout box, JSONObject row) {
         String url = row.optString("src");
         if (url.isEmpty()) return;
-        ImageView view = new ImageView(app);
-        view.setBackgroundColor(surface);
+        ImageView view = picture(row, article ? 3 : 12);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        view.setContentDescription(row.optString("alt"));
         double ratio = Math.max(0.35, Math.min(1.4, row.optDouble("ratio", 0.58)));
         int width = Math.max(dp(160), screen.getWidth() - dp(40));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
         params.bottomMargin = dp(10);
         box.addView(view, params);
-        artwork.bind(view, url);
+
     }
 
     private View profile(JSONObject row) {
@@ -728,7 +856,7 @@ final class Reader {
         if (kind.equals("byline") || kind.equals("actions")) {
             LinearLayout box = column();
             box.setPadding(dp(20), 0, dp(20), dp(6));
-            if (kind.equals("byline")) box.addView(profile(row));
+            if (kind.equals("byline")) box.addView(row.optString("author").isBlank() ? profile(row) : identity(row));
             else box.addView(button("Reply, like or restack on Substack", () -> app.site(null)));
             return box;
         }
@@ -764,7 +892,8 @@ final class Reader {
             if (caption) label.setTextColor(muted);
         }
         int x = dp(kind.equals("blockquote") ? 36 : 21);
-        label.setPadding(x, dp(8), x, dp(8));
+        label.setPadding(x, dp(kind.equals("title") ? 24 : heading ? 18 : 7), x, dp(8));
+        label.setLetterSpacing(heading ? -.025f : 0f);
         label.setTextIsSelectable(true);
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             label.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
