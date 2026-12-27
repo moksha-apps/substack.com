@@ -39,6 +39,7 @@ public final class MainActivity extends ComponentActivity {
     private FrameLayout root;
     private Reader reader;
     private NoteDraft draft;
+    private ArticleDraft articleDraft;
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
@@ -158,6 +159,8 @@ public final class MainActivity extends ComponentActivity {
 
     private void invalidate() {
         stopMedia();
+        if (articleDraft != null) articleDraft.close();
+        articleDraft = null;
         if (draft != null) draft.close();
         draft = null;
         commentsBusy = waitingForComments = false;
@@ -189,7 +192,8 @@ public final class MainActivity extends ComponentActivity {
         if ("substack.com".equals(uri.getEncodedAuthority()) && uri.getEncodedFragment() == null) {
             String route = uri.getEncodedPath();
             if (route == null || route.isEmpty()) route = "/";
-            site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
+            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
             session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"));
         }
@@ -545,6 +549,19 @@ public final class MainActivity extends ComponentActivity {
                         else finishComments(action, owner, ticket);
                     }, main);
                 }, main);
+        }, main);
+    }
+
+    void writeArticle() {
+        String owner = observedScope;
+        long ticket = generation;
+        if (owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            if (articleDraft == null) articleDraft = new ArticleDraft(this, owner,
+                () -> current(ticket) && owner.equals(observedScope));
+            articleDraft.show();
         }, main);
     }
 

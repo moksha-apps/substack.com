@@ -764,6 +764,7 @@ final class Reader {
             });
         }
         add.accept("Reading & appearance", this::appearance);
+        if (page != null) add.accept("Local article draft", app::writeArticle);
         int other = slot == 1 ? 2 : 1;
         add.accept("Switch to account " + other, () -> app.switchAccount(other));
         if (page != null && !page.optString("profile").isEmpty()) {
