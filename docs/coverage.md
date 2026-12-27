@@ -63,3 +63,9 @@ The interrupted local editor returned after the upgrade and closed without editi
 Search for weekly roundup, select Posts, then the first readable result. The section picker contained seven entries between Beginning and End. One immediate inspection did not confirm the jump. Repeating the second intermediate selection and checking after the window settled found that heading in the native article. Find accepted a common word. Next match returned to the same reader. The check did not measure pixel offsets or verify the highlight color.
 
 Match restoration compares the paragraph type, text and occurrence on a live refresh. The phrase stays in memory during a redraw of the same page. Losing proof clears it. The editor recovery path now keeps the epoch on same-document pagination and records the interrupted editor on a failed read. The website offers explicit sound restoration on entry when muted. Rotation, account loss during a save, oversized text and muted site entry still need physical evidence.
+
+## Samsung on f745551 and b592777
+
+The reader and its dialogs request secure windows. Search disables saved view state, autofill and personalized keyboard learning. Verify screenshot behavior separately on a supported device. On f745551 the reader showed confirmation before entering Chat and Activity. Cancel returned to navigation each time. No conversation or notification was opened. Extracting thread and activity links remains unverified.
+
+Settings initially showed Still waiting. On b592777 it offered Open Substack to review your settings instead. The website sheet opened, but the native directory did not receive recognized headings. The adapter reads a limited set of visible labels after owner verification and can scroll to a matched section. Neither the section jump nor a settings change was verified. Never infer a setting from an absent label.
