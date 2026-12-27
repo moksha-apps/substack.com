@@ -1,0 +1,144 @@
+package applet;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.util.LruCache;
+import android.view.View;
+import android.widget.ImageView;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import javax.net.ssl.HttpsURLConnection;
+
+/** Only public CDN images. No site cookies, disk cache or redirects. */
+final class Artwork {
+    private static final int MAX_BYTES = 4 * 1024 * 1024;
+    private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS,
+        new ArrayBlockingQueue<>(16), new ThreadPoolExecutor.AbortPolicy());
+    private final LruCache<String, Bitmap> images = new LruCache<>(12 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
+    };
+    private long generation;
+
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final HashMap<String, Request> requests = new HashMap<>();
+
+    // The main thread owns subscribers and the cache. A running decode may finish
+    // after recycling, but never repopulates a retired owner's cache.
+    private final class Request {
+        final HashSet<ImageView> listeners = new HashSet<>();
+        final FutureTask<Void> task;
+        Request(String src, int edge, String key) {
+            long ticket = generation;
+            task = new FutureTask<>(() -> {
+                Bitmap image = fetch(src, edge);
+                main.post(() -> {
+                    if (ticket != generation || requests.get(key) != this) return;
+                    requests.remove(key);
+                    if (image == null) return;
+                    images.put(key, image);
+                    for (ImageView target : listeners) target.setImageBitmap(image);
+                });
+            }, null);
+        }
+    }
+
+    void bind(ImageView view, String src, int pixels) {
+        long ticket = generation;
+        int edge = pixels <= 160 ? 192 : pixels <= 384 ? 512 : pixels <= 512 ? 640 : 1280;
+        String key = edge + ":" + src;
+        view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private final Runnable retry = () -> {
+                if (ticket == generation && view.isAttachedToWindow()) onViewAttachedToWindow(view);
+            };
+            @Override public void onViewAttachedToWindow(View v) {
+                if (ticket != generation) return;
+                Bitmap cached = images.get(key);
+                if (cached != null) { view.setImageBitmap(cached); return; }
+                Request request = requests.get(key);
+                if (request == null) {
+                    request = new Request(src, edge, key);
+                    try {
+                        workers.execute(request.task);
+                    } catch (RejectedExecutionException busy) {
+                        if (!workers.isShutdown()) view.postDelayed(retry, 250);
+                        return;
+                    }
+                    requests.put(key, request);
+                }
+                request.listeners.add(view);
+            }
+            @Override public void onViewDetachedFromWindow(View v) {
+                view.removeCallbacks(retry);
+                Request request = requests.get(key);
+                if (request != null && request.listeners.remove(view) && request.listeners.isEmpty()
+                        && workers.remove(request.task)) requests.remove(key);
+                view.setImageDrawable(null);
+            }
+        });
+    }
+
+    private static Bitmap fetch(String src, int edge) {
+        HttpsURLConnection connection = null;
+        try {
+            URL url = new URL(src);
+            if (!"https".equals(url.getProtocol()) || !"substackcdn.com".equals(url.getAuthority())
+                || !url.getPath().startsWith("/image/fetch/") || url.getQuery() != null) return null;
+            connection = (HttpsURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(4500);
+            connection.setReadTimeout(5000);
+            if (connection.getResponseCode() != 200 || connection.getContentLengthLong() > MAX_BYTES) return null;
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[16384];
+                for (int n; (n = stream.read(buffer)) != -1;) {
+                    if (Thread.currentThread().isInterrupted() || bytes.size() + n > MAX_BYTES) return null;
+                    bytes.write(buffer, 0, n);
+                }
+            }
+            byte[] data = bytes.toByteArray();
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, options);
+            if (options.outWidth < 1 || options.outHeight < 1) return null;
+            options.inSampleSize = 1;
+            int longest = Math.max(options.outWidth, options.outHeight);
+            while (longest / (options.inSampleSize * 2) >= edge) options.inSampleSize *= 2;
+            int sampled = longest / options.inSampleSize;
+            if (sampled > edge) {
+                options.inScaled = true;
+                options.inDensity = sampled;
+                options.inTargetDensity = edge;
+            }
+            options.inJustDecodeBounds = false;
+            return BitmapFactory.decodeByteArray(data, 0, data.length, options);
+        } catch (IOException | RuntimeException unavailable) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    void clear() {
+        generation++;
+        for (Request request : requests.values()) {
+            request.listeners.clear();
+            request.task.cancel(true);
+        }
+        requests.clear();
+        workers.getQueue().clear();
+        images.evictAll();
+    }
+
+    void close() { clear(); workers.shutdownNow(); }
+}

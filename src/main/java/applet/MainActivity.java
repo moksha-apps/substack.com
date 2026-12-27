@@ -1,0 +1,1090 @@
+package applet;
+
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.view.Gravity;
+import computer.nirvana.moksha.client.Codec;
+import computer.nirvana.moksha.runtime.PagePlace;
+import computer.nirvana.moksha.runtime.Submission;
+import androidx.activity.ComponentActivity;
+import androidx.activity.OnBackPressedCallback;
+import computer.nirvana.moksha.client.SessionSignal;
+import computer.nirvana.moksha.javasdk.Feed;
+import computer.nirvana.moksha.javasdk.Item;
+import computer.nirvana.moksha.javasdk.Rows;
+import computer.nirvana.moksha.javasdk.Session;
+import computer.nirvana.moksha.javasdk.Subscription;
+import computer.nirvana.moksha.runtime.DebugControls;
+import computer.nirvana.moksha.runtime.DesktopPage;
+import computer.nirvana.moksha.runtime.SiteOptions;
+import computer.nirvana.moksha.runtime.WebsiteSheet;
+import java.io.Closeable;
+import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import org.json.JSONObject;
+
+public final class MainActivity extends ComponentActivity {
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Executor main = handler::post;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private FrameLayout root;
+    private Reader reader;
+    private NoteDraft draft;
+    private ArticleDraft articleDraft;
+    private android.app.AlertDialog articlePicker;
+    private String failedDraft;
+    private boolean commentsBusy, waitingForComments;
+    private LinearLayout player;
+    private String observedScope;
+    private String composeOnHome;
+    private boolean controlling;
+    private final java.util.ArrayDeque<String> queuedControls = new java.util.ArrayDeque<>();
+    private int statusFailures;
+    private final Runnable refreshPlayer = () -> mediaCommand("status");
+    private static final Codec<String> JSON = new Codec<>() {
+        public String encode(String value) { return value; }
+        public String decode(String value) { return value; }
+    };
+    private Session session;
+    private Closeable signals;
+    private Subscription subscription;
+    private CompletableFuture<Boolean> visit;
+    private boolean started, website, disconnected;
+    private long generation, delivery;
+    private boolean dirty, switching;
+    private int recoveryAttempts, proofAttempts;
+    private long stableTicket = -1;
+    private int slot;
+    private String path = "/", epoch, lastOwner;
+    private final java.util.LinkedHashMap<String, Integer> limits = new java.util.LinkedHashMap<>();
+
+    private long feedRevision;
+    private boolean expanding, retryExpansion;
+
+    void restoreExpansion() {
+        if (expanding || retryExpansion) reader.expansion(expanding);
+    }
+
+    void showMore() {
+        if (expanding || !current(generation) || observedScope == null || isDetail(path)) return;
+        int count = limits.getOrDefault(path, 24);
+        if (count >= 120 && !retryExpansion) return;
+        expanding = true;
+        reader.expansion(true);
+        if (limits.size() >= 24 && !limits.containsKey(path)) limits.remove(limits.keySet().iterator().next());
+        if (!retryExpansion) limits.put(path, count + 24);
+        // Keep this proven page and its anchor until the expanded feed arrives.
+        // Account invalidation still retires every revision immediately.
+        observe(generation, observedScope);
+        long request = feedRevision;
+        handler.postDelayed(() -> {
+            if (expanding && request == feedRevision) {
+                expanding = false;
+                retryExpansion = true;
+                reader.expansion(false);
+            }
+        }, 8000);
+    }
+    private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
+    private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
+        @Override public void handleOnBackPressed() {
+            if (player != null) { stopMedia(); return; }
+            if (!history.isEmpty()) display(history.removeLast());
+            else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
+            else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
+        }
+    };
+
+    @Override protected void onCreate(Bundle saved) {
+        super.onCreate(saved);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        DebugControls.install(this);
+        var noisy = new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(unplugged, noisy);
+        SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
+        slot = prefs.getInt("slot", 1);
+        String key = "profile-" + slot;
+        String profile = prefs.getString(key, null);
+        if (profile == null) {
+            byte[] bytes = new byte[16];
+            new SecureRandom().nextBytes(bytes);
+            StringBuilder id = new StringBuilder();
+            for (byte b : bytes) id.append(String.format("%02x", b & 255));
+            profile = id.toString();
+        }
+        getOnBackPressedDispatcher().addCallback(this, back);
+        root = new FrameLayout(this);
+        reader = new Reader(this, prefs);
+        if (saved != null && saved.getInt("slot") == slot) {
+            path = saved.getString("route", "/");
+            var routes = saved.getStringArrayList("history");
+            if (sensitive(path)) path = "/";
+            if (routes != null) for (String route : routes) if (!sensitive(route)) history.addLast(route);
+            back.setEnabled(!path.equals("/"));
+            reader.destination(path);
+            reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
+            dirty = true;
+        }
+        root.addView(reader.screen);
+        setContentView(root);
+        String handle = profile;
+        CompletableFuture.supplyAsync(() -> {
+            if (prefs.contains(key)) return true;
+            if (prefs.edit().putString(key, handle).commit()) return true;
+            prefs.edit().remove(key).commit();
+            return false;
+        }, worker)
+            .whenCompleteAsync((stored, error) -> {
+                if (isDestroyed() || switching) return;
+                if (error != null || !stored) disconnect();
+                else connect(handle);
+            }, main);
+    }
+
+    private void connect(String profile) {
+        new Session.Builder(Bindings.CONFIG, Bindings.MODULE).profile(profile)
+            .open(this, worker, fault -> main.execute(this::disconnect))
+            .whenCompleteAsync((client, error) -> {
+                if (isDestroyed() || disconnected || switching) {
+                    if (client != null) client.close();
+                } else if (error != null) disconnect();
+                else {
+                    session = client;
+                    root.removeAllViews();
+                    signals = client.onSignal(this::signal);
+                    client.mount("main", root, reader.screen, reader.paper,
+                        new SiteOptions(false, new DesktopPage()), fault -> fail(generation));
+                    if (getSharedPreferences("sound", MODE_PRIVATE).getBoolean("quiet-" + slot, false))
+                        setQuiet(true);
+                    read(false);
+                }
+            }, main);
+    }
+
+    private void signal(SessionSignal signal) {
+        if (session == null) return;
+        if (signal instanceof SessionSignal.Website site) {
+            website = site.getVisible();
+            if (restorePrompt != null) restorePrompt.dismiss();
+            if (website) exposedMedia = true;
+            visit = null;
+            invalidate();
+            if (!website) reload();
+            else if (quiet) soundNotice();
+        } else if (signal instanceof SessionSignal.Account account) {
+            if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
+                rememberEditor();
+                invalidate();
+                // A document transition retires the old proof. Reloading here can
+                // repeatedly interrupt the replacement document before it settles.
+                long ticket = generation;
+                reader.message("Checking your account…", false);
+                if (++proofAttempts <= 2) {
+                    handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
+                } else reader.message("Check your sign-in", true);
+            }
+            epoch = account.getVerified() ? account.getEpoch() : null;
+        }
+    }
+
+    private void invalidate() {
+        expanding = retryExpansion = false;
+        if (restorePrompt != null && !website) restorePrompt.dismiss();
+        stopMedia();
+        if (articlePicker != null) articlePicker.dismiss();
+        articlePicker = null;
+        if (articleDraft != null) articleDraft.close();
+        articleDraft = null;
+        if (draft != null) draft.close();
+        draft = null;
+        commentsBusy = waitingForComments = false;
+        observedScope = null;
+        composeOnHome = null;
+        generation++;
+        epoch = null;
+        if (subscription != null) subscription.close();
+        subscription = null;
+        if (visit != null) visit.cancel(false);
+        visit = null;
+        reader.clear();
+        reader.artwork.clear();
+    }
+
+    private boolean current(long ticket) {
+        return ticket == generation && !switching && started && !website && session != null && !isDestroyed();
+    }
+
+    private void recoverRoute(long ticket) {
+        if (++recoveryAttempts > 2) return;
+        handler.postDelayed(() -> {
+            if (current(ticket) && !reader.hasRows()) read(true);
+        }, 1200);
+    }
+
+    void link(String url) {
+        android.net.Uri uri = android.net.Uri.parse(url);
+        if (session == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return;
+        if ("substack.com".equals(uri.getEncodedAuthority())) {
+            String route = uri.getEncodedPath();
+            if (route == null || route.isEmpty()) route = "/";
+            // A body link must not bypass the same mark-read warning as the tab.
+            String decoded = uri.getPath();
+            if (decoded != null) decoded = decoded.replaceAll("/+", "/").toLowerCase(java.util.Locale.ROOT);
+            if (decoded != null && decoded.matches("/(?:chat|activity)(?:/.*)?")) {
+                String section = decoded.startsWith("/chat") ? "/chat" : "/activity";
+                if (decoded.replaceAll("/+$", "").equals(section)) reader.openSection(section);
+                else reader.confirmReadLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+                return;
+            }
+            if (uri.getFragment() != null && samePage(path, route)) {
+                if (!reader.jumpToFragment(uri.getFragment())) site(null);
+                return;
+            }
+            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
+            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+        } else {
+            outsideMedia = true;
+            pendingLinks++;
+            session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"))
+                .whenCompleteAsync((shown, error) -> pendingLinks--, main);
+        }
+    }
+
+    static boolean isDetail(String route) {
+        return route.matches("/(?:home|inbox)/post/(?:p-)?[0-9]+") || route.matches("/(?:@[-a-zA-Z0-9_.]+|profile/[0-9]+-[-a-zA-Z0-9_]+)/note/c-[0-9]+");
+    }
+
+    private static boolean samePage(String expected, String actual) {
+        if (expected.equals(actual)) return true;
+        if (!isDetail(expected) || !isDetail(actual)) return false;
+        String left = expected.substring(expected.lastIndexOf('/') + 1);
+        String right = actual.substring(actual.lastIndexOf('/') + 1);
+        return left.replaceFirst("^p-", "").equals(right.replaceFirst("^p-", ""));
+    }
+
+    static boolean isPodcastList(String route) {
+        return route.matches("/inbox/podcasts/(show|see-all)/[a-zA-Z0-9_-]{1,128}");
+    }
+
+    static boolean isProfile(String route) {
+        return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies|reads))?");
+    }
+
+    static boolean sensitive(String target) {
+        return "/chat".equals(target) || "/activity".equals(target);
+    }
+
+    void openConfirmed(String target) {
+        if (!sensitive(target) || !started || switching || website || session == null) return;
+        history.clear();
+        path = target;
+        back.setEnabled(true);
+        proofAttempts = recoveryAttempts = 0;
+        read(true, true);
+    }
+
+    void navigate(String target) {
+        if (sensitive(target)) { reader.openSection(target); return; }
+        if (isDetail(target) || isProfile(target) || isPodcastList(target) ||
+                (target.startsWith("/search/") && !path.startsWith("/search/"))) {
+            boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
+            if (!tab && !target.equals(path) && !sensitive(path)) {
+                if (history.size() == 24) history.removeFirst();
+                history.addLast(path);
+            }
+        } else if (!target.startsWith("/search/")) history.clear();
+        display(target);
+    }
+
+    private void display(String target) {
+        proofAttempts = recoveryAttempts = 0;
+        path = target;
+        back.setEnabled(!path.equals("/"));
+        read(true);
+    }
+
+    void back() { back.handleOnBackPressed(); }
+    void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
+
+    private void read(boolean load) { read(load, false); }
+
+    private void read(boolean load, boolean confirmedVisit) {
+        dirty |= load;
+        if (!started || website || switching || session == null) return;
+        // A new load may mark items read. A previous visit never authorizes recovery or replay.
+        if (dirty && sensitive(path) && !confirmedVisit) {
+            history.clear();
+            path = "/";
+            back.setEnabled(false);
+        }
+        String samePageEpoch = dirty ? null : epoch;
+        invalidate();
+        epoch = samePageEpoch;
+        long ticket = generation;
+        reader.destination(path);
+        reader.message("Opening Substack…", false);
+        CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
+        ready.whenCompleteAsync((ok, error) -> {
+            if (!current(ticket)) return;
+            if (error != null || !ok) fail(ticket);
+            else prove(ticket, SystemClock.elapsedRealtime() + 14000);
+        }, main);
+    }
+
+    private void prove(long ticket, long deadline) {
+        if (!current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket)) return;
+            if (error != null || scope.isEmpty()) {
+                if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
+                else reader.message("Couldn’t confirm your account", true);
+                return;
+            }
+            if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                failedDraft = null;
+                limits.clear();
+                history.clear();
+                lastOwner = scope.get();
+                display("/");
+                return;
+            }
+            lastOwner = scope.get();
+            session.flushProfile();
+            observe(ticket, scope.get());
+        }, main);
+    }
+
+    // An update can arrive as several patches. Never mix revisions while replacing an article.
+    private static String assemble(Rows<String> rows, long ticket) {
+        if (!rows.getComplete() || rows.getItems().size() != rows.getTotal()) return null;
+        StringBuilder text = new StringBuilder();
+        String revision = null;
+        int index = 0;
+        for (Item<String> item : rows.getItems()) {
+            String[] part = item.getValue().split(":", 4);
+            if (part.length != 4 || !part[0].startsWith(ticket + "-")
+                    || !part[1].equals(Integer.toString(rows.getTotal()))
+                    || !part[2].equals(Integer.toString(index++))) return null;
+            if (revision != null && !revision.equals(part[0])) return null;
+            revision = part[0];
+            text.append(part[3]);
+        }
+        return text.toString();
+    }
+
+    private void observe(long ticket, String owner) {
+        long revision = ++feedRevision;
+        if (subscription != null) subscription.close();
+        subscription = null;
+        Feed<String> source = new Feed<String>("main", "reading", json ->
+            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", ticket + "-" + limits.getOrDefault(path, 24)).privateCache();
+        session.observe(source, 0, 16, main, rows -> {
+            if (revision != feedRevision || !current(ticket) || rows.getItems().isEmpty()) return;
+            CompletableFuture.supplyAsync(() -> {
+                String raw = assemble(rows, ticket);
+                if (raw == null) return null;
+                if (raw.isEmpty()) return new JSONObject();
+                try { return new JSONObject(raw); }
+                catch (Exception invalid) { return null; }
+            }, worker).whenCompleteAsync((page, failure) -> {
+                if (revision != feedRevision || !current(ticket)) return;
+                if (failure != null) { fail(ticket); return; }
+                if (page == null) return;
+                long sequence = ++delivery;
+                String actual = page.optString("path");
+                if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
+                    reader.artwork.clear();
+                    reader.message(page.optBoolean("unsupported") ? "Open this filter on Substack"
+                        : "Waiting for this profile tab…", true, true);
+                    // A matching tab can arrive later on this subscription. Do not restart navigation.
+                    return;
+                }
+                if (!samePage(path, actual)) {
+                    reader.artwork.clear();
+                    reader.message("Waiting for this page…", true);
+                    recoverRoute(ticket);
+                    return;
+                }
+                session.accountScope("main").whenCompleteAsync((scope, error) -> {
+                    if (revision != feedRevision || !current(ticket) || sequence != delivery) return;
+                    if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
+                    else {
+                        if (page.optJSONArray("rows") != null && page.optJSONArray("rows").length() > 0)
+                            expanding = retryExpansion = false;
+                        boolean firstProof = observedScope == null;
+                        observedScope = owner;
+                        path = actual;
+                        // Only a verified replacement retires the previous site's players.
+                        // An outside sheet can outlive the main document.
+                        if (dirty && player == null) exposedMedia = false;
+                        dirty = false;
+                        reader.verifyOwner(owner);
+                        if (reader.hasRows() && page.optJSONArray("rows") != null &&
+                                page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
+                            // Ignore a brief empty DOM while this same signed-in route is rendering.
+                            handler.postDelayed(() -> {
+                                if (revision == feedRevision && current(ticket) && sequence == delivery && owner.equals(observedScope))
+                                    reader.show(page);
+                            }, 450);
+                        } else reader.show(page);
+                        if (path.equals("/") && draft == null) {
+                            draft = new NoteDraft(this, session, owner, main, worker, () -> failedDraft = owner,
+                                () -> current(ticket) && owner.equals(observedScope));
+                        }
+                        if (firstProof) {
+                            if (owner.equals(failedDraft)) {
+                                failedDraft = null;
+                                android.widget.Toast.makeText(this, "Previous draft save failed. Check your local draft.",
+                                    android.widget.Toast.LENGTH_LONG).show();
+                            }
+                            if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
+                            else resumeEditor(owner, ticket);
+                        }
+                        if (reader.hasRows() && stableTicket != ticket) {
+                            stableTicket = ticket;
+                            handler.postDelayed(() -> {
+                                if (revision == feedRevision && current(ticket) && reader.hasRows() && owner.equals(observedScope))
+                                    proofAttempts = recoveryAttempts = 0;
+                            }, 4000);
+                        }
+                    }
+                }, main);
+            }, main);
+        }, fault -> { if (revision == feedRevision) fail(ticket); }).whenCompleteAsync((sub, error) -> {
+            if (revision != feedRevision || !current(ticket)) { if (sub != null) sub.close(); }
+            else if (error != null) fail(ticket);
+            else subscription = sub;
+        }, main);
+        handler.postDelayed(() -> {
+            if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
+                reader.message(sensitive(path) || path.equals("/settings")
+                    ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
+        }, 8000);
+    }
+
+    void playMedia() {
+        if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
+        long ticket = generation;
+        if (quiet) {
+            if (restorePrompt != null && restorePrompt.isShowing()) return;
+            restorePrompt = new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
+                .setMessage("Other embedded media may still be playing.")
+                .setPositiveButton("Restore and open", (dialog, which) -> {
+                    if (current(ticket)) setQuiet(false, confirmed -> { if (current(ticket)) playMedia(); });
+                }).setNegativeButton("Cancel", null).show();
+            return;
+        }
+        exposedMedia = true;
+        pauseTicket++;
+        LinearLayout strip = reader.playerBar();
+        player = strip;
+        session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
+            if (!current(ticket) || player != strip) return;
+            if (error != null || !Boolean.TRUE.equals(placed)) {
+                stopMedia();
+                reader.message("Couldn’t open the player. Reload the article or open the website.", true, true);
+                return;
+            }
+            root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            mediaCommand("status");
+        }, main);
+    }
+
+    private int seekSeconds = -1;
+    private String seekKey = "";
+
+    void seekMedia(String key, int seconds) {
+        if (player == null || !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
+        seekKey = key;
+        seekSeconds = seconds;
+        queuedControls.remove("seek");
+        mediaCommand("seek");
+    }
+
+    private CompletableFuture<JSONObject> control(String operation) {
+        String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation)
+            + ",\"key\":" + JSONObject.quote(resumeKey)
+            + (operation.equals("seek") ? ",\"seconds\":" + seekSeconds : "") + "}";
+        return session.control("main", "playback", args, JSON, value -> {
+            try { return new JSONObject(value); }
+            catch (Exception invalid) { throw new IllegalArgumentException(); }
+        });
+    }
+
+    void mediaCommand(String operation) {
+        if (player == null || !current(generation)) return;
+        if (controlling) {
+            if (operation.equals("resume")) {
+                if (!resumeKey.isEmpty() && !queuedControls.contains("pause") && !queuedControls.contains("resume"))
+                    queuedControls.addLast(operation);
+                return;
+            }
+            if (operation.equals("pause")) {
+                queuedControls.remove("resume");
+                if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
+            } else if (!operation.equals("status") && queuedControls.size() < 12) {
+                queuedControls.addLast(operation);
+            }
+            return;
+        }
+        LinearLayout strip = player;
+        long ticket = generation;
+        controlling = true;
+        handler.removeCallbacks(refreshPlayer);
+        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
+            if (!current(ticket) || player != strip) return;
+            if (failure != null || scope.isEmpty() || !scope.get().equals(observedScope)) {
+                stopMedia();
+                fail(ticket);
+                return;
+            }
+            boolean seek = operation.equals("seek");
+            if (seek) queuedControls.remove("seek");
+            String action = seek && !seekKey.equals(resumeKey) ? "status" : operation;
+            control(action).whenCompleteAsync((state, error) -> {
+                if (!current(ticket) || player != strip) return;
+                controlling = false;
+                if (error != null || state == null) {
+                    queuedControls.remove("resume");
+                    if (seek || operation.equals("rewind") || operation.equals("forward")) {
+                        android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
+                    } else if (!operation.equals("status") || ++statusFailures >= 3) {
+                        stopMedia();
+                        android.widget.Toast.makeText(this, "Player unavailable. Open the original on Substack.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                } else {
+                    statusFailures = 0;
+                    if (!resumeKey.equals(state.optString("key"))) {
+                        queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
+                        queuedControls.remove("resume");
+                    } else if (!state.optBoolean("paused"))
+                        queuedControls.remove("resume");
+                    resumeKey = state.optString("key");
+                    reader.playerState(strip, state);
+                }
+                if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
+                else handler.postDelayed(refreshPlayer, 1200);
+            }, main);
+        }, main);
+    }
+
+    private String resumeKey = "";
+    private int pauseTicket;
+    private boolean pauseUnconfirmed;
+    private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
+            if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                interruptAudio();
+            }
+        }
+    };
+
+    private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
+    private int soundTicket, pendingLinks;
+
+    boolean needsSoundRestore() { return quiet; }
+
+    void restoreSound() {
+        if (quiet && started && !switching && pendingLinks == 0)
+            setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
+    }
+
+    private android.app.AlertDialog restorePrompt;
+
+    private void soundNotice() {
+        if (website && started && !switching) {
+            if (restorePrompt != null && restorePrompt.isShowing()) return;
+            restorePrompt = new android.app.AlertDialog.Builder(this)
+                .setMessage("Restore browser sound? Embedded media may still be playing.")
+                .setNegativeButton("Keep muted", null)
+                .setPositiveButton("Restore sound", (dialog, which) -> {
+                    if (website && started && !switching && quiet) setQuiet(false);
+                }).show();
+            return;
+        }
+        String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
+            : "Sound state unknown. Check the website player and Menu.";
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void setQuiet(boolean muted) { setQuiet(muted, null); }
+
+    private void setQuiet(boolean muted, java.util.function.Consumer<Boolean> restored) {
+        Session client = session;
+        if (client == null) return;
+        int ticket = ++soundTicket;
+        boolean wasConfirmed = muteConfirmed;
+        muteConfirmed = false;
+        if (muted) {
+            quiet = true;
+            getSharedPreferences("sound", MODE_PRIVATE).edit().putBoolean("quiet-" + slot, true).apply();
+        }
+        client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
+            if (session != client || soundTicket != ticket || isDestroyed()) return;
+            if (error == null && Boolean.TRUE.equals(ok)) {
+                quiet = muteConfirmed = muted;
+            } else if (!muted && !wasConfirmed) {
+                // Unsupported WebViews cannot confirm a mute or its removal.
+                quiet = false;
+                android.widget.Toast.makeText(this, "Check sound in the website player.", android.widget.Toast.LENGTH_LONG).show();
+            }
+            if (!quiet) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
+            if (started && quiet) soundNotice();
+            else if (started && restored != null) restored.accept(error == null && Boolean.TRUE.equals(ok));
+        }, main);
+    }
+
+    private void interruptAudio() {
+        if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
+        setQuiet(true);
+        if (player != null) stopMedia();
+        else pauseOutput(false);
+    }
+
+    private void pauseOutput(boolean hadPlayer) {
+        Session client = session;
+        if (client == null) return;
+        int ticket = ++pauseTicket;
+        handler.postDelayed(() -> {
+            if (ticket == pauseTicket && session == client) {
+                pauseTicket++;
+                pauseUnconfirmed = true;
+                if (started) showPauseWarning();
+            }
+        }, 2000);
+        pauseAttempt(client, ticket, 0, hadPlayer);
+    }
+
+    private void pauseAttempt(Session client, int ticket, int attempt, boolean hadPlayer) {
+        if (session != client || ticket != pauseTicket || isDestroyed()) return;
+        control("stopLocal").whenCompleteAsync((state, error) -> {
+            if (session != client || ticket != pauseTicket || isDestroyed()) return;
+            int observed = error == null && state != null ? state.optInt("observed", -1) : -1;
+            // Mute covers outside sheets and embedded players. It cannot confirm a pause.
+            if (observed == 0 && !hadPlayer && muteConfirmed) {
+                pauseTicket++;
+                return;
+            }
+            if (observed > 0 && state.optBoolean("paused")) {
+                pauseTicket++;
+                pauseUnconfirmed = false;
+                return;
+            }
+            if (attempt < 2) handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1, hadPlayer), 180);
+        }, main);
+    }
+
+    void stopMedia() {
+        if (player == null) return;
+        handler.removeCallbacks(refreshPlayer);
+        root.removeView(player);
+        player = null;
+        resumeKey = "";
+        seekKey = "";
+        seekSeconds = -1;
+        queuedControls.clear();
+        statusFailures = 0;
+        controlling = false;
+        if (session != null) {
+            pauseOutput(true);
+            session.place("main", PagePlace.COVERED);
+        }
+    }
+
+    private SharedPreferences commentActions(String scope) {
+        return getSharedPreferences("comments-" + scope, MODE_PRIVATE);
+    }
+
+    private void resumeEditor(String owner, long ticket) {
+        if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
+        if (draft != null && owner.equals(composeOnHome)) {
+            composeOnHome = null;
+            draft.edit();
+            return;
+        }
+        SharedPreferences state = interruption(owner);
+        if (state.getBoolean("reply", false)) {
+            state.edit().remove("reply").apply();
+            android.widget.Toast.makeText(this, "Reopen the comment to continue your private reply.", android.widget.Toast.LENGTH_LONG).show();
+        }
+        if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0));
+        else if (draft != null && state.getBoolean("note", false)) {
+            draft.edit();
+            if (draft.editing()) state.edit().remove("note").apply();
+        } else if (draft != null) draft.recover();
+    }
+
+    private void commentsSettled(boolean resolved) {
+        commentsBusy = false;
+        resumeEditor(observedScope, generation);
+        if (!waitingForComments) return;
+        waitingForComments = false;
+        if (reader.awaitingComments()) {
+            if (resolved) openComments();
+            else reader.commentsUnavailable();
+        }
+    }
+
+    private void recoverComments(String owner, long ticket) {
+        SharedPreferences store = commentActions(owner);
+        String[] key = store.getString("pending", "").split(",", -1);
+        if (commentsBusy) return;
+        if (key.length != 4) { commentsSettled(false); return; }
+        Submission action = new Submission("main", "openComments", key[0], key[1], key[2], key[3]);
+        commentsBusy = true;
+        if (store.getBoolean("reviewed", false)) {
+            finishComments(action, owner, ticket);
+            return;
+        }
+        session.lookup(action).whenCompleteAsync((receipt, error) -> {
+            if (!current(ticket)) return;
+            if (error != null || (receipt.isPresent() && "dispatched".equals(receipt.get().getStatus()))) {
+                commentsSettled(false);
+            } else if (receipt.isEmpty()) {
+                store.edit().remove("pending").apply();
+                commentsSettled(true);
+            } else finishComments(action, owner, ticket);
+        }, main);
+    }
+
+    private void finishComments(Submission action, String owner, long ticket) {
+        SharedPreferences store = commentActions(owner);
+        commentsBusy = true;
+        CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", true).commit(), worker)
+            .whenCompleteAsync((saved, failure) -> {
+                if (!current(ticket)) return;
+                if (failure != null || !saved) { commentsSettled(false); return; }
+                session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
+                    if (!current(ticket)) return;
+                    if (error == null) store.edit().remove("pending").remove("reviewed").apply();
+                    commentsSettled(error == null);
+                }, main);
+            }, main);
+    }
+
+    void openComments() {
+        if (observedScope == null || !current(generation)) return;
+        if (commentsBusy) { waitingForComments = true; return; }
+        String owner = observedScope, target = path;
+        long ticket = generation;
+        SharedPreferences store = commentActions(owner);
+        if (store.contains("pending")) {
+            waitingForComments = true;
+            recoverComments(owner, ticket);
+            return;
+        }
+        commentsBusy = true;
+        session.actionRevision("main", "openComments", target).whenCompleteAsync((revision, failure) -> {
+            if (!current(ticket)) return;
+            if (failure != null) { commentsBusy = false; reader.commentsUnavailable(); return; }
+            String id = java.util.UUID.randomUUID().toString(), attempt = java.util.UUID.randomUUID().toString();
+            Submission action = new Submission("main", "openComments", target, id, attempt, revision);
+            String key = String.join(",", target, id, attempt, revision);
+            CompletableFuture.supplyAsync(() -> store.edit().putString("pending", key).putBoolean("reviewed", false).commit(), worker)
+                .whenCompleteAsync((saved, error) -> {
+                    if (!current(ticket)) return;
+                    if (error != null || !saved || !target.equals(path) || !owner.equals(observedScope)) {
+                        commentsBusy = false;
+                        reader.commentsUnavailable();
+                        return;
+                    }
+                    session.perform(action, "{}", JSON).getOutcome().whenCompleteAsync((receipt, problem) -> {
+                        if (!current(ticket)) return;
+                        commentsBusy = false;
+                        if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {
+                            reader.commentsUnavailable();
+                            return;
+                        }
+                        if (!"confirmed".equals(receipt.getStatus())) reader.commentsUnavailable();
+                        if ("cancelled".equals(receipt.getStatus())) recoverComments(owner, ticket);
+                        else finishComments(action, owner, ticket);
+                    }, main);
+                }, main);
+        }, main);
+    }
+
+    private boolean sameComment(String id, JSONObject selected) {
+        JSONObject live = reader.selectedComment(id);
+        if (live != null && selected != null && id.equals(selected.optString("id")) &&
+                selected.optString("author").equals(live.optString("author")) &&
+                selected.optString("text").equals(live.optString("text"))) return true;
+        android.widget.Toast.makeText(this, "This comment changed. Try again.", android.widget.Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
+    void writeReply(String id) {
+        long ticket = generation;
+        JSONObject selected = reader.selectedComment(id);
+        if (selected == null || !current(ticket)) return;
+        worker.execute(() -> main.execute(() -> {
+            if (current(ticket) && sameComment(id, selected)) withReply(id, null);
+        }));
+    }
+
+    void reviewReply(String id, android.app.AlertDialog editor) { withReply(id, editor); }
+
+    private void withReply(String id, android.app.AlertDialog editor) {
+        String owner = observedScope;
+        String route = path;
+        long ticket = generation;
+        JSONObject selected = reader.selectedComment(id);
+        if (selected == null || !isDetail(route) || !id.matches("comment-[0-9]{1,24}") ||
+                owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((proof, failure) -> {
+            if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
+            if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            if (!sameComment(id, selected)) return;
+            if (editor != null) {
+                if (!editor.isShowing()) return;
+                site(null, "Check the recipient and paste manually. Nothing has been sent.");
+            } else {
+                String post = route.substring(route.lastIndexOf('/') + 1).replaceFirst("^p-", "");
+                reader.composeReply(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), post + "-" + id, worker, () -> failedDraft = owner);
+            }
+        }, main);
+    }
+
+    void writeArticle() { writeArticle(-1); }
+
+    private void writeArticle(int index) {
+        String owner = observedScope;
+        long ticket = generation;
+        if (owner == null || !current(ticket)) return;
+        // Wait behind any previous editor save before reading its preferences.
+        worker.execute(() -> main.execute(() -> {
+            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket, index);
+        }));
+    }
+
+    private void openArticleDraft(String owner, long ticket, int index) {
+        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            if (articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
+            if (articleDraft != null && articleDraft.needsRecovery()) {
+                android.widget.Toast.makeText(this, "Reopening the article with unsaved changes. Save it before switching drafts.",
+                    android.widget.Toast.LENGTH_LONG).show();
+                articleDraft.show();
+                return;
+            }
+            SharedPreferences storage = getSharedPreferences("article-" + owner, MODE_PRIVATE);
+            if (index < 0 || index >= ArticleDraft.COUNT) {
+                android.app.AlertDialog picker = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Private articles on this device")
+                    .setItems(ArticleDraft.labels(storage), (d, selected) -> {
+                        if (articlePicker == d && current(ticket) && owner.equals(observedScope)) {
+                            articlePicker = null;
+                            writeArticle(selected);
+                        }
+                    })
+                    .setNegativeButton("Cancel", null).create();
+                picker.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                picker.setOnDismissListener(d -> { if (articlePicker == picker) articlePicker = null; });
+                articlePicker = picker;
+                picker.show();
+                return;
+            }
+            if (articleDraft == null || articleDraft.index != index) {
+                articleDraft = new ArticleDraft(this, reader, index, storage, worker, () -> failedDraft = owner,
+                    () -> current(ticket) && owner.equals(observedScope));
+            }
+            articleDraft.show();
+            if (articleDraft.editing()) interruption(owner).edit().remove("article").apply();
+        }, main);
+    }
+
+    void writeNote() {
+        if (commentsBusy) {
+            android.widget.Toast.makeText(this, "Checking the previous discussion. Try again shortly.", android.widget.Toast.LENGTH_SHORT).show();
+        } else if (draft != null) draft.edit();
+        else if (current(generation) && observedScope != null) {
+            // The official composer only accepts transfers from Home. Opening
+            // this private editor still requires a fresh proof of the same owner.
+            String expected = observedScope;
+            navigate("/");
+            composeOnHome = expected;
+        } else android.widget.Toast.makeText(this, "Check your sign-in before writing a Note.",
+            android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    void createOnSite() {
+        site("/", "Choose Create for a Note, article, video or podcast");
+    }
+
+    void openAccountLink(String target, String title) {
+        long ticket = generation;
+        String owner = observedScope;
+        if (owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            if (path.equals("/activity") && isDetail(target)) {
+                navigate(target);
+                return;
+            }
+            if (path.equals("/chat") && target.matches("/chat/(?:thread/)?[0-9]+")) {
+                site(target);
+                return;
+            }
+            if (!path.equals("/settings")) return;
+            String args = "{\"title\":" + JSONObject.quote(title) + "}";
+            session.control("main", "revealSetting", args, JSON, "true"::equals)
+                .whenCompleteAsync((found, failure) -> {
+                    if (!current(ticket) || !owner.equals(observedScope)) return;
+                    if (failure != null || !Boolean.TRUE.equals(found)) { reload(); return; }
+                    site(null);
+                }, main);
+        }, main);
+    }
+
+    void site(String target) {
+        site(target, "Close to return to your reader");
+    }
+
+    private void site(String target, String detail) {
+        if (session == null || website) return;
+        invalidate();
+        long ticket = generation;
+        reader.message("Opening Substack…", false);
+        dirty = true;
+        CompletableFuture<Boolean> ready = target == null ? CompletableFuture.completedFuture(true)
+            : session.loadPath("main", target);
+        ready.whenCompleteAsync((ok, failure) -> {
+            if (!current(ticket)) return;
+            if (failure != null || !ok) { fail(ticket); return; }
+            visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent));
+            visit.whenCompleteAsync((opened, error) -> {
+                if (current(ticket) && (error != null || !opened)) read(true);
+            }, main);
+        }, main);
+    }
+
+    void switchAccount(int slot) {
+        invalidate();
+        switching = true;
+        int previous = this.slot;
+        CompletableFuture.supplyAsync(() -> {
+            SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
+            if (prefs.edit().putInt("slot", slot).commit()) return true;
+            prefs.edit().putInt("slot", previous).commit();
+            return false;
+        }, worker)
+            .whenCompleteAsync((ok, error) -> {
+                if (isDestroyed()) return;
+                if (error != null || !ok) { switching = false; disconnect(); }
+                else recreate();
+            }, main);
+    }
+
+    private void fail(long ticket) {
+        if (!current(ticket)) return;
+        rememberEditor();
+        invalidate();
+        reader.message("Could not read this page", true);
+    }
+
+    private void disconnect() {
+        if (isDestroyed() || disconnected || switching) return;
+        disconnected = true;
+        close();
+        root.removeAllViews();
+        root.addView(reader.screen);
+        reader.reconnect();
+    }
+
+    private void close() {
+        invalidate();
+        try { if (signals != null) signals.close(); } catch (IOException ignored) { }
+        signals = null;
+        if (session != null) session.close();
+        session = null;
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (switching) return;
+        out.putInt("slot", slot);
+        if (sensitive(path) || path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;
+        out.putString("route", path);
+        out.putStringArrayList("history", new java.util.ArrayList<>(history));
+        reader.savePosition(out);
+    }
+
+    private void showPauseWarning() {
+        pauseUnconfirmed = false;
+        android.widget.Toast.makeText(this, "Check playback on Substack. Pause was not confirmed.",
+            android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (reader != null && reader.refreshMetrics() && player != null) {
+            reader.refreshPlayerMetrics(player);
+        }
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        started = true;
+        if (quiet) soundNotice();
+        else if (pauseUnconfirmed) showPauseWarning();
+        read(false);
+    }
+    private SharedPreferences interruption(String owner) {
+        return getSharedPreferences("editor-interruption-" + owner, MODE_PRIVATE);
+    }
+
+    private void rememberEditor() {
+        // A stopped window can lose account proof before the activity receives onStop.
+        // Store only the editor kind. The draft itself remains in the owner's existing store.
+        if (!switching && !website && observedScope != null) {
+            boolean article = articleDraft != null && articleDraft.editing();
+            boolean note = draft != null && draft.editing();
+            boolean reply = reader.editingReply();
+            if (article || note || reply) interruption(observedScope).edit().putBoolean("reply", reply)
+                .putBoolean("article", article).putInt("articleIndex", article ? articleDraft.index : 0).putBoolean("note", note).apply();
+        }
+    }
+
+    @Override protected void onPause() {
+        rememberEditor();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // A brief interruption may have left the editor open.
+        if (observedScope != null && (reader.editingReply() || (articleDraft != null && articleDraft.editing()) ||
+                (draft != null && draft.editing()))) {
+            interruption(observedScope).edit().remove("article").remove("note").remove("reply").apply();
+        }
+    }
+
+    @Override protected void onStop() {
+        started = false;
+        if (restorePrompt != null) restorePrompt.dismiss();
+        interruptAudio();
+        invalidate();
+        super.onStop();
+    }
+    @Override protected void onDestroy() {
+        unregisterReceiver(unplugged);
+        close();
+        handler.removeCallbacksAndMessages(null);
+        reader.artwork.close();
+        worker.shutdown(); // Let queued draft writes finish after the activity closes.
+        super.onDestroy();
+    }
+}

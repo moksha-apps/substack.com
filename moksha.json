@@ -1,0 +1,49 @@
+{
+  "appletId": "substack.com",
+  "revision": "1",
+  "target": "java",
+  "entry": "MainActivity",
+  "origins": [
+    "https://substack.com"
+  ],
+  "contexts": [
+    {
+      "id": "main",
+      "startUrl": "https://substack.com/",
+      "lazy": false
+    }
+  ],
+  "routes": [
+    "home"
+  ],
+  "pageModule": "reader.js",
+  "capabilities": [
+    "diagnostics"
+  ],
+  "feeds": {
+    "reading": {
+      "context": "main",
+      "cache": "private",
+      "accountReader": "owner",
+      "fields": {
+        "value": "string"
+      }
+    }
+  },
+  "commands": {
+    "openComments": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "owner",
+      "evidenceReader": "commentsEvidence"
+    },
+    "prepareNote": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "owner",
+      "evidenceReader": "draftEvidence"
+    }
+  },
+  "services": [],
+  "classification": "memory"
+}

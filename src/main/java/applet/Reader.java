@@ -1,0 +1,1597 @@
+package applet;
+
+import android.app.AlertDialog;
+import android.content.SharedPreferences;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ClickableSpan;
+import android.text.style.StrikethroughSpan;
+import android.text.style.BackgroundColorSpan;
+import android.text.method.LinkMovementMethod;
+import android.os.Bundle;
+import android.text.style.StyleSpan;
+import android.text.style.TypefaceSpan;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import androidx.activity.EdgeToEdge;
+import androidx.activity.SystemBarStyle;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import computer.nirvana.moksha.runtime.DebugControls;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+final class Reader {
+    private static final String[] THEMES = {"Light", "Dark", "moksha-light-theme"};
+    private static final String[] SECTIONS = {"Subscriptions", "Saved", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
+    private static final String[] PATHS = {"/inbox", "/inbox/saved", "/inbox/podcasts", "/explore", "/chat", "/activity", "/settings"};
+    final Artwork artwork = new Artwork();
+    private final MainActivity app;
+    private final SharedPreferences prefs;
+    final LinearLayout screen;
+    private final LinearLayout header, footer;
+    private final FrameLayout content;
+    private final HorizontalScrollView filters;
+    private String destination = "/";
+    private static final String[] PODCAST_NAMES = {"For You", "Latest", "Saved", "History"};
+    private static final String[] PODCAST_ROUTES = {"/inbox/podcasts", "/inbox/podcasts/latest",
+        "/inbox/podcasts/saved", "/inbox/podcasts/history"};
+    private static final String[] INBOX_NAMES = {"All", "Listen", "Paid", "Saved", "History"};
+    private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
+    private final int slot;
+    private int ink, muted, surface, size;
+    private int density, widthDp, heightDp;
+    private float fontScale;
+    private String lastMessage;
+    private boolean lastRetry;
+    int accent;
+    int paper;
+    private boolean article, note, confirmed;
+    private JSONObject page;
+    private ListView list;
+    private AlertDialog discussion, contents;
+    private Runnable flushReply;
+    private BaseAdapter commentAdapter;
+    private TextView commentStatus;
+    private BaseAdapter adapter;
+    private Button more;
+    private final ProgressBar progress;
+    private int pendingPosition, pendingOffset;
+    private boolean scrolling;
+    private int position, offset;
+    // Keep a bounded in-memory history. Never put story text or targets into saved state.
+    private static final class Anchor {
+        final int index, top, occurrence;
+        final String target;
+        Anchor(int index, int top, String target, int occurrence) {
+            this.index = index;
+            this.top = top;
+            this.target = target;
+            this.occurrence = occurrence;
+        }
+    }
+    private String anchorOwner;
+    private final java.util.LinkedHashMap<String, Anchor> anchors = new java.util.LinkedHashMap<>();
+
+    void verifyOwner(String owner) {
+        if (anchorOwner != null && !anchorOwner.equals(owner)) {
+            anchors.clear();
+            position = offset = articlePosition = articleOffset = 0;
+            listPath = "";
+        }
+        anchorOwner = owner;
+    }
+
+    private String targetAt(int row) {
+        JSONObject block = page.optJSONArray("rows").optJSONObject(row);
+        if (block == null) return "";
+        String target = block.optString("target");
+        if (!target.isEmpty()) return target;
+        if (!article) return "";
+        // The same paragraph can move when the media strip arrives late.
+        return block.optString("kind") + ":" + block.optString("text").hashCode();
+    }
+
+    private void rememberAnchor() {
+        if (page == null || list == null || list.getChildCount() == 0 || pendingPosition >= 0) return;
+        int index = list.getFirstVisiblePosition();
+        int row = index - list.getHeaderViewsCount();
+        String target = targetAt(row);
+        int occurrence = 0;
+        if (!target.isEmpty()) {
+            for (int i = 0; i < row; i++) if (target.equals(targetAt(i))) occurrence++;
+        }
+        String key = page.optString("path");
+        anchors.remove(key);
+        anchors.put(key, new Anchor(index, list.getChildAt(0).getTop(), target, occurrence));
+        if (anchors.size() > 25) anchors.remove(anchors.keySet().iterator().next());
+    }
+
+    private void resolveAnchor(String path) {
+        Anchor anchor = anchors.get(path);
+        if (anchor == null) return;
+        pendingPosition = anchor.index;
+        pendingOffset = anchor.top;
+        if (anchor.target.isEmpty()) return;
+        int occurrence = 0;
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (anchor.target.equals(targetAt(i)) && occurrence++ == anchor.occurrence) {
+                pendingPosition = i + list.getHeaderViewsCount();
+                return;
+            }
+        }
+    }
+    private String listPath = "";
+    private int articlePosition, articleOffset;
+    private int spacing;
+    private static final float[] LEADING = {1.15f, 1.32f, 1.5f};
+    private static final String[] SPACING = {"Compact", "Regular", "Relaxed"};
+
+    void savePosition(Bundle out) {
+        capturePosition();
+        out.putInt("position", position);
+        out.putInt("offset", offset);
+        out.putInt("articlePosition", articlePosition);
+        out.putInt("articleOffset", articleOffset);
+    }
+
+    void restorePosition(Bundle saved, String parent) {
+        position = saved.getInt("position");
+        offset = saved.getInt("offset");
+        articlePosition = saved.getInt("articlePosition");
+        articleOffset = saved.getInt("articleOffset");
+        listPath = parent;
+    }
+
+    void destination(String path) {
+        if (!destination.equals(path)) {
+            articlePosition = articleOffset = 0;
+            pendingPosition = -1;
+        }
+        destination = path;
+        article = MainActivity.isDetail(path);
+        note = article && path.contains("/note/");
+        if (!article) { articlePosition = 0; articleOffset = 0; }
+    }
+
+    Reader(MainActivity activity, SharedPreferences settings) {
+        app = activity;
+        widthDp = app.getResources().getConfiguration().screenWidthDp;
+        heightDp = app.getResources().getConfiguration().screenHeightDp;
+        density = app.getResources().getConfiguration().densityDpi;
+        fontScale = app.getResources().getConfiguration().fontScale;
+        prefs = settings;
+        slot = prefs.getInt("slot", 1);
+        size = prefs.getInt("size", 19);
+        spacing = prefs.getInt("spacing", 1);
+        screen = column();
+        header = bar();
+        content = new FrameLayout(app);
+        footer = bar();
+        filters = new HorizontalScrollView(app);
+        filters.setHorizontalScrollBarEnabled(false);
+        screen.addView(header, -1, -2);
+        progress = new ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        screen.addView(progress, -1, dp(2));
+        screen.addView(filters, -1, -2);
+        screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
+        screen.addView(footer, -1, -2);
+        footer.setElevation(dp(5));
+        ViewCompat.setOnApplyWindowInsetsListener(screen, (view, insets) -> {
+            var edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            return insets;
+        });
+        palette(prefs.getString("theme", THEMES[0]));
+        message("Opening Substack…", false);
+    }
+
+    // Keep dialogs open across rotations and resize their content in place.
+    boolean refreshMetrics() {
+        var config = app.getResources().getConfiguration();
+        if (density == config.densityDpi && fontScale == config.fontScale &&
+                widthDp == config.screenWidthDp && heightDp == config.screenHeightDp) return false;
+        widthDp = config.screenWidthDp;
+        heightDp = config.screenHeightDp;
+        if (discussion != null && discussion.isShowing()) {
+            ListView comments = discussion.findViewById(android.R.id.list);
+            if (comments != null) {
+                comments.getLayoutParams().height = app.getResources().getDisplayMetrics().heightPixels / 2;
+                comments.requestLayout();
+                if (commentAdapter != null) commentAdapter.notifyDataSetChanged();
+            }
+        }
+        density = config.densityDpi;
+        fontScale = config.fontScale;
+        for (LinearLayout row : new LinearLayout[]{header, footer}) {
+            row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        }
+        var params = progress.getLayoutParams();
+        params.height = dp(2);
+        progress.setLayoutParams(params);
+        if (page != null && (discussion != null || (contents != null && contents.isShowing()))) {
+            if (adapter != null) adapter.notifyDataSetChanged();
+        } else if (page != null) show(page);
+        else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
+        else reconnect();
+        ViewCompat.requestApplyInsets(screen);
+        return true;
+    }
+
+    void refreshPlayerMetrics(LinearLayout strip) {
+        strip.getChildAt(0).setMinimumHeight(dp(48));
+        ((Position) strip.getChildAt(0)).clock.setTextSize(13);
+        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
+        for (int i = 0; i < controls.getChildCount(); i++) {
+            TextView child = (TextView) controls.getChildAt(i);
+            if (child instanceof Button) child.setMinimumHeight(dp(48));
+            child.setTextSize(child instanceof Button ? 15 : 13);
+        }
+        ViewCompat.requestApplyInsets(strip);
+    }
+
+    private void palette(String name) {
+        boolean dark = name.equals(THEMES[1]), warm = name.equals(THEMES[2]);
+        paper = dark ? 0xff141414 : warm ? 0xfffbf7ef : Color.WHITE;
+        surface = dark ? 0xff2d2927 : warm ? 0xffffe3a3 : 0xfff4f2ef;
+        ink = dark ? 0xfff6f3ed : warm ? 0xff481c15 : 0xff202020;
+        muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
+        accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
+        screen.setBackgroundColor(paper);
+        int separator = Color.argb(52,Color.red(ink),Color.green(ink),Color.blue(ink));
+        android.graphics.drawable.LayerDrawable nav = new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{shape(paper,0),shape(separator,0)});
+        nav.setLayerHeight(1,dp(1));
+        nav.setLayerGravity(1,Gravity.TOP | Gravity.FILL_HORIZONTAL);
+        footer.setBackground(nav);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
+        var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
+        EdgeToEdge.enable(app, bars, bars);
+    }
+
+    private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
+    private LinearLayout column() {
+        LinearLayout group = new LinearLayout(app);
+        group.setOrientation(LinearLayout.VERTICAL);
+        return group;
+    }
+    private LinearLayout bar() {
+        LinearLayout row = new LinearLayout(app);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        return row;
+    }
+    private TextView text(CharSequence value, int sp, int color, Typeface face) {
+        TextView label = new TextView(app);
+        label.setText(value);
+        label.setTextSize(sp);
+        label.setTextColor(color);
+        label.setTypeface(face);
+        label.setIncludeFontPadding(false);
+        return label;
+    }
+    View localPreview(String title, String subtitle, String body) {
+        android.widget.ScrollView scroll = new android.widget.ScrollView(app);
+        scroll.setBackgroundColor(paper);
+        LinearLayout copy = column();
+        copy.setPadding(dp(21), dp(20), dp(21), dp(28));
+        TextView heading = text(title.isEmpty() ? "Untitled" : title, size + 10, ink, Typeface.SERIF);
+        heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        ViewCompat.setAccessibilityHeading(heading, true);
+        copy.addView(heading);
+        if (!subtitle.isEmpty()) {
+            TextView deck = text(subtitle, size, muted, Typeface.DEFAULT);
+            deck.setPadding(0, dp(8), 0, 0);
+            copy.addView(deck);
+        }
+        TextView articleText = text(body, size, ink, Typeface.SERIF);
+        articleText.setLineSpacing(0, LEADING[spacing]);
+        articleText.setPadding(0, dp(20), 0, 0);
+        copy.addView(articleText);
+        scroll.addView(copy);
+        return scroll;
+    }
+
+    private Button button(String title, Runnable action) {
+        Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
+        b.setText(title);
+        b.setTextColor(accent);
+        b.setTextSize(15);
+        b.setAllCaps(false);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(dp(48));
+        b.setPadding(dp(10), dp(8), dp(10), dp(8));
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+    private void selection(Button tab, boolean active) {
+        tab.setSelected(active);
+        if (!active) return;
+        tab.setTypeface(Typeface.DEFAULT_BOLD);
+        tab.setTextColor(ink);
+        GradientDrawable background = new GradientDrawable();
+        background.setCornerRadius(dp(15));
+        background.setColor(surface);
+        tab.setBackground(background);
+    }
+
+    private void filterBar() {
+        filters.removeAllViews();
+        if (MainActivity.isProfile(destination)) {
+            filters.setVisibility(View.VISIBLE);
+            LinearLayout tabs = bar();
+            filters.addView(tabs);
+            String base = "/" + destination.split("/")[1];
+            for (String label : new String[]{"Activity", "Posts", "Reads", "Replies", "Likes"}) {
+                String route = label.equals("Activity") ? base : base + "/" + label.toLowerCase(java.util.Locale.ROOT);
+                Button tab = button(label, () -> { if (!destination.equals(route)) app.navigate(route); });
+                selection(tab, destination.equals(route));
+                tabs.addView(tab);
+                if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
+            }
+            tabs.addView(button("Full profile", () -> app.site(destination)));
+            return;
+        }
+        boolean search = destination.startsWith("/search/");
+        boolean podcasts = java.util.Arrays.asList(PODCAST_ROUTES).contains(destination);
+        if (!search && !podcasts && !java.util.Arrays.asList(INBOX_ROUTES).contains(destination)) {
+            filters.setVisibility(View.GONE);
+            return;
+        }
+        filters.setVisibility(View.VISIBLE);
+        LinearLayout strip = bar();
+        filters.addView(strip);
+        String query = destination.split("[?]", 2)[0];
+        String[] labels = search ? new String[]{"Top", "Posts", "Publications", "People", "Podcasts"} : podcasts ? PODCAST_NAMES : INBOX_NAMES;
+        String[] routes = search ? new String[]{query, query + "?searching=all_posts", query + "?searching=publication",
+            query + "?searching=profile", query + "?searching=podcast"} : podcasts ? PODCAST_ROUTES : INBOX_ROUTES;
+        for (int i = 0; i < labels.length; i++) {
+            String route = routes[i];
+            Button tab = button(labels[i], () -> {
+                if (!destination.equals(route)) app.navigate(route);
+            });
+            strip.addView(tab);
+            selection(tab, destination.equals(route));
+            if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
+        }
+    }
+
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(radius));
+        return bg;
+    }
+
+    private ImageButton icon(String name, int color, Runnable tap) {
+        ImageButton key = new ImageButton(app, null, android.R.attr.borderlessButtonStyle);
+        key.setContentDescription(name);
+        key.setImageDrawable(new Glyph(name, color, dp(24)));
+        key.setMinimumWidth(dp(48));
+        key.setMinimumHeight(dp(48));
+        key.setPadding(dp(12),dp(12),dp(12),dp(12));
+        key.setOnClickListener(view -> tap.run());
+        return key;
+    }
+
+    private String sectionName() {
+        if (destination.startsWith("/search/")) return "Search";
+        if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
+        if (destination.startsWith("/inbox")) return "Inbox";
+        if (MainActivity.isProfile(destination)) return destination.split("/")[1];
+        for (int i=0; i<PATHS.length; i++) if (PATHS[i].equals(destination)) return SECTIONS[i];
+        return "Substack";
+    }
+
+    private void bars() {
+        filterBar();
+        header.removeAllViews();
+        footer.removeAllViews();
+        boolean back = article || MainActivity.isProfile(destination) || MainActivity.isPodcastList(destination);
+        if (back) header.addView(icon("Back", ink, app::back));
+        if (destination.equals("/")) {
+            ImageView mark = new ImageView(app);
+            mark.setImageDrawable(new Glyph("brand", 0xffff6719, dp(24)));
+            mark.setPadding(dp(6),0,0,0);
+            header.addView(mark,dp(34),dp(48));
+        }
+        TextView title = text(article ? "" : sectionName(), 24, ink, Typeface.DEFAULT_BOLD);
+        title.setLetterSpacing(-.035f);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        title.setPadding(dp(5), 0, 0, 0);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (article && !note && page != null) header.addView(icon("Comments", ink, this::comments));
+        if (article) {
+            Button type = button("Aa", this::appearance);
+            type.setContentDescription("Reading & appearance");
+            type.setTextColor(ink);
+            type.setTextSize(19);
+            type.setMinimumWidth(dp(48));
+            header.addView(type);
+        } else header.addView(icon("Search", ink, this::search));
+        header.addView(icon("Menu", ink, this::menu));
+        footer.setVisibility(article ? View.GONE : View.VISIBLE);
+        progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
+        if (article) return;
+        String[] names = {"Home", "Inbox", "Note", "Chat", "Activity"};
+        String[] paths = {"/", "/inbox", "", "/chat", "/activity"};
+        for (int i = 0; i < names.length; i++) {
+            String route = paths[i];
+            if (route.isEmpty()) {
+                if (page == null) continue;
+                ImageButton write = icon("Note", Color.WHITE, app::writeNote);
+                write.setBackground(new android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(0x33000000), new android.graphics.drawable.InsetDrawable(shape(0xffe95008,24),dp(4)), null));
+                footer.addView(write, dp(48), dp(48));
+                continue;
+            }
+            boolean active = route.equals(destination) || route.equals("/inbox") && destination.startsWith("/inbox/");
+            Button tab = button(names[i], () -> openSection(route));
+            tab.setSelected(active);
+            tab.setTextColor(active ? ink : muted);
+            tab.setTextSize(12);
+            tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
+            tab.setCompoundDrawablePadding(dp(3));
+            tab.setPadding(0,dp(5),0,dp(3));
+            footer.addView(tab, new LinearLayout.LayoutParams(0,-2,1));
+        }
+    }
+
+    // Dialogs own separate windows, even when the activity already protects its content.
+    private AlertDialog.Builder readerDialog() {
+        return new AlertDialog.Builder(app) {
+            @Override public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                return dialog;
+            }
+        };
+    }
+
+    void confirmReadLink(String route) {
+        String original = destination;
+        if (page == null) return;
+        contents = readerDialog().setTitle("Open this link on Substack?")
+            .setMessage("Substack may mark items read when this page loads.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open", (dialog, which) -> {
+                if (page != null && original.equals(destination)) app.site(route);
+            }).show();
+    }
+
+    void openSection(String route) {
+        if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
+        String original = destination;
+        contents = readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
+            .setMessage("Substack may mark items read when this page loads.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open", (dialog, which) -> {
+                if (original.equals(destination)) app.openConfirmed(route);
+            }).show();
+    }
+
+    private void capturePosition() {
+        rememberAnchor();
+        if (list == null || list.getChildCount() == 0) return;
+        if (article) {
+            articlePosition = list.getFirstVisiblePosition();
+            articleOffset = list.getChildAt(0).getTop();
+        } else {
+            position = list.getFirstVisiblePosition();
+            offset = list.getChildAt(0).getTop();
+        }
+    }
+
+    void clear() {
+        capturePosition();
+        if (flushReply != null) flushReply.run();
+        flushReply = null;
+        if (contents != null) contents.dismiss();
+        contents = null;
+        searchPhrase = "";
+        matchRow = matchOffset = -1;
+        if (discussion != null) discussion.dismiss();
+        discussion = null;
+        commentAdapter = null;
+        commentStatus = null;
+        if (list != null) list.setAdapter(null);
+        list = null;
+        scrolling = false;
+        adapter = null;
+        more = null;
+        page = null;
+        confirmed = false;
+        content.removeAllViews();
+    }
+
+    boolean hasRows() { return page != null || confirmed; }
+
+    boolean waitingForFirstPage() { return "Opening Substack…".equals(lastMessage); }
+
+    void message(String status, boolean retry) {
+        message(status, retry, false);
+    }
+
+    void message(String status, boolean retry, boolean verified) {
+        clear();
+        lastMessage = status;
+        lastRetry = retry;
+        confirmed = verified;
+        bars();
+        LinearLayout box = column();
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(26), dp(16), dp(26), dp(16));
+        if (!retry) {
+            ProgressBar spinner = new ProgressBar(app);
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+            box.addView(spinner,dp(30),dp(30));
+        } else if (!verified) box.addView(text("Profile " + slot, 14, muted, Typeface.DEFAULT_BOLD));
+        TextView prompt = text(status, retry ? 23 : 18, ink, retry ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        prompt.setPadding(0, dp(12), 0, dp(20));
+        box.addView(prompt);
+        Button login = button("Sign in on Substack", () -> app.site("/sign-in"));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(accent);
+        shape.setCornerRadius(dp(14));
+        login.setBackground(shape);
+        login.setTextColor(paper);
+        if (!confirmed && retry) box.addView(login);
+        if (retry) box.addView(button("Open website", () -> app.site(null)));
+        if (retry) box.addView(button("Reload", () -> {
+            if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
+        }));
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.addView(box);
+        content.addView(scroll);
+    }
+
+    void reconnect() {
+        clear();
+        lastMessage = null;
+        content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+    }
+
+    void expansion(boolean pending) {
+        if (more == null) return;
+        more.setEnabled(!pending);
+        more.setText(pending ? "Loading more…" : "Retry loading more");
+    }
+
+    private String continuation(JSONObject data) {
+        if (data.optBoolean("truncated")) return "Shortened for this view · Continue on Substack";
+        if (data.optBoolean("more")) return "Show more";
+        return data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack";
+    }
+
+    void show(JSONObject data) {
+        JSONArray rows = data.optJSONArray("rows");
+        if (rows == null || rows.length() == 0) {
+            String empty = data.optString("empty");
+            if (empty.isEmpty() && !hasRows()) return;
+            message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
+            return;
+        }
+        String path = data.optString("path");
+        boolean same = page != null && path.equals(page.optString("path"));
+        if (same && data != page) {
+            if (matchRow >= 0) relocateMatch(page.optJSONArray("rows"), rows);
+            boolean restore = !scrolling && list.getChildCount() > 0;
+            if (restore) rememberAnchor();
+            page = data;
+            if (restore) resolveAnchor(path);
+            more.setEnabled(true);
+            more.setText(continuation(data));
+            app.restoreExpansion();
+            adapter.notifyDataSetChanged();
+            if (commentAdapter != null) updateComments();
+            restoreListPosition();
+            return;
+        }
+        int first = same ? list.getFirstVisiblePosition() : 0;
+        int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
+        // Preserve Find only on a redraw of this very page. Account loss calls clear directly.
+        String phrase = same ? searchPhrase : "";
+        int row = matchRow, offsetInRow = matchOffset;
+        clear();
+        if (!phrase.isEmpty()) {
+            searchPhrase = phrase;
+            matchRow = row;
+            matchOffset = offsetInRow;
+        }
+        page = data;
+        lastMessage = null;
+        article = MainActivity.isDetail(path);
+        note = article && path.contains("/note/");
+        if (article && !same) { first = articlePosition; top = articleOffset; }
+        if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
+        if (!article) listPath = path;
+        bars();
+        list = new ListView(app);
+        list.setItemsCanFocus(true);
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Color.argb(40,Color.red(ink),Color.green(ink),Color.blue(ink))));
+        list.setDividerHeight(article ? 0 : dp(1));
+        list.setVerticalScrollBarEnabled(false);
+        list.setCacheColorHint(Color.TRANSPARENT);
+        if (path.startsWith("/search/")) {
+            String query = Uri.decode(path.split("[?]",2)[0].substring("/search/".length()));
+            TextView section = text(query, 20, ink, Typeface.DEFAULT_BOLD);
+            section.setMaxLines(2);
+            section.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ViewCompat.setAccessibilityHeading(section,true);
+            section.setPadding(dp(20), dp(8), dp(20), dp(8));
+            list.addHeaderView(section, null, false);
+        }
+        more = button(continuation(data), () -> {
+            if (page == null) return;
+            if (page.optBoolean("more")) app.showMore();
+            else app.site(null);
+        });
+        if (article) {
+            more.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            more.setPadding(dp(20),dp(10),dp(20),dp(18));
+        }
+        app.restoreExpansion();
+        if (!article) more.setPadding(dp(12),dp(10),dp(12),dp(26));
+        list.addFooterView(more, null, false);
+        adapter = new BaseAdapter() {
+            private JSONArray rows() { return page.optJSONArray("rows"); }
+            public int getCount() { return rows().length(); }
+            public Object getItem(int index) { return rows().optJSONObject(index); }
+            public long getItemId(int index) { return index; }
+            public View getView(int index, View convert, ViewGroup parent) {
+                JSONObject row = rows().optJSONObject(index);
+                return article ? paragraph(row, convert, index) : card(row, convert);
+            }
+        };
+        list.setAdapter(adapter);
+        content.addView(list);
+        pendingPosition = first;
+        pendingOffset = top;
+        resolveAnchor(path);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            public void onScrollStateChanged(AbsListView view, int state) {
+                if (view != list) return;
+                scrolling = state != SCROLL_STATE_IDLE;
+                if (state == SCROLL_STATE_TOUCH_SCROLL) pendingPosition = -1;
+            }
+            public void onScroll(AbsListView view, int first, int visible, int total) {
+                if (view != list || !article || note || visible == 0) return;
+                View firstChild = view.getChildAt(0);
+                float fraction = firstChild == null ? 0 : -firstChild.getTop() / (float) Math.max(1, firstChild.getHeight());
+                boolean scrollable = view.canScrollVertically(-1) || view.canScrollVertically(1);
+                progress.setVisibility(scrollable ? View.VISIBLE : View.INVISIBLE);
+                progress.setProgress(view.canScrollVertically(1)
+                    ? Math.min(999, Math.round(1000 * (first + fraction) / Math.max(1, total - 1))) : 1000);
+            }
+        });
+        restoreListPosition();
+    }
+
+    private void restoreListPosition() {
+        if (pendingPosition < 0) return;
+        if (pendingPosition > adapter.getCount()) {
+            pendingPosition = -1;
+            return;
+        }
+        list.setSelectionFromTop(pendingPosition, pendingOffset);
+        pendingPosition = -1;
+    }
+
+    private View card(JSONObject row, View convert) {
+        LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
+        box.removeAllViews();
+        box.setAccessibilityDelegate(null);
+        box.setFocusable(true);
+        android.util.TypedValue focus = new android.util.TypedValue();
+        if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
+            box.setBackgroundResource(focus.resourceId);
+        box.setPadding(dp(20), dp(10), dp(20), dp(12));
+        if ("accountLink".equals(row.optString("kind"))) {
+            TextView subject = text(row.optString("title"), 17, ink, Typeface.DEFAULT_BOLD);
+            subject.setLineSpacing(0,1.1f);
+            subject.setPadding(0, dp(6), 0, dp(6));
+            box.addView(subject);
+            String target = row.optString("target");
+            String route = destination;
+            boolean articleLink = route.equals("/activity") && MainActivity.isDetail(target);
+            box.addView(text(articleLink ? "Open in reader" : "Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
+            box.setOnClickListener(v -> {
+                if (!route.equals(destination) || page == null) return;
+                contents = readerDialog().setTitle(articleLink ? "Open in reader?" : "Continue on Substack?")
+                    .setMessage(route.equals("/settings") ? "Review this section on the website. Changes require your action."
+                        : "Opening this item may mark it read. Nothing will be sent automatically.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Continue", (dialog, which) -> {
+                        if (!route.equals(destination) || page == null) return;
+                        JSONArray rows = page.optJSONArray("rows");
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONObject live = rows.optJSONObject(i);
+                            if (target.equals(live.optString("target")) && row.optString("title").equals(live.optString("title"))) {
+                                app.openAccountLink(target, row.optString("title"));
+                                return;
+                            }
+                        }
+                    }).show();
+            });
+            return box;
+        }
+        if ("directory".equals(row.optString("kind"))) {
+            LinearLayout heading = bar();
+            heading.setPadding(0,dp(5),0,dp(5));
+            String title = row.optString("title");
+            if (!title.isBlank()) {
+                TextView badge = text(title.substring(0,title.offsetByCodePoints(0,1)),20,accent,Typeface.SERIF);
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackground(shape(surface,"profile".equals(row.optString("category")) ? 24 : 9));
+                badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                heading.addView(badge,dp(46),dp(46));
+            }
+            TextView headingText = text(title,19,ink,Typeface.DEFAULT_BOLD);
+            headingText.setPadding(dp(12),0,0,0);
+            heading.addView(headingText,new LinearLayout.LayoutParams(0,-2,1));
+            box.addView(heading);
+            String summary = row.optString("text");
+            if (!summary.isEmpty()) {
+                TextView description = text(summary, 16, muted, Typeface.DEFAULT);
+                description.setLineSpacing(0, 1.18f);
+                description.setPadding(0, dp(6), 0, dp(8));
+                box.addView(description);
+            }
+            String label = "Open " + row.optString("category");
+            if (row.optBoolean("external")) label += " · separate session";
+            box.addView(text(label, 14, accent, Typeface.DEFAULT_BOLD));
+            box.setOnClickListener(v -> {
+                String target = row.optString("target");
+                if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
+                else if (MainActivity.isPodcastList(target)) app.navigate(target);
+                else app.link(target);
+            });
+            return box;
+        }
+        boolean publication = "publication".equals(row.optString("kind"));
+        boolean post = publication || "post".equals(row.optString("kind"));
+        boolean reply = "reply".equals(row.optString("kind"));
+        boolean episode = "episode".equals(row.optString("kind"));
+        String author = row.optString("author");
+        if (!author.isBlank()) {
+            LinearLayout byline = bar();
+            byline.setPadding(0,0,0,0);
+            byline.addView(identity(row),new LinearLayout.LayoutParams(0,-2,1));
+            if (!post && !episode && !reply) {
+                ImageView discussion = new ImageView(app);
+                discussion.setImageDrawable(new Glyph("Comments",muted,dp(18)));
+                discussion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams cue = new LinearLayout.LayoutParams(dp(20),dp(24));
+                cue.setMarginStart(dp(10));
+                byline.addView(discussion,cue);
+            }
+            box.addView(byline);
+        }
+        String[] parts = row.optString("text").split("\\n+", 2);
+        if (post || episode) {
+            LinearLayout lead = bar();
+            lead.setPadding(0,dp(6),0,dp(8));
+            LinearLayout words = column();
+            TextView title = text(parts[0], 22, ink, Typeface.create(Typeface.SERIF, Typeface.BOLD));
+            title.setMaxLines(4);
+            title.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            words.addView(title);
+            if (parts.length > 1) {
+                TextView deck = text(parts[1], 15, muted, Typeface.DEFAULT);
+                deck.setMaxLines(2);
+                deck.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                deck.setPadding(0,dp(5),0,0);
+                words.addView(deck);
+            }
+            lead.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+            if (!row.optString("src").isEmpty()) {
+                ImageView art = picture(row, 10, dp(90));
+                art.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                LinearLayout.LayoutParams thumbnail = new LinearLayout.LayoutParams(dp(90),dp(90));
+                thumbnail.setMarginStart(dp(14));
+                lead.addView(art,thumbnail);
+            }
+            box.addView(lead);
+        } else {
+            TextView body = text(row.optString("text"), reply ? size : 17, ink, Typeface.DEFAULT);
+            body.setLineSpacing(0, reply ? LEADING[spacing] : 1.16f);
+            body.setPadding(0,dp(5),0,dp(12));
+            box.addView(body);
+            addArtwork(box,row);
+        }
+        String action = publication ? "Open publication · separate session" : post ? "Read article" :
+            episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion";
+        if (publication || reply || episode) box.addView(text(action,14,accent,Typeface.DEFAULT_BOLD));
+        else {
+            box.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+                @Override public void onInitializeAccessibilityNodeInfo(View view, android.view.accessibility.AccessibilityNodeInfo info) {
+                    super.onInitializeAccessibilityNodeInfo(view,info);
+                    info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, action));
+                }
+            });
+        }
+        box.setOnClickListener(v -> {
+            String target = row.optString("target");
+            if (publication) app.link(target);
+            else if (episode || post || "note".equals(row.optString("kind"))) app.navigate(target); else app.site(target);
+        });
+        return box;
+    }
+
+    private View identity(JSONObject row) {
+        String author = row.optString("author");
+        LinearLayout team = bar();
+        team.setPadding(0,0,0,0);
+        team.setMinimumHeight(dp(48));
+        String avatar = row.optString("avatar");
+        View face;
+        if (!avatar.isBlank()) {
+            ImageView photo = new ImageView(app);
+            photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            artwork.bind(photo, avatar, dp(40));
+            face = photo;
+        } else {
+            String initial = author.isBlank() ? "•" : author.substring(0,author.offsetByCodePoints(0,1));
+            TextView badge = text(initial,17,accent,Typeface.create(Typeface.SERIF,Typeface.BOLD));
+            badge.setGravity(Gravity.CENTER);
+            face = badge;
+        }
+        face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        face.setBackground(shape(surface,20));
+        face.setClipToOutline(true);
+        team.addView(face,dp(36),dp(36));
+        TextView label = text(author,15,ink,Typeface.DEFAULT_BOLD);
+        label.setPadding(dp(10),0,dp(8),0);
+        team.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        String time = row.optString("when");
+        if (!time.isBlank()) {
+            TextView age = text(time,13,muted,Typeface.DEFAULT);
+            age.setMaxWidth(dp(92));
+            age.setMaxLines(2);
+            age.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            team.addView(age);
+        }
+        String path = row.optString("profile");
+        if (MainActivity.isProfile(path) || path.matches("/profile/[0-9]+-[a-zA-Z0-9_-]+")) {
+            boolean local = MainActivity.isProfile(path);
+            team.setContentDescription((local ? "View profile · " : "View profile on Substack · ") + author + (time.isEmpty() ? "" : " · " + time));
+            team.setFocusable(true);
+            team.setOnClickListener(v -> { if (local) app.navigate(path); else app.site(path); });
+        }
+        return team;
+    }
+
+    private ImageView picture(JSONObject row, int radius, int edge) {
+        ImageView view = new ImageView(app);
+        view.setBackground(shape(surface,radius));
+        view.setClipToOutline(true);
+        view.setContentDescription(row.optString("alt"));
+        artwork.bind(view,row.optString("src"),edge);
+        return view;
+    }
+
+    private void addArtwork(LinearLayout box, JSONObject row) {
+        String url = row.optString("src");
+        if (url.isEmpty()) return;
+        ImageView view = picture(row, article ? 3 : 12, 1280);
+        view.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        double ratio = Math.max(0.35, Math.min(1.4, row.optDouble("ratio", 0.58)));
+        int width = Math.max(dp(160), screen.getWidth() - dp(40));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
+        params.bottomMargin = dp(10);
+        box.addView(view, params);
+
+    }
+
+    private View profile(JSONObject row) {
+        String name = row.optString("author", "View Note");
+        String path = row.optString("profile");
+        Button open = button(name, () -> {
+            if (MainActivity.isProfile(path)) app.navigate(path);
+            else app.site(path.isEmpty() ? null : path);
+        });
+        open.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        open.setPadding(dp(2), 0, dp(2), 0);
+        open.setContentDescription(path.isEmpty() ? name : "View profile · " + name);
+        return open;
+    }
+
+    private View paragraph(JSONObject row, View convert, int index) {
+        String kind = row.optString("kind");
+        String value = row.optString("text");
+        if (kind.equals("player")) return button("Open " + value.toLowerCase(java.util.Locale.ROOT), app::playMedia);
+        if (kind.equals("reply")) return card(row, convert);
+        if (kind.equals("byline") || kind.equals("actions")) {
+            LinearLayout box = column();
+            box.setPadding(dp(20), 0, dp(20), dp(6));
+            if (kind.equals("byline")) box.addView(row.optString("author").isBlank() ? profile(row) : identity(row));
+            else box.addView(button("Reply, like or restack on Substack", () -> app.site(null)));
+            return box;
+        }
+        if (kind.equals("hr")) {
+            LinearLayout rule = column();
+            rule.setPadding(dp(70), dp(18), dp(70), dp(18));
+            View line = new View(app);
+            line.setBackgroundColor(muted);
+            rule.addView(line, -1, dp(1));
+            return rule;
+        }
+        if (kind.equals("deck")) {
+            TextView subtitle = text(value,Math.max(16,size - 1),muted,Typeface.DEFAULT);
+            subtitle.setPadding(dp(21),0,dp(21),dp(12));
+            subtitle.setLineSpacing(0,1.16f);
+            return subtitle;
+        }
+        if (kind.equals("lead")) {
+            LinearLayout hero = column();
+            hero.setPadding(dp(20),dp(10),dp(20),0);
+            addArtwork(hero,row);
+            hero.setContentDescription(row.optString("alt") + " · View original on Substack");
+            hero.setOnClickListener(v -> app.site(null));
+            return hero;
+        }
+        if (kind.equals("embed")) {
+            LinearLayout media = column();
+            media.setPadding(dp(20), dp(8), dp(20), dp(8));
+            addArtwork(media, row);
+            media.addView(button(value, () -> app.site(null)));
+            return media;
+        }
+        boolean heading = kind.equals("title") || kind.equals("heading");
+        TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
+        label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
+        label.setTypeface(note ? Typeface.DEFAULT : Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
+        label.setTextColor(kind.equals("blockquote") ? muted : ink);
+        label.setLineSpacing(0, heading ? 1.1f : LEADING[spacing]);
+        boolean caption = kind.equals("figcaption");
+        boolean code = kind.equals("pre");
+        label.setGravity(caption ? Gravity.CENTER_HORIZONTAL : Gravity.START);
+        label.setBackgroundColor(code ? surface : Color.TRANSPARENT);
+        ViewCompat.setAccessibilityHeading(label, heading);
+        if (code || caption) {
+            label.setTypeface(code ? Typeface.MONOSPACE : Typeface.DEFAULT);
+            label.setTextSize(Math.max(14, size - 3));
+            if (caption) label.setTextColor(muted);
+        }
+        int x = dp(kind.equals("blockquote") ? 36 : 21);
+        int gap = Math.max(dp(8), Math.round(label.getTextSize() * .4f));
+        label.setPadding(x, heading ? dp(kind.equals("title") ? 24 : 18) : gap, x, gap);
+        label.setLetterSpacing(heading ? -.025f : 0f);
+        label.setTextIsSelectable(true);
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            label.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+        }
+        label.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+        JSONArray rich = row.optJSONArray("rich");
+        boolean links = false;
+        boolean highlight = index == matchRow && matchOffset >= 0 && !searchPhrase.isEmpty() &&
+            searchable(value).regionMatches(true, matchOffset, searchPhrase, 0, searchPhrase.length());
+        if (!highlight && (rich == null || rich.length() == 0)) {
+            label.setMovementMethod(android.text.method.ArrowKeyMovementMethod.getInstance());
+            label.setText(value);
+            return label;
+        }
+        SpannableString styled = new SpannableString(value);
+        for (int i = 0; rich != null && i < rich.length(); i++) {
+            JSONArray span = rich.optJSONArray(i);
+            int start = span.optInt(1, -1), end = span.optInt(2, -1);
+            if (start < 0 || end > value.length() || end <= start) continue;
+            if ("A".equals(span.optString(0))) links = true;
+            Object style = switch (span.optString(0)) {
+                case "A" -> new ClickableSpan() {
+                    @Override public void onClick(View view) { app.link(span.optString(3)); }
+                };
+                case "DEL", "S" -> new StrikethroughSpan();
+                case "MARK" -> new BackgroundColorSpan(surface);
+                case "CODE" -> new TypefaceSpan("monospace");
+                case "EM", "I" -> new StyleSpan(Typeface.ITALIC);
+                default -> new StyleSpan(Typeface.BOLD);
+            };
+            styled.setSpan(style, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if (highlight) {
+            int end = matchOffset + searchPhrase.length();
+            styled.setSpan(new BackgroundColorSpan(0xffffdf72), matchOffset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            styled.setSpan(new android.text.style.ForegroundColorSpan(Color.BLACK), matchOffset, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        label.setLinkTextColor(accent);
+        label.setMovementMethod(links ? LinkMovementMethod.getInstance()
+            : android.text.method.ArrowKeyMovementMethod.getInstance());
+        label.setText(styled);
+        return label;
+    }
+
+    boolean awaitingComments() {
+        return discussion != null && page != null && !page.has("comments");
+    }
+
+    void commentsUnavailable() {
+        if (commentStatus != null && commentAdapter.getCount() == 0 && !page.has("comments"))
+            commentStatus.setText("Open Substack to check this discussion.");
+    }
+
+    private boolean discussionSettled;
+
+    private void updateComments() {
+        int count = commentAdapter.getCount();
+        if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
+        else if (page.has("comments")) commentStatus.setText(discussionSettled ? "No visible comments yet" : "Checking for visible comments…");
+        commentAdapter.notifyDataSetChanged();
+    }
+
+    boolean editingReply() {
+        return flushReply != null && contents != null && contents.isShowing();
+    }
+
+    JSONObject selectedComment(String id) {
+        if (discussion == null || page == null) return null;
+        JSONArray rows = page.optJSONArray("comments");
+        JSONObject found = null;
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && id.equals(row.optString("id"))) {
+                if (found != null) return null;
+                found = row;
+            }
+        }
+        return found;
+    }
+
+    void composeReply(String id, android.content.SharedPreferences drafts, String key,
+            java.util.concurrent.Executor worker, Runnable failed) {
+        JSONObject row = selectedComment(id);
+        if (row == null || (contents != null && contents.isShowing())) return;
+        String author = row.optString("author", "Comment");
+        String excerpt = row.optString("text");
+        LinearLayout panel = column();
+        panel.setBackgroundColor(paper);
+        panel.setPadding(dp(20), dp(12), dp(20), dp(12));
+        TextView context = text(author + "\n" + excerpt, 15, muted, Typeface.DEFAULT);
+        context.setMaxLines(3);
+        panel.addView(context);
+        EditText input = ArticleDraft.draftField(app, "Write a private reply draft", 5000);
+        input.setTextColor(ink);
+        input.setHintTextColor(muted);
+        input.setMinLines(3);
+        input.setMaxLines(7);
+        input.setText(drafts.getString(key, ""));
+        input.setSelection(input.length());
+        panel.addView(input);
+        TextView status = text("Private draft on this device. Copy manually to reply on Substack.", 14, muted, Typeface.DEFAULT);
+        panel.addView(status);
+        AlertDialog editor = readerDialog().setTitle("Private reply draft").setView(panel)
+            .setNegativeButton("Close", null).setNeutralButton("Select text", null)
+            .setPositiveButton("Review on site", null).create();
+        contents = editor;
+        // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
+        int[] revision = { 0 };
+        boolean[] changed = { false };
+        Runnable save = () -> {
+            if (!changed[0]) return;
+            changed[0] = false;
+            String value = input.getText().toString();
+            int version = revision[0];
+            worker.execute(() -> {
+                boolean saved = (value.isEmpty() ? drafts.edit().remove(key) : drafts.edit().putString(key, value)).commit();
+                app.runOnUiThread(() -> {
+                    if (revision[0] != version) return;
+                    if (!editor.isShowing()) {
+                        if (!saved) failed.run();
+                        return;
+                    }
+                    changed[0] = !saved;
+                    status.setText(saved ? "Saved privately on this device. Nothing sent."
+                        : "Save failed. Copy the text before closing.");
+                });
+            });
+        };
+        input.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            public void afterTextChanged(android.text.Editable value) {
+                revision[0]++;
+                changed[0] = true;
+                status.setText("Editing private draft…");
+                input.removeCallbacks(save);
+                input.postDelayed(save, 450);
+            }
+        });
+        flushReply = save;
+        editor.setOnDismissListener(d -> {
+            input.removeCallbacks(save);
+            if (flushReply == save) flushReply = null;
+            save.run();
+        });
+        editor.setOnCancelListener(d -> save.run());
+        editor.show();
+        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            input.requestFocus();
+            input.selectAll();
+        });
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            JSONObject live = selectedComment(id);
+            if (live == null || !author.equals(live.optString("author", "Comment")) ||
+                    !excerpt.equals(live.optString("text"))) {
+                status.setText("The comment changed. Close this draft and review the discussion.");
+                return;
+            }
+            app.reviewReply(id, editor);
+        });
+    }
+
+    private void comments() {
+        if (page == null || discussion != null) return;
+        LinearLayout panel = column();
+        panel.setBackgroundColor(paper);
+        commentStatus = text("Looking for comments…", 15, muted, Typeface.DEFAULT);
+        commentStatus.setPadding(dp(16), dp(16), dp(16), dp(16));
+        panel.addView(commentStatus);
+        ListView comments = new ListView(app);
+        comments.setId(android.R.id.list);
+        comments.setItemsCanFocus(true);
+        commentAdapter = new BaseAdapter() {
+            public int getCount() {
+                JSONArray rows = page == null ? null : page.optJSONArray("comments");
+                return rows == null ? 0 : rows.length();
+            }
+            public JSONObject getItem(int i) { return page.optJSONArray("comments").optJSONObject(i); }
+            public long getItemId(int i) { return i; }
+            public View getView(int i, View recycled, ViewGroup parent) {
+                JSONObject row = getItem(i);
+                LinearLayout box = recycled instanceof LinearLayout ? (LinearLayout) recycled : column();
+                box.removeAllViews();
+                box.setPadding(dp(16 + row.optInt("depth") * 12), dp(12), dp(16), dp(12));
+                box.addView(identity(row));
+                TextView body = text(row.optString("text"), Math.max(16, size - 2), ink, Typeface.DEFAULT);
+                body.setPadding(0, dp(5), 0, 0);
+                body.setLineSpacing(0, LEADING[spacing]);
+                body.setTextIsSelectable(true);
+                box.addView(body);
+                String id = row.optString("id");
+                if (id.matches("comment-[0-9]{1,24}")) {
+                    box.addView(button("Draft reply", () -> app.writeReply(id)));
+                }
+                return box;
+            }
+        };
+        comments.setAdapter(commentAdapter);
+        int available = app.getResources().getDisplayMetrics().heightPixels;
+        panel.addView(comments, new LinearLayout.LayoutParams(-1, available / 2));
+        panel.addView(button("View all or reply on Substack", () -> app.site(null)));
+        AlertDialog opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
+        discussionSettled = false;
+        discussion = opened;
+        opened.setOnDismissListener(d -> {
+            comments.setAdapter(null);
+            if (discussion == opened) { discussion = null; commentAdapter = null; commentStatus = null; }
+        });
+        opened.show();
+        updateComments();
+        if (!page.has("comments")) app.openComments();
+        panel.postDelayed(() -> {
+            if (discussion != opened) return;
+            discussionSettled = true;
+            if (commentAdapter.getCount() == 0 && page.has("comments")) commentStatus.setText("No visible comments yet");
+            else commentsUnavailable();
+        }, 9000);
+    }
+
+    private final class Position extends SeekBar implements SeekBar.OnSeekBarChangeListener {
+        private String key = "", dragging;
+        private final TextView clock = text("", 13, muted, Typeface.DEFAULT);
+        private String stamp(int seconds) {
+            return seconds < 3600 ? String.format(java.util.Locale.ROOT,"%d:%02d", seconds / 60, seconds % 60)
+                : String.format(java.util.Locale.ROOT,"%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        }
+        void display(int elapsed, int length) {
+            clock.setText(length > 0 ? stamp(elapsed) + "  /  " + stamp(length) : stamp(elapsed));
+        }
+        Position() {
+            super(app);
+            setContentDescription("Episode position");
+            setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+            setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
+            clock.setGravity(Gravity.CENTER);
+            clock.setTextDirection(View.TEXT_DIRECTION_LTR);
+            setMinimumHeight(dp(48));
+            setVisibility(GONE);
+            setOnSeekBarChangeListener(this);
+        }
+        void update(JSONObject state) {
+            int length = state.optInt("duration");
+            key = state.optString("key");
+            boolean allowed = !key.isEmpty() && length > 0 && state.optBoolean("seekable");
+            setVisibility(allowed ? VISIBLE : GONE);
+            if (dragging != null && !dragging.equals(key)) dragging = "";
+            if (dragging == null || !allowed) display(state.optInt("elapsed"),length);
+            if (!allowed) { if (dragging != null) dragging = ""; return; }
+            if (dragging == null) {
+                setMax(length);
+                setProgress(state.optInt("elapsed"));
+            }
+        }
+        public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
+        public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
+            if (user) display(seconds,getMax());
+            if (user && dragging == null) app.seekMedia(key, seconds);
+        }
+        public void onStopTrackingTouch(SeekBar bar) {
+            if (dragging != null && dragging.equals(key)) app.seekMedia(key, getProgress());
+            dragging = null;
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent event) {
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) dragging = key;
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL) dragging = "";
+            boolean handled = super.onTouchEvent(event);
+            if (event.getActionMasked() == android.view.MotionEvent.ACTION_CANCEL ||
+                event.getActionMasked() == android.view.MotionEvent.ACTION_UP) dragging = null;
+            return handled;
+        }
+    }
+
+    LinearLayout playerBar() {
+        LinearLayout strip = column();
+        LinearLayout controls = bar();
+        Position position = new Position();
+        strip.addView(position, -1, -2);
+        strip.addView(controls, -1, -2);
+        strip.addView(position.clock,-1,-2);
+        strip.setBackgroundColor(paper);
+        controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.getChildAt(1).setEnabled(false);
+        Button pause = button("Pause", () -> app.mediaCommand("pause"));
+        pause.setEnabled(false);
+        controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
+        controls.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.getChildAt(3).setEnabled(false);
+
+        ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
+            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
+            return insets;
+        });
+        strip.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            public void onViewAttachedToWindow(View view) { ViewCompat.requestApplyInsets(view); }
+            public void onViewDetachedFromWindow(View view) { }
+        });
+        return strip;
+    }
+
+    void playerState(LinearLayout strip, JSONObject state) {
+        ((Position) strip.getChildAt(0)).update(state);
+        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
+        boolean seekable = !state.optString("key").isEmpty() && state.optBoolean("seekable") && state.optInt("duration") > 0;
+        controls.getChildAt(1).setEnabled(seekable);
+        controls.getChildAt(3).setEnabled(seekable);
+        Button play = (Button) controls.getChildAt(2);
+        boolean paused = state.optBoolean("paused", true);
+        boolean resume = paused && !state.optString("key").isEmpty();
+        play.setText(resume ? "Resume" : paused ? "Paused" : "Pause");
+        play.setEnabled(!paused || resume);
+        play.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
+        play.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
+    }
+
+    boolean jumpToFragment(String fragment) {
+        if (page == null || list == null || !article || fragment.isEmpty()) return false;
+        JSONArray rows = page.optJSONArray("rows");
+        for (int i = 0; i < rows.length(); i++) {
+            JSONArray anchors = rows.optJSONObject(i).optJSONArray("anchors");
+            if (anchors == null) continue;
+            for (int j = 0; j < anchors.length(); j++) {
+                if (!fragment.equals(anchors.optString(j))) continue;
+                pendingPosition = -1;
+                list.setSelectionFromTop(i + list.getHeaderViewsCount(), 0);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String searchPhrase = "";
+    private int matchRow = -1, matchOffset = -1;
+
+    // Preserve UTF-16 offsets so spans and line positions still point at the original text.
+    private String searchable(String value) {
+        return value.replace('’', (char) 39).replace('‘', (char) 39).replace('“', '"').replace('”', '"')
+            .replace('–', '-').replace('—', '-').replace((char) 160, ' ').replace((char) 8239, ' ');
+    }
+
+    private int occurrence(String value, String term, int from) {
+        String normalized = searchable(value);
+        for (int i = from; i <= normalized.length() - term.length(); i++)
+            if (normalized.regionMatches(true, i, term, 0, term.length())) return i;
+        return -1;
+    }
+
+    private void relocateMatch(JSONArray before, JSONArray after) {
+        JSONObject selected = before.optJSONObject(matchRow);
+        if (selected == null) { matchRow = matchOffset = -1; return; }
+        String kind = selected.optString("kind"), value = selected.optString("text");
+        int occurrence = 0;
+        for (int i = 0; i < matchRow; i++) {
+            JSONObject block = before.optJSONObject(i);
+            if (kind.equals(block.optString("kind")) && value.equals(block.optString("text"))) occurrence++;
+        }
+        for (int i = 0; i < after.length(); i++) {
+            JSONObject block = after.optJSONObject(i);
+            if (kind.equals(block.optString("kind")) && value.equals(block.optString("text")) && occurrence-- == 0) {
+                matchRow = i;
+                return;
+            }
+        }
+        matchRow = matchOffset = -1;
+    }
+
+    private boolean findNext(String term) {
+        if (page == null || list == null || !article || note || term.isEmpty()) return false;
+        ListView current = list;
+        JSONArray rows = page.optJSONArray("rows");
+        int start = term.equals(searchPhrase) && matchRow >= 0 && matchRow < rows.length() ? matchRow : 0;
+        int from = term.equals(searchPhrase) && start == matchRow ? matchOffset + term.length() : 0;
+        for (int step = 0; step <= rows.length() && rows.length() > 0; step++) {
+            int index = (start + step) % rows.length();
+            JSONObject block = rows.optJSONObject(index);
+            if ("embed".equals(block.optString("kind")) || "player".equals(block.optString("kind"))) continue;
+            int offset = occurrence(block.optString("text"), term, step == 0 ? from : 0);
+            if (offset < 0) continue;
+            searchPhrase = term;
+            matchRow = index;
+            matchOffset = offset;
+            pendingPosition = -1;
+            adapter.notifyDataSetChanged();
+            int position = index + current.getHeaderViewsCount();
+            current.setSelectionFromTop(position, 0);
+            current.post(() -> {
+                if (list != current || matchRow != index || matchOffset != offset ||
+                        page.optJSONArray("rows").optJSONObject(index) != block) return;
+                View row = current.getChildAt(position - current.getFirstVisiblePosition());
+                if (row instanceof TextView label && label.getLayout() != null) {
+                    android.text.Layout layout = label.getLayout();
+                    int top = layout.getLineTop(layout.getLineForOffset(offset));
+                    current.setSelectionFromTop(position, -Math.max(0, top - dp(24)));
+                }
+            });
+            return true;
+        }
+        return false;
+    }
+
+    private void findInArticle() {
+        if (page == null || list == null || !article || note) return;
+        ListView current = list;
+        EditText field = new EditText(app);
+        field.setHint("Text in loaded paragraphs");
+        field.setText(searchPhrase);
+        field.selectAll();
+        field.setSingleLine();
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(150)});
+        contents = readerDialog().setTitle("Find in article").setView(field)
+            .setPositiveButton("Find", null).setNegativeButton("Cancel", null).show();
+        AlertDialog prompt = contents;
+        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (list != current || page == null) { prompt.dismiss(); return; }
+            String term = searchable(field.getText().toString()).trim();
+            if (term.isEmpty()) { field.setError("Enter a word or phrase"); return; }
+            if (findNext(term)) { prompt.dismiss(); return; }
+            field.setError("No match in the loaded text");
+        });
+    }
+
+    private void tableOfContents() {
+        if (page == null || list == null || !article || note) return;
+        JSONArray rows = page.optJSONArray("rows");
+        java.util.ArrayList<String> titles = new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> positions = new java.util.ArrayList<>();
+        titles.add("Beginning");
+        positions.add(0);
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject block = rows.optJSONObject(i);
+            if (!"heading".equals(block.optString("kind"))) continue;
+            String title = block.optString("text").trim();
+            if (title.isEmpty()) continue;
+            titles.add(title.length() > 120 ? title.substring(0, 119) + "…" : title);
+            positions.add(i + list.getHeaderViewsCount());
+        }
+        titles.add("End of available text");
+        positions.add(rows.length() + list.getHeaderViewsCount());
+        ListView current = list;
+        JSONArray original = rows;
+        contents = readerDialog().setTitle("Jump to section")
+            .setItems(titles.toArray(new String[0]), (dialog, which) -> {
+                if (list != current || page == null) return;
+                JSONArray latest = page.optJSONArray("rows");
+                int position = positions.get(which);
+                if (which == titles.size() - 1) position = latest.length() + current.getHeaderViewsCount();
+                else if (which > 0) {
+                    int index = position - current.getHeaderViewsCount();
+                    JSONObject now = latest.optJSONObject(index);
+                    if (now == null || !"heading".equals(now.optString("kind")) ||
+                            !now.optString("text").equals(original.optJSONObject(index).optString("text"))) {
+                        tableOfContents();
+                        return;
+                    }
+                }
+                pendingPosition = -1;
+                current.setSelectionFromTop(position, 0);
+            }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void share(String route) {
+        if (page == null || !route.equals(destination) || !MainActivity.isDetail(route)) return;
+        android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "https://substack.com" + route);
+        app.startActivity(android.content.Intent.createChooser(send, "Share link"));
+    }
+
+    private void menu() {
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
+        java.util.function.BiConsumer<String, Runnable> add = (name, action) -> {
+            labels.add(name);
+            actions.add(action);
+        };
+        if (article && page != null) {
+            String route = destination;
+            if (!note) {
+                add.accept("Jump to section", this::tableOfContents);
+                add.accept("Find in article", this::findInArticle);
+                if (!searchPhrase.isEmpty()) add.accept("Next match", () -> {
+                    if (!findNext(searchPhrase)) findInArticle();
+                });
+            }
+            add.accept("Share link", () -> share(route));
+            add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
+                if (page != null && route.equals(destination)) app.site(null);
+            });
+        }
+        if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
+        add.accept("Reading & appearance", this::appearance);
+        if (page != null) add.accept("Local article draft", app::writeArticle);
+        int other = slot == 1 ? 2 : 1;
+        add.accept("Switch to account " + other, () -> app.switchAccount(other));
+        if (page != null && !page.optString("profile").isEmpty()) {
+            add.accept("My profile", () -> {
+                if (page != null && !page.optString("profile").isEmpty()) app.navigate(page.optString("profile"));
+            });
+            add.accept("Create on Substack", app::createOnSite);
+        }
+        add.accept("Open Substack", () -> app.site(null));
+        for (int i = 0; i < PATHS.length; i++) {
+            String route = PATHS[i];
+            add.accept(SECTIONS[i], () -> openSection(route));
+        }
+        add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
+        LinearLayout choices = column();
+        choices.setBackgroundColor(paper);
+        for (int i = 0; i < labels.size(); i++) {
+            String label = labels.get(i);
+            String group = i == 0 ? article ? "This story" : "Substack" :
+                label.equals("Reading & appearance") ? "Reading and writing" :
+                label.startsWith("Switch to") ? "Account " + slot :
+                label.equals("Subscriptions") ? "Explore" : "";
+            if (!group.isEmpty()) {
+                TextView heading = text(group,14,muted,Typeface.DEFAULT_BOLD);
+                heading.setPadding(dp(20),dp(18),dp(20),dp(5));
+                ViewCompat.setAccessibilityHeading(heading,true);
+                choices.addView(heading);
+            }
+            Runnable action = actions.get(i);
+            Button choice = button(label, () -> {
+                contents.dismiss();
+                action.run();
+            });
+            choice.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            choice.setPadding(dp(20),dp(6),dp(20),dp(6));
+            choice.setTextColor(ink);
+            choices.addView(choice, -1, -2);
+        }
+        ScrollView sheet = new ScrollView(app);
+        sheet.addView(choices);
+        contents = readerDialog().setView(sheet).show();
+        contents.getWindow().setGravity(Gravity.BOTTOM);
+        contents.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 3 / 4);
+    }
+
+    private void appearance() {
+        String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
+            "Line spacing · " + SPACING[spacing]};
+        contents = readerDialog().setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
+            if (i < 3) {
+                prefs.edit().putString("theme", THEMES[i]).apply();
+                palette(THEMES[i]);
+            } else if (i == 5) {
+                contents = readerDialog().setTitle("Line spacing")
+                    .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
+                        spacing = choice;
+                        prefs.edit().putInt("spacing", spacing).apply();
+                        picker.dismiss();
+                        if (page != null) show(page);
+                    }).show();
+                return;
+            } else {
+                size = Math.max(15, Math.min(31, size + (i == 3 ? -2 : 2)));
+                prefs.edit().putInt("size", size).apply();
+            }
+            if (page != null) show(page); else app.reload();
+        }).show();
+    }
+
+    private void search() {
+        EditText query = new EditText(app);
+        query.setSingleLine();
+        query.setSaveEnabled(false);
+        query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        query.setHint("Posts, publications or people");
+        LinearLayout body = column();
+        body.setBackgroundColor(paper);
+        LinearLayout title = bar();
+        title.addView(icon("Back", ink, () -> contents.dismiss()));
+        title.addView(text("Search",24,ink,Typeface.DEFAULT_BOLD),new LinearLayout.LayoutParams(0,-2,1));
+        body.addView(title);
+        query.setImeOptions(query.getImeOptions() | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        query.setBackground(shape(surface,16));
+        query.setTextColor(ink);
+        query.setHintTextColor(muted);
+        query.setTextSize(17);
+        query.setPadding(dp(16),dp(14),dp(16),dp(14));
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1,-2);
+        bounds.setMargins(dp(16),dp(12),dp(16),dp(16));
+        body.addView(query,bounds);
+        if (destination.startsWith("/search/")) {
+            query.setText(Uri.decode(destination.split("[?]",2)[0].substring("/search/".length())));
+            query.selectAll();
+        }
+        String[] names = {"Top","Posts","Publications","People","Podcasts"};
+        String[] suffix = {"","?searching=all_posts","?searching=publication","?searching=profile","?searching=podcast"};
+        java.util.function.IntConsumer submit = index -> {
+            String value = query.getText().toString().trim();
+            if (value.isEmpty()) { query.setError("Enter a search"); return; }
+            contents.dismiss();
+            app.navigate("/search/" + Uri.encode(value) + suffix[index]);
+        };
+        title.addView(icon("Search",accent,() -> submit.accept(0)));
+        query.setOnEditorActionListener((v,id,event) -> {
+            if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            submit.accept(0);
+            return true;
+        });
+        for (int i=0;i<names.length;i++) {
+            int index = i;
+            Button tab = button(names[i],() -> submit.accept(index));
+            tab.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            tab.setPadding(dp(22),0,dp(22),0);
+            tab.setTextColor(ink);
+            tab.setCompoundDrawables(new Glyph("Search",muted,dp(18)),null,null,null);
+            tab.setCompoundDrawablePadding(dp(16));
+            body.addView(tab,-1,-2);
+        }
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.addView(body);
+        contents = readerDialog().setView(scroll).show();
+        contents.getWindow().setLayout(-1,-1);
+        contents.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        query.requestFocus();
+    }
+}
