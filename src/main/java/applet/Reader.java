@@ -255,7 +255,7 @@ final class Reader {
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
-        EdgeToEdge.enable(app, bars, bars);
+        if (sampleScale == 1f) EdgeToEdge.enable(app, bars, bars);
     }
 
     private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
@@ -273,7 +273,7 @@ final class Reader {
     private TextView text(CharSequence value, int sp, int color, Typeface face) {
         TextView label = new TextView(app);
         label.setText(value);
-        label.setTextSize(sp);
+        label.setTextSize(sampleScale * (sp));
         label.setTextColor(color);
         label.setTypeface(face);
         label.setIncludeFontPadding(false);
@@ -305,7 +305,7 @@ final class Reader {
         Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
         b.setText(title);
         b.setTextColor(accent);
-        b.setTextSize(15);
+        b.setTextSize(sampleScale * (15));
         b.setAllCaps(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
@@ -416,7 +416,7 @@ final class Reader {
             Button type = button("Aa", this::appearance);
             type.setContentDescription("Reading & appearance");
             type.setTextColor(ink);
-            type.setTextSize(19);
+            type.setTextSize(sampleScale * (19));
             type.setMinimumWidth(dp(48));
             header.addView(type);
         } else header.addView(icon("Search", ink, this::search));
@@ -440,7 +440,7 @@ final class Reader {
             Button tab = button(names[i], () -> openSection(route));
             tab.setSelected(active);
             tab.setTextColor(active ? ink : muted);
-            tab.setTextSize(12);
+            tab.setTextSize(sampleScale * (12));
             tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
             tab.setCompoundDrawablePadding(dp(3));
@@ -765,7 +765,18 @@ final class Reader {
         boolean reply = "reply".equals(row.optString("kind"));
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
-        if (!author.isBlank()) box.addView(identity(row));
+        if (!author.isBlank()) {
+            LinearLayout byline = bar();
+            byline.setPadding(0,0,0,0);
+            byline.addView(identity(row),new LinearLayout.LayoutParams(0,-2,1));
+            if (!post && !episode && !reply) {
+                ImageView discussion = new ImageView(app);
+                discussion.setImageDrawable(new Glyph("Comments",muted,dp(18)));
+                discussion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                byline.addView(discussion);
+            }
+            box.addView(byline);
+        }
         String[] parts = row.optString("text").split("\\n+", 2);
         if (post || episode) {
             LinearLayout lead = bar();
@@ -846,10 +857,11 @@ final class Reader {
         String time = row.optString("when");
         if (!time.isBlank()) team.addView(text(time,13,muted,Typeface.DEFAULT));
         String path = row.optString("profile");
-        if (MainActivity.isProfile(path)) {
-            team.setContentDescription("View profile · " + author);
+        if (MainActivity.isProfile(path) || path.matches("/profile/[0-9]+-[a-zA-Z0-9_-]+")) {
+            boolean local = MainActivity.isProfile(path);
+            team.setContentDescription((local ? "View profile · " : "View profile on Substack · ") + author + (time.isEmpty() ? "" : " · " + time));
             team.setFocusable(true);
-            team.setOnClickListener(v -> app.navigate(path));
+            team.setOnClickListener(v -> { if (local) app.navigate(path); else app.site(path); });
         }
         return team;
     }
@@ -930,7 +942,7 @@ final class Reader {
         }
         boolean heading = kind.equals("title") || kind.equals("heading");
         TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
-        label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
+        label.setTextSize(sampleScale * (size + (kind.equals("title") ? 12 : heading ? 5 : 0)));
         label.setTypeface(note ? Typeface.DEFAULT : Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
         label.setTextColor(kind.equals("blockquote") ? muted : ink);
         label.setLineSpacing(0, heading ? 1.1f : LEADING[spacing]);
@@ -1419,8 +1431,11 @@ final class Reader {
     }
 
     // A standalone typography sample. Never attach account views or a browser here.
+    private float sampleScale = 1f;
     private void previewLayout() {
         Reader sample = new Reader(app, prefs);
+        sample.sampleScale = 1.45f;
+        sample.palette(THEMES[1]);
         android.app.Dialog preview = new android.app.Dialog(app, android.R.style.Theme_Material_Light_NoActionBar);
         FrameLayout frame = new FrameLayout(app);
         sample.screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
