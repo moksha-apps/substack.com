@@ -6,7 +6,7 @@ Problem: Build a Substack Android client on Moksha
 
 Spirit animal: 🐦 Bird
 
-This log distinguishes observations in T3 from results on the assigned Android emulator. No physical phone was used.
+This log covers the earlier T3 browser and emulator checks. See [Android coverage](coverage.md) for subsequent Samsung phone verification.
 
 ## Initial checks on the earlier emulator
 

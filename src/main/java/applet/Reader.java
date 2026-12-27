@@ -373,11 +373,33 @@ final class Reader {
         String[] paths = {"/", "/inbox", "/chat", "/activity"};
         for (int i = 0; i < names.length; i++) {
             String route = paths[i];
-            Button b = button(names[i], () -> { if (route.equals("/chat") || route.equals("/activity")) app.site(route); else app.navigate(route); });
+            Button b = button(names[i], () -> openSection(route));
             b.setPadding(0, dp(8), 0, dp(8));
             selection(b, route.equals(destination) || (route.equals("/inbox") && destination.startsWith("/inbox/")));
             footer.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
         }
+    }
+
+    // Dialogs own separate windows, even when the activity already protects its content.
+    private AlertDialog.Builder readerDialog() {
+        return new AlertDialog.Builder(app) {
+            @Override public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                return dialog;
+            }
+        };
+    }
+
+    private void openSection(String route) {
+        if (!route.equals("/chat") && !route.equals("/activity")) { app.navigate(route); return; }
+        String original = destination;
+        contents = readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
+            .setMessage("Substack may mark items read when this page loads.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open", (dialog, which) -> {
+                if (original.equals(destination)) app.navigate(route);
+            }).show();
     }
 
     private void capturePosition() {
@@ -575,6 +597,31 @@ final class Reader {
         if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
             box.setBackgroundResource(focus.resourceId);
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
+        if ("accountLink".equals(row.optString("kind"))) {
+            box.addView(text(row.optString("title"), 19, ink, Typeface.DEFAULT_BOLD));
+            String target = row.optString("target");
+            String route = destination;
+            box.addView(text("Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
+            box.setOnClickListener(v -> {
+                if (!route.equals(destination) || page == null) return;
+                contents = readerDialog().setTitle("Continue on Substack?")
+                    .setMessage(route.equals("/settings") ? "Review this section on the website. Changes require your action."
+                        : "Opening this item may mark it read. Nothing will be sent automatically.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Continue", (dialog, which) -> {
+                        if (!route.equals(destination) || page == null) return;
+                        JSONArray rows = page.optJSONArray("rows");
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONObject live = rows.optJSONObject(i);
+                            if (target.equals(live.optString("target")) && row.optString("title").equals(live.optString("title"))) {
+                                app.openAccountLink(target);
+                                return;
+                            }
+                        }
+                    }).show();
+            });
+            return box;
+        }
         if ("directory".equals(row.optString("kind"))) {
             box.addView(text(row.optString("title"), 21, ink, Typeface.DEFAULT_BOLD));
             String summary = row.optString("text");
@@ -784,7 +831,7 @@ final class Reader {
         int available = app.getResources().getDisplayMetrics().heightPixels;
         panel.addView(comments, new LinearLayout.LayoutParams(-1, available / 2));
         panel.addView(button("View all or reply on Substack", () -> app.site(null)));
-        AlertDialog opened = new AlertDialog.Builder(app).setView(panel).setNegativeButton("Close", null).create();
+        AlertDialog opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
         discussion = opened;
         opened.setOnDismissListener(d -> {
             comments.setAdapter(null);
@@ -928,7 +975,7 @@ final class Reader {
         field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(150)});
-        contents = new AlertDialog.Builder(app).setTitle("Find in article").setView(field)
+        contents = readerDialog().setTitle("Find in article").setView(field)
             .setPositiveButton("Find", null).setNegativeButton("Cancel", null).show();
         AlertDialog prompt = contents;
         prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
@@ -959,7 +1006,7 @@ final class Reader {
         positions.add(rows.length() + list.getHeaderViewsCount());
         ListView current = list;
         JSONArray original = rows;
-        contents = new AlertDialog.Builder(app).setTitle("Jump to section")
+        contents = readerDialog().setTitle("Jump to section")
             .setItems(titles.toArray(new String[0]), (dialog, which) -> {
                 if (list != current || page == null) return;
                 JSONArray latest = page.optJSONArray("rows");
@@ -1021,23 +1068,22 @@ final class Reader {
         add.accept("Open Substack", () -> app.site(null));
         for (int i = 0; i < PATHS.length; i++) {
             String route = PATHS[i];
-            boolean onSite = route.equals("/chat") || route.equals("/activity") || route.equals("/settings");
-            add.accept(SECTIONS[i], () -> { if (onSite) app.site(route); else app.navigate(route); });
+            add.accept(SECTIONS[i], () -> openSection(route));
         }
         add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
-        new AlertDialog.Builder(app).setTitle("Account " + slot)
+        readerDialog().setTitle("Account " + slot)
             .setItems(labels.toArray(new String[0]), (dialog, i) -> actions.get(i).run()).show();
     }
 
     private void appearance() {
         String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
             "Line spacing · " + SPACING[spacing]};
-        new AlertDialog.Builder(app).setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
+        readerDialog().setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
             if (i < 3) {
                 prefs.edit().putString("theme", THEMES[i]).apply();
                 palette(THEMES[i]);
             } else if (i == 5) {
-                new AlertDialog.Builder(app).setTitle("Line spacing")
+                readerDialog().setTitle("Line spacing")
                     .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
                         spacing = choice;
                         prefs.edit().putInt("spacing", spacing).apply();
@@ -1056,8 +1102,11 @@ final class Reader {
     private void search() {
         EditText query = new EditText(app);
         query.setSingleLine();
+        query.setSaveEnabled(false);
+        query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         query.setHint("Posts, publications or people");
-        new AlertDialog.Builder(app).setTitle("Search Substack").setView(query)
+        readerDialog().setTitle("Search Substack").setView(query)
             .setPositiveButton("Search", (d, i) -> {
                 String value = query.getText().toString().trim();
                 if (!value.isEmpty()) app.navigate("/search/" + Uri.encode(value));

@@ -85,6 +85,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         DebugControls.install(this);
         var noisy = new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED);
@@ -743,6 +744,17 @@ public final class MainActivity extends ComponentActivity {
 
     void createOnSite() {
         site("/", "Choose Create for a Note, article, video or podcast");
+    }
+
+    void openAccountLink(String target) {
+        long ticket = generation;
+        String owner = observedScope;
+        if (owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            site(target.isEmpty() ? null : target);
+        }, main);
     }
 
     void site(String target) {

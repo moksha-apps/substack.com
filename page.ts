@@ -260,6 +260,36 @@ function extract(doc: Document, profile: string, visible: number) {
   const data = { path, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
+  if (path === '/activity' || path === '/chat' || path === '/settings') {
+    // Account-bound read only. Never infer a recipient or submit a setting from these rows.
+    if (main) {
+      const seen = new Set<string>();
+      const settings = path === '/settings';
+      const activity = path === '/activity';
+      const selector = settings ? 'h1,h2,h3,[role="heading"],a[href]' : 'a[href]';
+      for (const node of main.querySelectorAll<HTMLElement>(selector)) {
+        if (data.rows.length >= visible) break;
+        if (!node.getClientRects().length || node.closest('nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) continue;
+        const link = node instanceof HTMLAnchorElement ? node : null;
+        if (link && (link.origin !== 'https://substack.com' || link.username || link.password || link.search || link.hash)) continue;
+        const target = link?.pathname ?? '';
+        if (settings && link && !/^\/settings\/[a-z_-]+$/.test(target)) continue;
+        if (activity && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
+        if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]+$/.test(target)) continue;
+        const title = node.innerText.split('\n').map(x => x.trim()).find(Boolean)?.slice(0, 150);
+        if (!title || (settings && !/^(?:subscriptions|notifications|marketing|content preferences|muted accounts|blocked accounts|interests|content types|privacy|cookies|security|connected apps|account|profile|appearance|email settings)$/i.test(title))) continue;
+        if (target.length > 240) continue;
+        const key = target || title;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        data.rows.push({kind: 'accountLink', title, target});
+      }
+      if (!data.rows.length && activity && /you don[’']t have any activity yet/i.test((main as HTMLElement).innerText))
+        data.empty = 'No activity yet';
+    }
+    data.overflow = true;
+    return JSON.stringify(data);
+  }
   if (person?.[1] === 'reads') {
     const tabs = [...doc.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')]
       .filter(tab => tab.innerText.trim() === 'Subscriptions');
