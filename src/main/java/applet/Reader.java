@@ -940,6 +940,8 @@ final class Reader {
             LinearLayout hero = column();
             hero.setPadding(dp(20),dp(10),dp(20),0);
             addArtwork(hero,row);
+            hero.setContentDescription(row.optString("alt") + " · View original on Substack");
+            hero.setOnClickListener(v -> app.site(null));
             return hero;
         }
         if (kind.equals("embed")) {

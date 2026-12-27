@@ -112,8 +112,14 @@ final class Artwork {
             BitmapFactory.decodeByteArray(data, 0, data.length, options);
             if (options.outWidth < 1 || options.outHeight < 1) return null;
             options.inSampleSize = 1;
-            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > edge)
-                options.inSampleSize *= 2;
+            int longest = Math.max(options.outWidth, options.outHeight);
+            while (longest / (options.inSampleSize * 2) >= edge) options.inSampleSize *= 2;
+            int sampled = longest / options.inSampleSize;
+            if (sampled > edge) {
+                options.inScaled = true;
+                options.inDensity = sampled;
+                options.inTargetDensity = edge;
+            }
             options.inJustDecodeBounds = false;
             return BitmapFactory.decodeByteArray(data, 0, data.length, options);
         } catch (IOException | RuntimeException unavailable) {

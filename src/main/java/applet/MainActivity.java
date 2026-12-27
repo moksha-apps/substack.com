@@ -448,10 +448,7 @@ public final class MainActivity extends ComponentActivity {
                                     android.widget.Toast.LENGTH_LONG).show();
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
-                            else if (draft != null && owner.equals(composeOnHome)) {
-                                composeOnHome = null;
-                                draft.edit();
-                            } else resumeEditor(owner, ticket);
+                            else resumeEditor(owner, ticket);
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
@@ -712,6 +709,11 @@ public final class MainActivity extends ComponentActivity {
 
     private void resumeEditor(String owner, long ticket) {
         if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
+        if (draft != null && owner.equals(composeOnHome)) {
+            composeOnHome = null;
+            draft.edit();
+            return;
+        }
         SharedPreferences state = interruption(owner);
         if (state.getBoolean("reply", false)) {
             state.edit().remove("reply").apply();

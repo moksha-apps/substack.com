@@ -54,11 +54,30 @@ final class NoteDraft {
         if (active()) Toast.makeText(app, message, Toast.LENGTH_LONG).show();
     }
 
+    private void pendingCopy() {
+        android.widget.TextView copy = new android.widget.TextView(app);
+        copy.setText(prefs.getString("body", ""));
+        copy.setTextIsSelectable(true);
+        copy.setSaveEnabled(false);
+        int inset = Math.round(20 * app.getResources().getDisplayMetrics().density);
+        copy.setPadding(inset, inset, inset, inset);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(app);
+        scroll.addView(copy);
+        dialog = new AlertDialog.Builder(app).setTitle("Transfer pending")
+            .setMessage("You can select your local text. Check Substack Drafts before trying again.")
+            .setView(scroll).setNegativeButton("Close", null).create();
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+    }
+
     void recover() {
         String key = prefs.getString("pending", "");
-        if (key.isEmpty() || !active() || busy) return;
+        if (!prefs.contains("pending") || !active() || busy || (dialog != null && dialog.isShowing())) return;
         String[] parts = key.split(",", -1);
-        if (parts.length != 3) return;
+        if (parts.length != 3 || parts[0].isBlank() || parts[1].isBlank() || parts[2].isBlank()) {
+            pendingCopy();
+            return;
+        }
         Submission action = new Submission("main", "prepareNote", "note-editor", parts[0], parts[1], parts[2]);
         if (prefs.getBoolean("reviewed", false)) {
             review(action, false);
@@ -68,23 +87,11 @@ final class NoteDraft {
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!active()) return;
             busy = false;
-            if (error != null) { notice("Couldn’t check the previous draft transfer."); return; }
+            if (error != null) { pendingCopy(); return; }
             if (receipt.isEmpty()) { clearKey(); return; }
             String status = receipt.get().getStatus();
             if (status.equals("dispatched")) {
-                android.widget.TextView copy = new android.widget.TextView(app);
-                copy.setText(prefs.getString("body", ""));
-                copy.setTextIsSelectable(true);
-                copy.setSaveEnabled(false);
-                int inset = Math.round(20 * app.getResources().getDisplayMetrics().density);
-                copy.setPadding(inset, inset, inset, inset);
-                android.widget.ScrollView scroll = new android.widget.ScrollView(app);
-                scroll.addView(copy);
-                dialog = new AlertDialog.Builder(app).setTitle("Transfer pending")
-                    .setMessage("You can select your local text. Check Substack Drafts before trying again.")
-                    .setView(scroll).setNegativeButton("Close", null).create();
-                dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-                dialog.show();
+                pendingCopy();
                 return;
             }
             acknowledge(action, status);
@@ -114,11 +121,12 @@ final class NoteDraft {
         CompletableFuture.supplyAsync(() -> prefs.edit().putBoolean("reviewed", true).commit(), worker)
             .whenCompleteAsync((ok, failure) -> {
                 if (!active()) return;
-                if (failure != null || !ok) { busy = false; notice("Couldn’t save review."); return; }
+                if (failure != null || !ok) { busy = false; pendingCopy(); return; }
                 session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
                     if (!active()) return;
                     busy = false;
                     if (error == null) clearKey();
+                    else if (!showEditor) { pendingCopy(); return; }
                     else notice("Couldn’t finish checking the transfer.");
                     if (showEditor) app.site(null);
                     else if (error == null) app.reload();

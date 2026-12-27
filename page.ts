@@ -85,6 +85,7 @@ function articleRows(body: Element, rows: object[]) {
   if (deck?.getClientRects().length && deck.innerText.trim()) rows.push({kind: 'deck',text:deck.innerText.trim().slice(0,500)});
   const source = head && postIdentity(head);
   if (source && 'author' in source) rows.push({kind: 'byline', ...source});
+  const bodyStart = rows.length;
   for (const block of body.children) {
     if (block.matches('script,style,[hidden]')) continue;
     if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
@@ -95,7 +96,9 @@ function articleRows(body: Element, rows: object[]) {
     }
     if ((block.matches('figure') || block.querySelector(':scope > figure:only-child')) && block.querySelector('img') && !block.querySelector('video,audio,iframe')) {
       const caption = block.querySelector('figcaption');
-      rows.push({kind: 'embed', ...artwork(block), text: 'View original on Substack'});
+      const photo = artwork(block);
+      if (rows.length === bodyStart && photo.src) rows.push({kind: 'lead', ...photo});
+      else rows.push({kind: 'embed', ...photo, text: 'View original on Substack'});
       if (caption) rows.push(readBlock(caption, 'figcaption'));
       continue;
     }
