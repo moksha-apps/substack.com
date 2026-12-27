@@ -40,7 +40,7 @@ public final class MainActivity extends ComponentActivity {
     private Reader reader;
     private NoteDraft draft;
     private ArticleDraft articleDraft;
-    private String resumeArticle, resumeNote, failedDraft;
+    private String failedDraft;
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
@@ -285,7 +285,7 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
-                resumeArticle = resumeNote = failedDraft = null;
+                failedDraft = null;
                 limits.clear();
                 history.clear();
                 lastOwner = scope.get();
@@ -377,14 +377,12 @@ public final class MainActivity extends ComponentActivity {
                                     android.widget.Toast.LENGTH_LONG).show();
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
-                            else if (owner.equals(resumeArticle)) {
-                                resumeArticle = null;
+                            else if (interruption(owner).getBoolean("article", false)) {
                                 writeArticle();
-                            } else if (owner.equals(resumeNote) && draft != null) {
-                                resumeNote = null;
+                            } else if (draft != null && interruption(owner).getBoolean("note", false)) {
                                 draft.edit();
-                            }
-                            else if (draft != null) draft.recover();
+                                if (draft.editing()) interruption(owner).edit().remove("note").apply();
+                            } else if (draft != null) draft.recover();
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
@@ -701,6 +699,7 @@ public final class MainActivity extends ComponentActivity {
             if (articleDraft == null) articleDraft = new ArticleDraft(this, owner, worker, () -> failedDraft = owner,
                 () -> current(ticket) && owner.equals(observedScope));
             articleDraft.show();
+            if (articleDraft.editing()) interruption(owner).edit().remove("article").apply();
         }, main);
     }
 
@@ -806,11 +805,32 @@ public final class MainActivity extends ComponentActivity {
         else if (pauseUnconfirmed) showPauseWarning();
         read(false);
     }
-    @Override protected void onStop() {
+    private SharedPreferences interruption(String owner) {
+        return getSharedPreferences("editor-interruption-" + owner, MODE_PRIVATE);
+    }
+
+    @Override protected void onPause() {
+        // A stopped window can lose account proof before the activity receives onStop.
+        // Store only the editor kind. The draft itself remains in the owner's existing store.
         if (!switching && !website && observedScope != null) {
-            if (articleDraft != null && articleDraft.editing()) resumeArticle = observedScope;
-            if (draft != null && draft.editing()) resumeNote = observedScope;
+            boolean article = articleDraft != null && articleDraft.editing();
+            boolean note = draft != null && draft.editing();
+            if (article || note) interruption(observedScope).edit()
+                .putBoolean("article", article).putBoolean("note", note).apply();
         }
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // A brief interruption may have left the editor open.
+        if (observedScope != null && ((articleDraft != null && articleDraft.editing()) ||
+                (draft != null && draft.editing()))) {
+            interruption(observedScope).edit().remove("article").remove("note").apply();
+        }
+    }
+
+    @Override protected void onStop() {
         started = false;
         interruptAudio();
         invalidate();
