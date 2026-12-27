@@ -15,7 +15,7 @@ See [site observations](site.md), [plan](plan.md) and [earlier device evidence](
 | Notes and replies | Native local composition and recovery, site handoff for publication | Verify a private synthetic draft only where no existing draft is at risk. Confirm cancellation and no automatic sends. |
 | Comments, reactions and social actions | Visible discussion and private reply drafts. Site for submission, restack, save, react and follow | Verify changed targets and unknown outcomes without submitting. No native mutation parity claim. |
 | Chat, activity, settings | Prompt before opening Chat or Activity. Partial native indexes, native linked posts and Notes after confirmation, website for conversations and missing rows | Opening an unread item may mark it read. Keep real messages, alerts and account changes untouched. |
-| Writing and publishing | One native local article per verified owner, with title, 60,000-character body, debounced saves and manual handoff. Website handles publishing. | Verify reopening a synthetic draft when empty. Server revision reconciliation and attachment recovery remain open. Never publish or replace an existing draft. |
+| Writing and publishing | Five native private article slots per verified owner, with title, 60,000-character body, debounced saves and manual handoff. Website handles publishing. | Verify reopening a synthetic draft when empty. Server revision reconciliation and attachment recovery remain open. Never publish or replace an existing draft. |
 | Podcast and video | Native foreground strip around website media, pause on stop and disconnect | Verify actual playback, seek, exit and interruption separately for inline media and visible site media. Background and lock-screen support unproven. |
 
 ## Samsung on c9714db
@@ -85,3 +85,45 @@ Drafts use the verified owner, post and comment. Edits are limited to 5,000 char
 A loaded discussion offered multiple private reply editors. The first empty field accepted synthetic text and displayed the local saved status. Closing and reopening restored it. Switching to another Dev app and returning restored the article. Reopening Comments and the same editor restored the same text again. No clipboard action, website transfer, or send. The synthetic sample is retained on the phone. The return hint and changed-comment warning were not independently observed.
 
 One warmup down/up pair and three measured pairs on the native reader produced 14 missed deadlines in 306 frames, then 12 in 306 after switching apps and returning to the article. An earlier build missed 9 in 306 on a possibly different feed article. Verify on the same content before comparing revisions.
+
+## Samsung on 0694ba7
+
+The local article chooser identified the existing first draft as Untitled and four empty slots. The first opened in article editor 1 and closed without edits. A synthetic title and body in the empty second editor showed Local copy and both appeared in Private preview. Back to editing and Close returned to the feed. The chooser preserved slot 1, named slot 2 and showed three remaining empty slots.
+
+Opening the named second slot restored both fields. Nothing was copied to the clipboard, transferred or sent. The private synthetic sample remains on the phone.
+
+The first editor retains its original keys. Four additional slots have separate title, subtitle, body and cursor keys in the same verified owner’s store. The interruption hint records the selected index. The native editor does not publish. Verify storage failures, long content, process death and automatic reopening separately.
+
+Show more now changes only the bounded reading subscription while the original page is proven. The native reader keeps the current anchor and discards callbacks for older requests. The app now checks decoded chat and activity paths case-insensitively with repeated slashes collapsed before offering the read warning. Test cancellation without opening real conversations.
+
+## Reader and podcast follow-up
+
+With 3cdd7e5 on the Samsung, native Home scrolling down and up by 36% over 560 ms after one excluded warmup pair took 308 frames across three pairs, with 76 janky frames and 11 missed deadlines. The earlier 0694ba7 sample had 72 janky frames and 12 misses in 306. The intermediate bae4c36 sample had 115 and 14 in 307, followed by 76 and 10 in 306. Live feed content varies. Removed the extra card reuse because it showed no consistent improvement and could leave stale dimensions after a redraw. The continuation button now restores pending and retry labels when rebuilt.
+
+Menu → Podcasts opened Latest, Saved and History and several shows. The first show had multiple Open episode rows. The first opened a native article. Open video required Restore and open, then showed the official player at 0:00 of 34:28 with Done, 15-second jumps and Paused. Done returned to the article. The initial check did not start playback.
+
+On b56d1e6 the first episode had changed to a 26:34 video. Website Play led to 0:14 on both clocks. A website Pause tap did not produce an observed pause. The clocks reached 0:37. Native Pause showed Resume and both clocks stopped at 0:49. Native +15s moved both to 1:04. Native −15s returned both to 0:49. The position slider appeared after playback began. No acoustic or background claim.
+
+## Media and presentation
+
+On 7e915a9 the first Open video showed only native controls in the Device panel. Done and reopening exposed website Play. Native Pause stopped at 0:16 of 13:27, then +15s and −15s moved to 0:31 and 0:16. Tapping the middle of Episode position showed 6:44. Resume advanced to 7:02 and Pause stopped at 7:14. Done returned to the article. Both clocks matched. The later 4a2e09c fixed a configuration-change cast and fractional end seek found in review. Recheck those separately.
+
+Compared 1080 × 2257 Samsung renders of fictional content with the same Java view components. The baseline clipped a second item. After 929dbc1 the reader put the title before access information, showed an author action and returned to the same Posts search results. On c394996 the separate search window accepted “weekly roundup” and opened Posts directly. The top result opened a reader and Back restored the term, category and visible matches. A short synthetic story hid progress. The updated feed fit four examples. A dark sample at 145% text on 99e1d5b exposed tight spacing between the timestamp and discussion cue. These examples do not verify every live photo, theme, system font scale or screen reader.
+
+## Reader follow-up
+
+bd0df95 separated the timestamp and discussion marks and scaled paragraph spacing. An independent visual review passed both enlarged dark views. ab6b8a5 rendered the light feed and story at normal size. The missing source on the last fictional item is intentional. The adapter requires an unambiguous profile for bylines. The temporary layout export was removed in 906a5ae.
+
+On 906a5ae the phone loaded Home, Inbox and the selected story. The Back button returned to Inbox with the same article still visible. Listen, Saved and History appeared again. This checks a visible row, not a pixel offset. No messages, subscriptions or posts were sent.
+
+On bd0df95 six 36% feed gestures at 560 ms after a warmup pair produced 76 janky frames and five missed deadlines in 210. On 906a5ae they produced 48 and eight in 210. The live lists change. The earlier 3cdd7e5 sample had 308 frames with the same requested duration. Do not infer that the redesign reduced scrolling cost.
+
+Native reading covers the loaded body, section links, find, type settings, reading position and comment previews. Chat and activity need deliberate website visits because reading can change status. Posting, reactions, restacks, follows, subscriptions, settings changes, full discussions, external publications, additional rows and embedded playback still depend on the site. A reply may be stranded when its original comment is unavailable. Check disk failure and recovery before relying on a local copy.
+
+## Final reader follow-up
+
+a47f073 restored the Note action from Inbox, made player placement failure a native retry, and limited downloads to one per active source and size. 728162d checks Note saves before transfer and lets the writer copy local text during a pending transfer. ec31054 covers malformed and failed lookups, keeps the compose request through discussion recovery and delivers the first eligible article figure as a lead image. An eligible source needs to be a public CDN image in the visible article body before the paywall boundary. The image opens the original on the site when tapped.
+
+On ec31054 the Inbox Note action opened the private editor. Close returned to Home. No text was edited, transferred or posted. A lead image in a real article, a pending receipt and a storage failure were not independently reproduced.
+
+Reader ec31054 used the same Samsung Home journey after closing the private Note editor. The six gestures after warmup produced 55 janky frames out of 210 (26.2%, +7 frames or +14.6% from 906a5ae) and six deadline misses (2.9%, −2 or −25%). Two slow UI frames, no slow uploads. Jank by gesture was 5, 5, 2, 6, 4, 33. One miss per gesture. Decoding scaled images and sharing active requests are resource bounds. The samples do not establish a scrolling win. The last upward movement on each of these two runs caused the largest jank count.

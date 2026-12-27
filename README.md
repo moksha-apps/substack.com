@@ -13,9 +13,9 @@ Use the default Dev APK. Open the website to sign in. Close the site to return t
 
 The [website guide](docs/site.md) separates observed controls from unverified actions. The [plan](docs/plan.md) describes the remaining work. The [Android log](docs/verification.md) lists device checks and gaps.
 
-After sign-in, use Home for Notes and stories, Inbox for subscriptions and saved items, and Search for people, publications, podcasts and posts. Use Aa in the reader to change the text size, line spacing or theme. Comments shows a preview. Open the full thread to reply. Playback starts with a tap on the visible website player. Pause and 15-second seeks are available during foreground playback.
+After sign-in, use Home for Notes and stories, Inbox for subscriptions and saved items, and Search for people, publications, podcasts and posts. Use Aa in the reader to change the text size, line spacing or theme. Comments shows a preview. Start a private reply from a loaded comment. Reopen the same comment to recover it. Use the full thread to send a reply. Playback starts with a tap on the visible website player. When the site reports a seekable episode, the native foreground controls include a position slider, pause and 15-second jumps.
 
-The Note editor keeps one local working copy per verified account. Review transfers text into an empty website editor. Only the person using Substack can press Post. Check Drafts on the website if the transfer is uncertain.
+The article editor has five private draft slots per verified account and a local preview. Copy manually to publish on the website. The Note editor keeps one local working copy per verified account. Review transfers text into an empty website editor. Only the person using Substack can press Post. Check Drafts on the website if the transfer is uncertain.
 
 The applet shows a bounded selection of available content. Open Substack for the full article, unsupported embeds, further results, relationship changes, reactions, messages, settings and publishing. A link marked separate session opens outside the main browser profile. It may require a separate sign-in.
 
