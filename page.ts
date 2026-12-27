@@ -563,6 +563,8 @@ startAgent(definePageModule({
       const item = event.target;
       if (!(item instanceof HTMLMediaElement) || !item.closest('article') || doc.hidden ||
           !item.currentSrc || item.remote?.state === 'connected') return;
+      // A buffer refill or seek can fire playing again for the same episode.
+      if (resumable?.item === item && resumable.source === item.currentSrc && resumable.route === doc.location.pathname) return;
       resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname};
     }, true);
     doc.addEventListener('emptied', event => {
@@ -604,8 +606,11 @@ startAgent(definePageModule({
               if (resumable?.key === key) resumable = undefined;
             });
             break;
+          case 'forward':
+          case 'rewind':
           case 'seek': {
-            const seconds = args.seconds;
+            const seconds = args.operation === 'seek' ? args.seconds :
+              Math.max(0, Math.min(player.duration, Math.floor(player.currentTime) + (args.operation === 'forward' ? 15 : -15)));
             if (!key || key !== args.key || doc.hidden || !Number.isFinite(player.duration) ||
                 typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 0 || seconds > player.duration)
               return null;
@@ -620,10 +625,6 @@ startAgent(definePageModule({
             if (!accepted) return null;
             break;
           }
-          case 'rewind': player.currentTime = Math.max(0, player.currentTime - 15); break;
-          case 'forward':
-            if (Number.isFinite(player.duration)) player.currentTime = Math.min(player.duration, player.currentTime + 15);
-            break;
           case 'status': break;
           default: return null;
         }

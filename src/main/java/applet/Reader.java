@@ -1028,10 +1028,12 @@ final class Reader {
         strip.setBackgroundColor(paper);
         controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
         controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.getChildAt(1).setEnabled(false);
         Button pause = button("Pause", () -> app.mediaCommand("pause"));
         pause.setEnabled(false);
         controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
         controls.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
+        controls.getChildAt(3).setEnabled(false);
         controls.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
         ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
             var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
@@ -1048,6 +1050,9 @@ final class Reader {
     void playerState(LinearLayout strip, JSONObject state) {
         ((Position) strip.getChildAt(0)).update(state);
         LinearLayout controls = (LinearLayout) strip.getChildAt(1);
+        boolean seekable = !state.optString("key").isEmpty() && state.optBoolean("seekable") && state.optInt("duration") > 0;
+        controls.getChildAt(1).setEnabled(seekable);
+        controls.getChildAt(3).setEnabled(seekable);
         Button play = (Button) controls.getChildAt(2);
         boolean paused = state.optBoolean("paused", true);
         boolean resume = paused && !state.optString("key").isEmpty();

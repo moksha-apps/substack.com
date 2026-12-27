@@ -550,7 +550,7 @@ public final class MainActivity extends ComponentActivity {
                 controlling = false;
                 if (error != null || state == null) {
                     queuedControls.remove("resume");
-                    if (seek) {
+                    if (seek || operation.equals("rewind") || operation.equals("forward")) {
                         android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
                     } else if (!operation.equals("status") || ++statusFailures >= 3) {
                         stopMedia();
@@ -560,7 +560,10 @@ public final class MainActivity extends ComponentActivity {
                     }
                 } else {
                     statusFailures = 0;
-                    if (!resumeKey.equals(state.optString("key")) || !state.optBoolean("paused"))
+                    if (!resumeKey.equals(state.optString("key"))) {
+                        queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
+                        queuedControls.remove("resume");
+                    } else if (!state.optBoolean("paused"))
                         queuedControls.remove("resume");
                     resumeKey = state.optString("key");
                     reader.playerState(strip, state);
