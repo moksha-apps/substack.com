@@ -40,6 +40,7 @@ public final class MainActivity extends ComponentActivity {
     private Reader reader;
     private NoteDraft draft;
     private ArticleDraft articleDraft;
+    private android.app.AlertDialog articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
@@ -182,6 +183,8 @@ public final class MainActivity extends ComponentActivity {
 
     private void invalidate() {
         stopMedia();
+        if (articlePicker != null) articlePicker.dismiss();
+        articlePicker = null;
         if (articleDraft != null) articleDraft.close();
         articleDraft = null;
         if (draft != null) draft.close();
@@ -663,7 +666,7 @@ public final class MainActivity extends ComponentActivity {
             state.edit().remove("reply").apply();
             android.widget.Toast.makeText(this, "Reopen the comment to continue your private reply.", android.widget.Toast.LENGTH_LONG).show();
         }
-        if (state.getBoolean("article", false)) writeArticle();
+        if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0));
         else if (draft != null && state.getBoolean("note", false)) {
             draft.edit();
             if (draft.editing()) state.edit().remove("note").apply();
@@ -800,22 +803,48 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    void writeArticle() {
+    void writeArticle() { writeArticle(-1); }
+
+    private void writeArticle(int index) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         // Wait behind any previous editor save before reading its preferences.
         worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket);
+            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket, index);
         }));
     }
 
-    private void openArticleDraft(String owner, long ticket) {
+    private void openArticleDraft(String owner, long ticket, int index) {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (articleDraft == null) articleDraft = new ArticleDraft(this, reader, owner, worker, () -> failedDraft = owner,
-                () -> current(ticket) && owner.equals(observedScope));
+            if (articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
+            if (articleDraft != null && articleDraft.needsRecovery()) {
+                articleDraft.show();
+                return;
+            }
+            SharedPreferences storage = getSharedPreferences("article-" + owner, MODE_PRIVATE);
+            if (index < 0 || index >= ArticleDraft.COUNT) {
+                android.app.AlertDialog picker = new android.app.AlertDialog.Builder(this)
+                    .setTitle("Private articles on this device")
+                    .setItems(ArticleDraft.labels(storage), (d, selected) -> {
+                        if (articlePicker == d && current(ticket) && owner.equals(observedScope)) {
+                            articlePicker = null;
+                            writeArticle(selected);
+                        }
+                    })
+                    .setNegativeButton("Cancel", null).create();
+                picker.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+                picker.setOnDismissListener(d -> { if (articlePicker == picker) articlePicker = null; });
+                articlePicker = picker;
+                picker.show();
+                return;
+            }
+            if (articleDraft == null || articleDraft.index != index) {
+                articleDraft = new ArticleDraft(this, reader, index, storage, worker, () -> failedDraft = owner,
+                    () -> current(ticket) && owner.equals(observedScope));
+            }
             articleDraft.show();
             if (articleDraft.editing()) interruption(owner).edit().remove("article").apply();
         }, main);
@@ -962,7 +991,7 @@ public final class MainActivity extends ComponentActivity {
             boolean note = draft != null && draft.editing();
             boolean reply = reader.editingReply();
             if (article || note || reply) interruption(observedScope).edit().putBoolean("reply", reply)
-                .putBoolean("article", article).putBoolean("note", note).apply();
+                .putBoolean("article", article).putInt("articleIndex", article ? articleDraft.index : 0).putBoolean("note", note).apply();
         }
     }
 

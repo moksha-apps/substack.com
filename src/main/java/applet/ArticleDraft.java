@@ -14,8 +14,30 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.function.BooleanSupplier;
 
-/** One local article per verified owner. Never reads or replaces a website draft. */
+/** Five independent local articles per verified owner. Never reads or replaces a website draft. */
 final class ArticleDraft {
+    static final int COUNT = 5;
+    final int index;
+    private final String prefix;
+    // Keep the original keys for the first article. No data migration or copying.
+    private static String prefix(int index) { return index == 0 ? "" : "draft-" + index + "-"; }
+
+    static String[] labels(SharedPreferences storage) {
+        String[] labels = new String[COUNT];
+        for (int index = 0; index < COUNT; index++) {
+            String key = prefix(index);
+            String name = storage.getString(key + "title", "").trim();
+            if (name.isEmpty()) {
+                boolean used = !storage.getString(key + "body", "").isEmpty()
+                    || !storage.getString(key + "subtitle", "").isEmpty()
+                    || !storage.getString(key + "title", "").isEmpty();
+                name = used ? "Untitled" : "Empty";
+            }
+            labels[index] = (index + 1) + " · " + name;
+        }
+        return labels;
+    }
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences storage;
     private final AlertDialog dialog;
@@ -29,11 +51,13 @@ final class ArticleDraft {
     private int revision;
     private final java.util.concurrent.Executor worker;
 
-    ArticleDraft(MainActivity app, Reader reader, String scope, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
+    ArticleDraft(MainActivity app, Reader reader, int index, SharedPreferences storage, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
         this.live = live;
         this.worker = worker;
         this.saveFailed = saveFailed;
-        storage = app.getSharedPreferences("article-" + scope, MainActivity.MODE_PRIVATE);
+        this.index = index;
+        this.storage = storage;
+        prefix = prefix(index);
         LinearLayout page = new LinearLayout(app);
         page.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(18 * app.getResources().getDisplayMetrics().density);
@@ -66,10 +90,10 @@ final class ArticleDraft {
             preview.show();
         });
         page.addView(review);
-        title.setText(storage.getString("title", ""));
-        subtitle.setText(storage.getString("subtitle", ""));
-        body.setText(storage.getString("body", ""));
-        int cursor = Math.min(body.length(), Math.max(0, storage.getInt("cursor", 0)));
+        title.setText(storage.getString(prefix + "title", ""));
+        subtitle.setText(storage.getString(prefix + "subtitle", ""));
+        body.setText(storage.getString(prefix + "body", ""));
+        int cursor = Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0)));
         body.setSelection(cursor);
         TextWatcher changes = new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -86,7 +110,7 @@ final class ArticleDraft {
         title.addTextChangedListener(changes);
         subtitle.addTextChangedListener(changes);
         body.addTextChangedListener(changes);
-        dialog = new AlertDialog.Builder(app).setTitle("Article draft").setView(page)
+        dialog = new AlertDialog.Builder(app).setTitle("Article draft " + (index + 1)).setView(page)
             .setPositiveButton("Close", null)
             .setNeutralButton("Select text", null)
             .setNegativeButton("Open Substack", (d, which) -> {
@@ -133,9 +157,9 @@ final class ArticleDraft {
         if (!dirty) return;
         // The preferences instance belongs to the original owner even during proof retirement.
         int edit = revision;
-        SharedPreferences.Editor snapshot = storage.edit().putString("title", title.getText().toString())
-            .putString("subtitle", subtitle.getText().toString())
-            .putString("body", body.getText().toString()).putInt("cursor", body.getSelectionStart());
+        SharedPreferences.Editor snapshot = storage.edit().putString(prefix + "title", title.getText().toString())
+            .putString(prefix + "subtitle", subtitle.getText().toString())
+            .putString(prefix + "body", body.getText().toString()).putInt(prefix + "cursor", body.getSelectionStart());
         dirty = false;
         if (live.getAsBoolean()) status.setText("Saving on this device…");
         worker.execute(() -> {
@@ -154,6 +178,8 @@ final class ArticleDraft {
             });
         });
     }
+
+    boolean needsRecovery() { return dirty; }
 
     boolean editing() { return dialog.isShowing(); }
 
