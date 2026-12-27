@@ -57,3 +57,9 @@ The app queues reopening behind the previous save and checks the owner again. It
 ## Samsung on 384d8de
 
 The interrupted local editor returned after the upgrade and closed without editing. Search for astronomy, Posts and the first Read article opened the native reader with Comments, Aa and Menu. Jump to section offered Beginning and End of available text. Choosing End brought the continuation button into view. The article contained no intermediate headings. Find in article accepted a common word and closed. This confirms the entry path only. Verify a distinctive phrase, missing text, duplicate headings, an inserted block and rotation on a longer article. No comment, reaction or publication sent.
+
+## Samsung on 04864e1
+
+Search for weekly roundup, select Posts, then the first readable result. The section picker contained seven entries between Beginning and End. One immediate inspection did not confirm the jump. Repeating the second intermediate selection and checking after the window settled found that heading in the native article. Find accepted a common word. Next match returned to the same reader. The check did not measure pixel offsets or verify the highlight color.
+
+Match restoration compares the paragraph type, text and occurrence on a live refresh. The phrase stays in memory during a redraw of the same page. Losing proof clears it. The editor recovery path now keeps the epoch on same-document pagination and records the interrupted editor on a failed read. The website offers explicit sound restoration on entry when muted. Rotation, account loss during a save, oversized text and muted site entry still need physical evidence.
