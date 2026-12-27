@@ -149,6 +149,10 @@ final class Reader {
     }
 
     void destination(String path) {
+        if (!destination.equals(path)) {
+            articlePosition = articleOffset = 0;
+            pendingPosition = -1;
+        }
         destination = path;
         article = MainActivity.isDetail(path);
         note = article && path.contains("/note/");
@@ -386,6 +390,8 @@ final class Reader {
 
     boolean hasRows() { return page != null || confirmed; }
 
+    boolean waitingForFirstPage() { return "Opening Substack…".equals(lastMessage); }
+
     void message(String status, boolean retry) {
         message(status, retry, false);
     }
@@ -518,7 +524,11 @@ final class Reader {
     }
 
     private void restoreListPosition() {
-        if (pendingPosition < 0 || pendingPosition > adapter.getCount()) return;
+        if (pendingPosition < 0) return;
+        if (pendingPosition > adapter.getCount()) {
+            pendingPosition = -1;
+            return;
+        }
         list.setSelectionFromTop(pendingPosition, pendingOffset);
         pendingPosition = -1;
     }

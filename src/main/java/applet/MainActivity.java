@@ -107,8 +107,8 @@ public final class MainActivity extends ComponentActivity {
             var routes = saved.getStringArrayList("history");
             if (routes != null) history.addAll(routes);
             back.setEnabled(!path.equals("/"));
-            reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
             reader.destination(path);
+            reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
             dirty = true;
         }
         root.addView(reader.screen);
@@ -212,7 +212,7 @@ public final class MainActivity extends ComponentActivity {
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
-            exposedMedia = true;
+            outsideMedia = true;
             session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"));
         }
     }
@@ -351,6 +351,9 @@ public final class MainActivity extends ComponentActivity {
                         boolean firstProof = observedScope == null;
                         observedScope = owner;
                         path = actual;
+                        // Only a verified replacement retires the previous site's players.
+                        // An outside sheet can outlive the main document.
+                        if (dirty && player == null) exposedMedia = false;
                         dirty = false;
                         reader.verifyOwner(owner);
                         if (reader.hasRows() && page.optJSONArray("rows") != null &&
@@ -385,14 +388,22 @@ public final class MainActivity extends ComponentActivity {
             else subscription = sub;
         }, main);
         handler.postDelayed(() -> {
-            if (current(ticket) && !reader.hasRows()) reader.message("No readable items yet", true, true);
+            if (current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
+                reader.message("Still waiting for this page…", true, observedScope != null);
         }, 8000);
     }
 
     void playMedia() {
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
-        if (quiet) { soundNotice(); return; }
+        if (quiet) {
+            new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
+                .setMessage("Other embedded media may still be playing.")
+                .setPositiveButton("Restore and open", (dialog, which) -> {
+                    if (current(ticket)) setQuiet(false, () -> { if (current(ticket)) playMedia(); });
+                }).setNegativeButton("Cancel", null).show();
+            return;
+        }
         exposedMedia = true;
         pauseTicket++;
         LinearLayout strip = reader.playerBar();
@@ -476,7 +487,7 @@ public final class MainActivity extends ComponentActivity {
         }
     };
 
-    private boolean exposedMedia, quiet, muteConfirmed;
+    private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
     private int soundTicket;
 
     boolean needsSoundRestore() { return quiet; }
@@ -491,10 +502,13 @@ public final class MainActivity extends ComponentActivity {
         android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
     }
 
-    private void setQuiet(boolean muted) {
+    private void setQuiet(boolean muted) { setQuiet(muted, null); }
+
+    private void setQuiet(boolean muted, Runnable restored) {
         Session client = session;
         if (client == null) return;
         int ticket = ++soundTicket;
+        boolean wasConfirmed = muteConfirmed;
         muteConfirmed = false;
         if (muted) {
             quiet = true;
@@ -504,14 +518,19 @@ public final class MainActivity extends ComponentActivity {
             if (session != client || soundTicket != ticket || isDestroyed()) return;
             if (error == null && Boolean.TRUE.equals(ok)) {
                 quiet = muteConfirmed = muted;
-                if (!muted) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
+            } else if (!muted && !wasConfirmed) {
+                // Unsupported WebViews cannot confirm a mute or its removal.
+                quiet = false;
+                android.widget.Toast.makeText(this, "Check sound in the website player.", android.widget.Toast.LENGTH_LONG).show();
             }
+            if (!quiet) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
             if (started && quiet) soundNotice();
+            else if (started && restored != null) restored.run();
         }, main);
     }
 
     private void interruptAudio() {
-        if (session == null || !(exposedMedia || website || player != null || visit != null)) return;
+        if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
         setQuiet(true);
         if (player != null) stopMedia();
         else pauseOutput(false);
