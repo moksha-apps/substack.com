@@ -226,8 +226,11 @@ final class Reader {
     }
 
     void refreshPlayerMetrics(LinearLayout strip) {
-        for (int i = 0; i < strip.getChildCount(); i++) {
-            TextView child = (TextView) strip.getChildAt(i);
+        strip.getChildAt(0).setMinimumHeight(dp(48));
+        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
+        for (int i = 0; i < controls.getChildCount(); i++) {
+            TextView child = (TextView) controls.getChildAt(i);
+            if (child instanceof Button) child.setMinimumHeight(dp(48));
             child.setTextSize(child instanceof Button ? 15 : 13);
         }
         ViewCompat.requestApplyInsets(strip);

@@ -610,7 +610,7 @@ startAgent(definePageModule({
           case 'rewind':
           case 'seek': {
             const seconds = args.operation === 'seek' ? args.seconds :
-              Math.max(0, Math.min(player.duration, Math.floor(player.currentTime) + (args.operation === 'forward' ? 15 : -15)));
+              Math.max(0, Math.min(Math.floor(player.duration), Math.floor(player.currentTime) + (args.operation === 'forward' ? 15 : -15)));
             if (!key || key !== args.key || doc.hidden || !Number.isFinite(player.duration) ||
                 typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < 0 || seconds > player.duration)
               return null;
