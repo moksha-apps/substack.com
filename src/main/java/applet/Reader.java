@@ -1259,10 +1259,25 @@ final class Reader {
             };
             sample.show(home);
             advance.setContentDescription("Preview story");
-            advance.setOnClickListener(v -> turn.run());
             preview.setContentView(frame);
             preview.setOnDismissListener(d -> { sample.clear(); sample.artwork.close(); });
             preview.show();
+            // Capture this isolated sample tree only. It has no session, live rows or browser.
+            Runnable render = () -> {
+                if (!preview.isShowing() || sample.screen.getWidth() == 0) return;
+                android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(sample.screen.getWidth(),
+                    sample.screen.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+                sample.screen.draw(new android.graphics.Canvas(bitmap));
+                java.io.File out = new java.io.File(app.getCacheDir(), sample.article ? "fiction-story.png" : "fiction-feed.png");
+                new Thread(() -> {
+                    try (java.io.FileOutputStream file = new java.io.FileOutputStream(out)) {
+                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file);
+                    } catch (java.io.IOException ignored) { }
+                    finally { bitmap.recycle(); }
+                }).start();
+            };
+            frame.postDelayed(render, 600);
+            advance.setOnClickListener(v -> { turn.run(); frame.postDelayed(render, 600); });
         } catch (org.json.JSONException error) { sample.artwork.close(); }
     }
 
