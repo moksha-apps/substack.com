@@ -72,3 +72,27 @@ Search kept the query in the path. Posts set searching=all_posts and exposed 12 
 ## Email confirmation on Android
 
 The signed-out home page offered a password form inside a modal. Submitting the configured account details led to an email challenge with a focused code field. The text also mentioned a magic link. Keep the form open during verification. Reinstalling an APK can interrupt the challenge. Do not record its contents, use browser state from another client or infer a session from the completed password step.
+
+## Search directories and author tabs
+
+The sampled People, Publications and Podcasts queries each returned 20 result cards at desktop width. Within .reader2-page-body the direct anchor under a class containing searchResultRow- held the title on the first line and descriptive text below it. The fixed sidebar also contained Follow buttons. Never select a person by collecting those buttons. The reader accepts one row per origin and path and up to 24 results. It excludes unknown path shapes, including publication landing pages below the host root.
+
+People linked to /@handle on the main host. Publication links used their own host root. Podcast targets included /podcast and /s/<slug>/podcast. Subscribing to a show and playing one episode are different operations.
+
+One author page offered Subscribe, Message, a reads link and four tabs. Activity used /@handle. Posts, Replies and Likes added /posts, /replies and /likes. Match the selected tab using aria-selected. Activity, Replies and Likes had keyed entities. Posts used a.reader2-inbox-post and linked to /@handle/p-<digits>. Preserve the numeric post key when opening the main reader. A c- key still needs a matching Note link. A missing link can omit a reply. Full profile opens the site's author page for relationship and messaging controls.
+
+## Inbox cards and playback
+
+Inbox also used a.reader2-inbox-post with publication links to /p/<slug> and tracking parameters. Compare origin and path with canonical_url in the site's own Inbox responses. The browser loaded /api/vn/inbox/top. The applet passively observes GET responses and uses matching post IDs for the main reader. Without a match it offers the publication link in a separate session. Never infer access from the presence of a card.
+
+Paid and Saved showed “You’re all caught up.” Podcast Latest, Saved and History used /inbox/podcasts/latest, /inbox/podcasts/saved and /inbox/podcasts/history. Saved showed “Nothing saved yet”. Latest explained that episodes come from subscribed shows. A podcast can contain video. For native controls require one article media element on the current path. Leave ambiguous players on the website.
+
+## Article overlays
+
+The sampled /home/post/p-<digits> opened an overlay with a class containing modalViewer-. Its overflow menu had Save with a bookmark icon and the S shortcut. Saving changed that entry to Unsave with a checked bookmark. Unsave returned the original Save entry. Do not infer this state from an unrelated bookmark on the page.
+
+One Comment button in the article overlay opened .comments-page without leaving the article path. Each .comment contained its own .comment-content, .comment-body and a numbered anchor. Count parent comments to indent replies. The preview limits indentation to three levels, text to 1,200 characters per row and rows to 40. Stop after reaching the 18,000 character budget. Skip the preview if the combined document exceeds the adapter's byte budget. A missing preview does not mean the article has no comments.
+
+## Composer handoff
+
+At desktop width use Create, then Note. Other menu choices included Article, Video, Podcast, Live and Recording studio. The editable ProseMirror area can use separate paragraphs for individual lines and a placeholder break for an empty line. Reading innerText can introduce additional blank lines. Compare the paragraph structure before opening the visible editor. Cancel can offer Save to Drafts. The local copy and website draft are independent. A local transfer confirmation says only that the website editor contained the text.

@@ -8,6 +8,10 @@ Spirit animal: 🐦 Bird
 
 This log distinguishes observations in T3 from results on the assigned Android emulator. No physical phone was used.
 
+## Initial checks on the earlier emulator
+
+The signed-in results below supersede these early observations.
+
 | Journey | Evidence | Remaining check |
 | --- | --- | --- |
 | Build and upgrade | Both generated starters built. Java Dev installed over the original prototype with the same package ID. | The replacement Android 17 emulator installed and launched Java revision 8cead4b. Repeat the signed-in journey once Android responds. |
@@ -42,3 +46,18 @@ The assigned Android 17 emulator responded to input. The activity, window, input
 The default Dev build ran on the assigned emulator with no additional profiling or compilation step. Android graphics counters included the embedded renderer. The measured article opened through Posts. One open on 74cd9ce added 43 frames and 15 janky frames. This count does not measure time to first text.
 
 For scrolling, reset the applet graphics counters and swipe up and down 890 pixels each over 520 ms, with one second after each swipe. One run on 74cd9ce had 8 janky frames out of 46 and a 95th percentile of 57 ms. The first run on d537c3a had 10 of 17 and 600 ms. Two warm repeats had 2 of 71 and 5 of 71, each at 44 ms. The worse first result and variable emulator load prevent a speedup claim. Repeat with equal cold and warm samples before drawing a conclusion.
+
+
+## Follow-up through ce8d121
+
+The assigned emulator ran Android 17. Boot, foreground activity, window, input, telephony, connectivity and Wi-Fi checks succeeded. The default network reached Substack. TypeScript strict checking, prepare, check and the default Java Dev build passed. The installed and incoming signer digests matched before each upgrade.
+
+* Inbox opened an article from a publication card. Paid, Saved, podcast Latest and podcast Saved displayed their respective empty states. A populated paid library was unavailable.
+* In the foreground video player two forward taps moved 1 minute 9 seconds to 1 minute 39 seconds. Two backward taps restored the original position. Pause and seek controls stayed above system navigation. After Home, Android reported no active playback for the applet. Returning restored the article. Audio-only controls, calls, Bluetooth, fullscreen, lock screen and automatic advance remain open.
+* Chat exposed All, Direct, Subscriber Chats and Unread on the website. The new message recipient dialog opened and closed without sending. Activity exposed All, Replies and Restacks. These are website journeys. Delivery, live events and unread synchronization remain unverified.
+* The native Note editor stores one local draft up to 3,000 UTF-16 units per verified scope. The empty account slot had no editor or draft. Returning to the first account restored the working copy. Single-line and multiline review opened the populated website composer. The multiline sample retained a blank paragraph and a dash. Cancel and Save left two test drafts on the website. The local Review button stayed disabled until editing. No Note was published.
+* The reader opened 27 visible article comments and replies. View all or reply opened the website. Closing it restored the article. The same discussion displayed 27 entries after the cancellation and recovery changes. No reply was submitted.
+* People, Publications and Podcasts each showed native results for the same query. People opened a profile with Activity, Posts, Replies and Likes. Posts opened an article. Back returned to Posts, then to the People results. Replies and Likes were explored in the browser. Their native contents still need comparison.
+* Browser Save changed to Unsave. The reverse action restored Save. This check only covers the website. Reactions, restacks, follow changes, publication subscriptions, editor attachments, scheduled publishing and account settings changes remain unverified.
+
+Opus confirmed the earlier paragraph, repeated review and repeat transfer fixes through 6206eaa. The follow-up preserves hard breaks within a paragraph, checks for a receipt before reviewing a cancellation, serializes two pending recoveries and distinguishes an empty discussion. No forced pre-grant cancellation, simultaneous pending receipts or process death during review was reproduced. Proof loss in a second signed-in account remains untested.
