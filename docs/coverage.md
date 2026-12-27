@@ -47,3 +47,9 @@ Revision a9f70ef clears exposure to earlier site media after a proven main docum
 ## Samsung on 9e38775 and 95155a8
 
 On 9e38775 the existing private article opened. Switching to the Music app and returning landed on For you, losing the open editor. c8bc522 records the interrupted editor type before the window loses proof. It requires the same owner to reopen it. 95155a8 also adds a subtitle and local preview. After upgrading in place, Menu → Local article draft → Preview on device showed Private preview. Back to editing returned to the editor. After the same switch to Music and back the editor was visible in two consecutive inspections. This verifies the dialog flow only. No content was changed, sent or transferred. No live publishing, purchase or recipient action was tested. Process recreation, a disk failure and an interrupted Note transfer need separate evidence.
+
+## Samsung on 35f43a1
+
+The existing local article reopened after an in-place upgrade. Switching to Music and back restored the editor with Private copy on this device, Preview on device and Close. No content was changed or sent.
+
+The app queues reopening behind the previous save and checks the owner again. It records the editor kind before losing proof and retries restoration after checking an outstanding comments receipt. Article and Note limits share a warning. Outside link exposure clears only after a confirmed manual sound restore with no pending link. Still exercise a pending receipt, an unusually long paste, a failed save and a closed outside link on the phone. Avoid making a real post to exercise recovery.
