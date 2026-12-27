@@ -53,3 +53,7 @@ On 9e38775 the existing private article opened. Switching to the Music app and r
 The existing local article reopened after an in-place upgrade. Switching to Music and back restored the editor with Private copy on this device, Preview on device and Close. No content was changed or sent.
 
 The app queues reopening behind the previous save and checks the owner again. It records the editor kind before losing proof and retries restoration after checking an outstanding comments receipt. Article and Note limits share a warning. Outside link exposure clears only after a confirmed manual sound restore with no pending link. Still exercise a pending receipt, an unusually long paste, a failed save and a closed outside link on the phone. Avoid making a real post to exercise recovery.
+
+## Samsung on 384d8de
+
+The interrupted local editor returned after the upgrade and closed without editing. Search for astronomy, Posts and the first Read article opened the native reader with Comments, Aa and Menu. Jump to section offered Beginning and End of available text. Choosing End brought the continuation button into view. The article contained no intermediate headings. Find in article accepted a common word and closed. This confirms the entry path only. Verify a distinctive phrase, missing text, duplicate headings, an inserted block and rotation on a longer article. No comment, reaction or publication sent.
