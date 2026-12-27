@@ -212,7 +212,13 @@ public final class MainActivity extends ComponentActivity {
             String route = uri.getEncodedPath();
             if (route == null || route.isEmpty()) route = "/";
             // A body link must not bypass the same mark-read warning as the tab.
-            if (sensitive(route)) { reader.openSection(route); return; }
+            String decoded = uri.getPath();
+            if (decoded != null && decoded.matches("/(?:chat|activity)(?:/.*)?")) {
+                String section = decoded.startsWith("/chat") ? "/chat" : "/activity";
+                if (decoded.replaceAll("/+$", "").equals(section)) reader.openSection(section);
+                else reader.confirmReadLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+                return;
+            }
             if (uri.getFragment() != null && samePage(path, route)) {
                 if (!reader.jumpToFragment(uri.getFragment())) site(null);
                 return;
@@ -645,6 +651,10 @@ public final class MainActivity extends ComponentActivity {
     private void resumeEditor(String owner, long ticket) {
         if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
         SharedPreferences state = interruption(owner);
+        if (state.getBoolean("reply", false)) {
+            state.edit().remove("reply").apply();
+            android.widget.Toast.makeText(this, "Reopen the comment to continue your private reply.", android.widget.Toast.LENGTH_LONG).show();
+        }
         if (state.getBoolean("article", false)) writeArticle();
         else if (draft != null && state.getBoolean("note", false)) {
             draft.edit();
@@ -741,12 +751,21 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    private boolean sameComment(String id, JSONObject selected) {
+        JSONObject live = reader.selectedComment(id);
+        if (live != null && selected != null && id.equals(selected.optString("id")) &&
+                selected.optString("author").equals(live.optString("author")) &&
+                selected.optString("text").equals(live.optString("text"))) return true;
+        android.widget.Toast.makeText(this, "This comment changed. Try again.", android.widget.Toast.LENGTH_SHORT).show();
+        return false;
+    }
+
     void writeReply(String id) {
         long ticket = generation;
         JSONObject selected = reader.selectedComment(id);
         if (selected == null || !current(ticket)) return;
         worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && reader.selectedComment(id) == selected) withReply(id, null);
+            if (current(ticket) && sameComment(id, selected)) withReply(id, null);
         }));
     }
 
@@ -762,7 +781,7 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((proof, failure) -> {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
             if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (reader.selectedComment(id) != selected) return;
+            if (!sameComment(id, selected)) return;
             if (editor != null) {
                 if (!editor.isShowing()) return;
                 site(null, "Check the recipient and paste manually. Nothing has been sent.");
@@ -933,7 +952,8 @@ public final class MainActivity extends ComponentActivity {
         if (!switching && !website && observedScope != null) {
             boolean article = articleDraft != null && articleDraft.editing();
             boolean note = draft != null && draft.editing();
-            if (article || note) interruption(observedScope).edit()
+            boolean reply = reader.editingReply();
+            if (article || note || reply) interruption(observedScope).edit().putBoolean("reply", reply)
                 .putBoolean("article", article).putBoolean("note", note).apply();
         }
     }
@@ -946,9 +966,9 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onResume() {
         super.onResume();
         // A brief interruption may have left the editor open.
-        if (observedScope != null && ((articleDraft != null && articleDraft.editing()) ||
+        if (observedScope != null && (reader.editingReply() || (articleDraft != null && articleDraft.editing()) ||
                 (draft != null && draft.editing()))) {
-            interruption(observedScope).edit().remove("article").remove("note").apply();
+            interruption(observedScope).edit().remove("article").remove("note").remove("reply").apply();
         }
     }
 

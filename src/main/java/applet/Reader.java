@@ -392,6 +392,17 @@ final class Reader {
         };
     }
 
+    void confirmReadLink(String route) {
+        String original = destination;
+        if (page == null) return;
+        contents = readerDialog().setTitle("Open this link on Substack?")
+            .setMessage("Substack may mark items read when this page loads.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open", (dialog, which) -> {
+                if (page != null && original.equals(destination)) app.site(route);
+            }).show();
+    }
+
     void openSection(String route) {
         if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
         String original = destination;
@@ -795,11 +806,17 @@ final class Reader {
             commentStatus.setText("Open Substack to check this discussion.");
     }
 
+    private boolean discussionSettled;
+
     private void updateComments() {
         int count = commentAdapter.getCount();
         if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
-        else if (page.has("comments")) commentStatus.setText("No visible comments yet");
+        else if (page.has("comments")) commentStatus.setText(discussionSettled ? "No visible comments yet" : "Checking for visible comments…");
         commentAdapter.notifyDataSetChanged();
+    }
+
+    boolean editingReply() {
+        return flushReply != null && contents != null && contents.isShowing();
     }
 
     JSONObject selectedComment(String id) {
@@ -938,6 +955,7 @@ final class Reader {
         panel.addView(comments, new LinearLayout.LayoutParams(-1, available / 2));
         panel.addView(button("View all or reply on Substack", () -> app.site(null)));
         AlertDialog opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
+        discussionSettled = false;
         discussion = opened;
         opened.setOnDismissListener(d -> {
             comments.setAdapter(null);
@@ -946,7 +964,12 @@ final class Reader {
         opened.show();
         updateComments();
         if (!page.has("comments")) app.openComments();
-        panel.postDelayed(() -> { if (discussion == opened) commentsUnavailable(); }, 9000);
+        panel.postDelayed(() -> {
+            if (discussion != opened) return;
+            discussionSettled = true;
+            if (commentAdapter.getCount() == 0 && page.has("comments")) commentStatus.setText("No visible comments yet");
+            else commentsUnavailable();
+        }, 9000);
     }
 
     LinearLayout playerBar() {
