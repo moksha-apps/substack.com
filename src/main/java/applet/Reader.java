@@ -192,13 +192,10 @@ final class Reader {
         String[] routes = search ? new String[]{query, query + "?searching=all_posts", query + "?searching=publication",
             query + "?searching=profile", query + "?searching=podcast"} : podcasts ? PODCAST_ROUTES : INBOX_ROUTES;
         for (int i = 0; i < labels.length; i++) {
-            boolean website = search && i > 1;
             String route = routes[i];
             Button tab = button(labels[i], () -> {
-                if (website) app.site(route);
-                else if (!destination.equals(route)) app.navigate(route);
+                if (!destination.equals(route)) app.navigate(route);
             });
-            if (website) tab.setContentDescription(labels[i] + " on Substack");
             strip.addView(tab);
             selection(tab, destination.equals(route));
             if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
@@ -379,6 +376,21 @@ final class Reader {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
         box.setPadding(dp(20), dp(14), dp(20), dp(14));
+        if ("directory".equals(row.optString("kind"))) {
+            box.addView(text(row.optString("title"), 21, ink, Typeface.DEFAULT_BOLD));
+            String summary = row.optString("text");
+            if (!summary.isEmpty()) {
+                TextView description = text(summary, 16, muted, Typeface.DEFAULT);
+                description.setLineSpacing(0, 1.18f);
+                description.setPadding(0, dp(6), 0, dp(8));
+                box.addView(description);
+            }
+            String label = "Open " + row.optString("category");
+            if (row.optBoolean("external")) label += " · separate session";
+            box.addView(text(label, 14, accent, Typeface.DEFAULT_BOLD));
+            box.setOnClickListener(v -> app.link(row.optString("target")));
+            return box;
+        }
         boolean publication = "publication".equals(row.optString("kind"));
         boolean post = publication || "post".equals(row.optString("kind"));
         boolean reply = "reply".equals(row.optString("kind"));

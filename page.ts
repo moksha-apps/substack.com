@@ -203,12 +203,34 @@ function readComments(doc: Document) {
   return rows;
 }
 
+function directoryResults(doc: Document, filter: string, rows: object[]) {
+  const seen = new Set<string>();
+  const selector = '.reader2-page-body [class*="searchResultRow-"] > a[href]';
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
+    if (link.protocol !== 'https:' || link.username || link.password || link.href.length > 2048) continue;
+    const profile = filter === 'profile';
+    if (profile && (link.origin !== 'https://substack.com' || !/^\/@[\w.-]+$/.test(link.pathname))) continue;
+    if (filter === 'podcast' && !/^\/(?:s\/[^/]+\/)?podcast\/?$/.test(link.pathname)) continue;
+    if (filter === 'publication' && link.pathname !== '/') continue;
+    const target = link.origin + link.pathname;
+    if (seen.has(target)) continue;
+    const lines = link.innerText.split('\n').map(s => s.trim()).filter(Boolean);
+    const title = lines.shift()?.slice(0, 140);
+    if (!title) continue;
+    seen.add(target);
+    rows.push({kind: 'directory', title, target, text: lines.join('\n').slice(0, 450),
+      category: profile ? 'profile' : filter, external: link.origin !== 'https://substack.com'});
+    if (rows.length === 24) break;
+  }
+}
+
 function extract(doc: Document) {
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
-  if (pathname.startsWith('/search/') && filter && filter !== 'all_posts') return '';
+  const directory = pathname.startsWith('/search/') && filter && ['profile','publication','podcast'].includes(filter);
+  if (pathname.startsWith('/search/') && filter && !directory && filter !== 'all_posts') return '';
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
-  const path = posts ? pathname + '?searching=all_posts' : pathname;
+  const path = posts || directory ? pathname + '?searching=' + filter : pathname;
   const profile = owner(doc);
   if (!profile) return '';
   const data = { path, rows: [] as object[], overflow: false, empty: '', media: '', profile };
@@ -225,6 +247,8 @@ function extract(doc: Document) {
     articleRows(body, data.rows);
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
+  } else if (directory && filter) {
+    directoryResults(doc, filter, data.rows);
   } else if (posts || path.startsWith('/inbox')) {
     const seen = new Set<string>();
     for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
