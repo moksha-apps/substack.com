@@ -471,6 +471,7 @@ final class Reader {
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (same && data != page) {
+            if (matchRow >= 0) relocateMatch(page.optJSONArray("rows"), rows);
             boolean restore = !scrolling && list.getChildCount() > 0;
             if (restore) rememberAnchor();
             page = data;
@@ -483,7 +484,15 @@ final class Reader {
         }
         int first = same ? list.getFirstVisiblePosition() : 0;
         int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
+        // Preserve Find only on a redraw of this very page. Account loss calls clear directly.
+        String phrase = same ? searchPhrase : "";
+        int row = matchRow, offsetInRow = matchOffset;
         clear();
+        if (!phrase.isEmpty()) {
+            searchPhrase = phrase;
+            matchRow = row;
+            matchOffset = offsetInRow;
+        }
         page = data;
         lastMessage = null;
         article = MainActivity.isDetail(path);
@@ -852,6 +861,25 @@ final class Reader {
         for (int i = from; i <= normalized.length() - term.length(); i++)
             if (normalized.regionMatches(true, i, term, 0, term.length())) return i;
         return -1;
+    }
+
+    private void relocateMatch(JSONArray before, JSONArray after) {
+        JSONObject selected = before.optJSONObject(matchRow);
+        if (selected == null) { matchRow = matchOffset = -1; return; }
+        String kind = selected.optString("kind"), value = selected.optString("text");
+        int occurrence = 0;
+        for (int i = 0; i < matchRow; i++) {
+            JSONObject block = before.optJSONObject(i);
+            if (kind.equals(block.optString("kind")) && value.equals(block.optString("text"))) occurrence++;
+        }
+        for (int i = 0; i < after.length(); i++) {
+            JSONObject block = after.optJSONObject(i);
+            if (kind.equals(block.optString("kind")) && value.equals(block.optString("text")) && occurrence-- == 0) {
+                matchRow = i;
+                return;
+            }
+        }
+        matchRow = matchOffset = -1;
     }
 
     private boolean findNext(String term) {

@@ -157,6 +157,7 @@ public final class MainActivity extends ComponentActivity {
             visit = null;
             invalidate();
             if (!website) reload();
+            else if (quiet) soundNotice();
         } else if (signal instanceof SessionSignal.Account account) {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
                 rememberEditor();

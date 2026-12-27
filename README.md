@@ -1,6 +1,6 @@
 # Substack for Android
 
-This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Check the installed API before building.
+This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Use the CLI and local Android artifacts from Moksha `9b560305300e90a76c2c223e0f62852c1a3db2ba` or a compatible checkout. Older exports under the same version can lack browser mute and renderer recovery. Rebuild the local platform and check the installed API before building.
 
 ```sh
 moksha applet kit api --target java --json
