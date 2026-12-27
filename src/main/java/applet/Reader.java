@@ -492,6 +492,12 @@ final class Reader {
         content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     }
 
+    void expansion(boolean pending) {
+        if (more == null) return;
+        more.setEnabled(!pending);
+        more.setText(pending ? "Loading more…" : "Retry loading more");
+    }
+
     private String continuation(JSONObject data) {
         if (data.optBoolean("truncated")) return "Shortened for this view · Continue on Substack";
         if (data.optBoolean("more")) return "Show more";
@@ -514,6 +520,7 @@ final class Reader {
             if (restore) rememberAnchor();
             page = data;
             if (restore) resolveAnchor(path);
+            more.setEnabled(true);
             more.setText(continuation(data));
             adapter.notifyDataSetChanged();
             if (commentAdapter != null) updateComments();

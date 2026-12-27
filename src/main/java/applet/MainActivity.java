@@ -67,16 +67,27 @@ public final class MainActivity extends ComponentActivity {
     private final java.util.LinkedHashMap<String, Integer> limits = new java.util.LinkedHashMap<>();
 
     private long feedRevision;
+    private boolean expanding, retryExpansion;
 
     void showMore() {
-        if (!current(generation) || observedScope == null || isDetail(path)) return;
+        if (expanding || !current(generation) || observedScope == null || isDetail(path)) return;
         int count = limits.getOrDefault(path, 24);
-        if (count >= 120) return;
+        if (count >= 120 && !retryExpansion) return;
+        expanding = true;
+        reader.expansion(true);
         if (limits.size() >= 24 && !limits.containsKey(path)) limits.remove(limits.keySet().iterator().next());
-        limits.put(path, count + 24);
+        if (!retryExpansion) limits.put(path, count + 24);
         // Keep this proven page and its anchor until the expanded feed arrives.
         // Account invalidation still retires every revision immediately.
         observe(generation, observedScope);
+        long request = feedRevision;
+        handler.postDelayed(() -> {
+            if (expanding && request == feedRevision) {
+                expanding = false;
+                retryExpansion = true;
+                reader.expansion(false);
+            }
+        }, 8000);
     }
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
@@ -182,6 +193,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void invalidate() {
+        expanding = retryExpansion = false;
         stopMedia();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
@@ -400,6 +412,8 @@ public final class MainActivity extends ComponentActivity {
                     if (revision != feedRevision || !current(ticket) || sequence != delivery) return;
                     if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
+                        if (page.optJSONArray("rows") != null && page.optJSONArray("rows").length() > 0)
+                            expanding = retryExpansion = false;
                         boolean firstProof = observedScope == null;
                         observedScope = owner;
                         path = actual;
