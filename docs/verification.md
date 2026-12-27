@@ -61,3 +61,9 @@ The assigned emulator ran Android 17. Boot, foreground activity, window, input, 
 * Browser Save changed to Unsave. The reverse action restored Save. This check only covers the website. Reactions, restacks, follow changes, publication subscriptions, editor attachments, scheduled publishing and account settings changes remain unverified.
 
 Opus confirmed the earlier paragraph, repeated review and repeat transfer fixes through 6206eaa. The follow-up preserves hard breaks within a paragraph, checks for a receipt before reviewing a cancellation, serializes two pending recoveries and distinguishes an empty discussion. No forced pre-grant cancellation, simultaneous pending receipts or process death during review was reproduced. Proof loss in a second signed-in account remains untested.
+
+## Profile and article follow-up
+
+On 497fa33, an author's Reads tab showed publication links marked as separate sessions. Replies and Likes each showed discussion links. Exact result order and completeness were not compared. Repeating the agreed account check showed a sign-in prompt without private rows in slot 2. Returning to slot 1 restored the feed and the local four-line Note with its empty line. Review stayed disabled. The developer chose this check because only one account was available.
+
+On 7b719d8, Menu and Jump to section opened the picker. End of available text reached Continue on Substack. Beginning restored the article header. A jump to a named heading still needs a sample with section headings. Share link opened the Android chooser. Back restored the article. No destination was selected. The default Dev build, strict adapter check, applet prepare and check passed before the matching-signature upgrade.

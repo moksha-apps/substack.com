@@ -96,3 +96,11 @@ One Comment button in the article overlay opened .comments-page without leaving 
 ## Composer handoff
 
 At desktop width use Create, then Note. Other menu choices included Article, Video, Podcast, Live and Recording studio. The editable ProseMirror area can use separate paragraphs for individual lines and a placeholder break for an empty line. Reading innerText can introduce additional blank lines. Compare the paragraph structure before opening the visible editor. Cancel can offer Save to Drafts. The local copy and website draft are independent. A local transfer confirmation says only that the website editor contained the text.
+
+## Reads, notifications and settings
+
+The sampled /@handle/reads page kept the original profile behind a second panel. Only the selected Subscriptions tab identified the panel to read. Its body contained publication anchors alongside subscription buttons. Read the anchor text and external host separately from the button. Do not infer that the viewer subscribes to the same publications. The applet limits this preview to 24 distinct publication hosts.
+
+Activity kept /activity when changing tabs. All, Replies and Restacks used role=tab and changed aria-selected. Each had its own empty message. Replies includes mentions. A URL alone cannot restore a selected tab here. The sample did not contain a notification to open.
+
+Settings grouped subscriptions, marketing, notifications, content preferences, muted and blocked accounts, interests, content types, privacy, cookies, security and connected apps. Multiple controls had the same Manage label. Match their surrounding section before interacting. No setting changes were made.
