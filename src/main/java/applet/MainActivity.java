@@ -413,12 +413,12 @@ public final class MainActivity extends ComponentActivity {
         @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
             if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
                 if (player != null) stopMedia();
-                else if (website) pauseOutput();
+                else if (website) pauseOutput(false);
             }
         }
     };
 
-    private void pauseOutput() {
+    private void pauseOutput(boolean hadPlayer) {
         Session client = session;
         if (client == null) return;
         int ticket = ++pauseTicket;
@@ -429,19 +429,21 @@ public final class MainActivity extends ComponentActivity {
                 if (started) showPauseWarning();
             }
         }, 2000);
-        pauseAttempt(client, ticket, 0);
+        pauseAttempt(client, ticket, 0, hadPlayer);
     }
 
-    private void pauseAttempt(Session client, int ticket, int attempt) {
+    private void pauseAttempt(Session client, int ticket, int attempt, boolean hadPlayer) {
         if (session != client || ticket != pauseTicket || isDestroyed()) return;
         control("stopLocal").whenCompleteAsync((state, error) -> {
             if (session != client || ticket != pauseTicket || isDestroyed()) return;
-            if (error == null && state != null && state.optBoolean("paused") && state.optInt("observed") > 0) {
+            int observed = error == null && state != null ? state.optInt("observed", -1) : -1;
+            // An ordinary website visit can have no player. Losing a known player is different.
+            if ((observed == 0 && !hadPlayer) || (observed > 0 && state.optBoolean("paused"))) {
                 pauseTicket++;
                 pauseUnconfirmed = false;
                 return;
             }
-            if (attempt < 2) handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1), 180);
+            if (attempt < 2) handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1, hadPlayer), 180);
         }, main);
     }
 
@@ -454,7 +456,7 @@ public final class MainActivity extends ComponentActivity {
         statusFailures = 0;
         controlling = false;
         if (session != null) {
-            pauseOutput();
+            pauseOutput(true);
             session.place("main", PagePlace.COVERED);
         }
     }
@@ -660,7 +662,7 @@ public final class MainActivity extends ComponentActivity {
     }
     @Override protected void onStop() {
         started = false;
-        if (player == null && website) pauseOutput();
+        if (player == null && website) pauseOutput(false);
         invalidate();
         super.onStop();
     }
