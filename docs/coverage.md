@@ -27,3 +27,11 @@ On the same build a public astronomy search reached Top and Posts. A result open
 ## Samsung on 5a82884
 
 The signed-in landing page opened the local article editor through Menu. Title, body, private copy notice, Select text, Open Substack and Close appeared. Verify that a private synthetic body survives reopening before relying on recovery. The next revision recognizes a heading wrapped in a single container and waits for a profile tab without reloading it. Check these against live content.
+
+## Samsung on 679b855
+
+The synthetic text entered locally on 5a82884 was present after the upgrade and reopening Menu → Local article draft. Closed the editor without opening the publishing site. Existing website drafts were untouched.
+
+## Reader follow-up
+
+Podcast lists now follow validated show and collection links. Native Resume is restricted to an already played local element on the same article and media source. Website controls handle first play. Test a changed source, Pause and a denied resume. The activity keeps its browser on keyboard, font scale and density changes. Check text sizing, active dialogs, playback and reading position on a device.

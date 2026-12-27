@@ -678,6 +678,13 @@ public final class MainActivity extends ComponentActivity {
             android.widget.Toast.LENGTH_LONG).show();
     }
 
+    @Override public void onConfigurationChanged(android.content.res.Configuration config) {
+        super.onConfigurationChanged(config);
+        if (reader != null && reader.refreshMetrics() && player != null) {
+            reader.refreshPlayerMetrics(player);
+        }
+    }
+
     @Override protected void onStart() {
         super.onStart();
         started = true;

@@ -46,6 +46,10 @@ final class Reader {
     private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
     private int ink, muted, surface, size;
+    private int density;
+    private float fontScale;
+    private String lastMessage;
+    private boolean lastRetry;
     int accent;
     int paper;
     private boolean article, note, confirmed;
@@ -153,6 +157,8 @@ final class Reader {
 
     Reader(MainActivity activity, SharedPreferences settings) {
         app = activity;
+        density = app.getResources().getConfiguration().densityDpi;
+        fontScale = app.getResources().getConfiguration().fontScale;
         prefs = settings;
         slot = prefs.getInt("slot", 1);
         size = prefs.getInt("size", 19);
@@ -178,6 +184,34 @@ final class Reader {
         });
         palette(prefs.getString("theme", THEMES[0]));
         message("Opening Substack…", false);
+    }
+
+    // Size and keyboard changes can relayout the existing screen. Only refresh
+    // pixel dimensions on an actual density or font scale change.
+    boolean refreshMetrics() {
+        var config = app.getResources().getConfiguration();
+        if (density == config.densityDpi && fontScale == config.fontScale) return false;
+        density = config.densityDpi;
+        fontScale = config.fontScale;
+        for (LinearLayout row : new LinearLayout[]{header, footer}) {
+            row.setPadding(dp(8), dp(4), dp(8), dp(4));
+        }
+        var params = progress.getLayoutParams();
+        params.height = dp(2);
+        progress.setLayoutParams(params);
+        if (page != null) show(page);
+        else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
+        else reconnect();
+        ViewCompat.requestApplyInsets(screen);
+        return true;
+    }
+
+    void refreshPlayerMetrics(LinearLayout strip) {
+        for (int i = 0; i < strip.getChildCount(); i++) {
+            TextView child = (TextView) strip.getChildAt(i);
+            child.setTextSize(child instanceof Button ? 15 : 13);
+        }
+        ViewCompat.requestApplyInsets(strip);
     }
 
     private void palette(String name) {
@@ -344,6 +378,8 @@ final class Reader {
 
     void message(String status, boolean retry, boolean verified) {
         clear();
+        lastMessage = status;
+        lastRetry = retry;
         confirmed = verified;
         bars();
         LinearLayout box = column();
@@ -370,6 +406,7 @@ final class Reader {
 
     void reconnect() {
         clear();
+        lastMessage = null;
         content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     }
 
@@ -398,6 +435,7 @@ final class Reader {
         int top = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         clear();
         page = data;
+        lastMessage = null;
         article = MainActivity.isDetail(path);
         note = article && path.contains("/note/");
         if (article && !same) { first = articlePosition; top = articleOffset; }
