@@ -24,9 +24,12 @@ final class ArticleDraft {
     private final BooleanSupplier live;
     private final Runnable save = this::saveChanges;
     private boolean dirty;
+    private int revision;
+    private final java.util.concurrent.Executor worker;
 
-    ArticleDraft(MainActivity app, String scope, BooleanSupplier live) {
+    ArticleDraft(MainActivity app, String scope, java.util.concurrent.Executor worker, BooleanSupplier live) {
         this.live = live;
+        this.worker = worker;
         storage = app.getSharedPreferences("article-" + scope, MainActivity.MODE_PRIVATE);
         LinearLayout page = new LinearLayout(app);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -52,6 +55,7 @@ final class ArticleDraft {
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
             public void afterTextChanged(Editable value) {
                 if (!live.getAsBoolean()) return;
+                revision++;
                 dirty = true;
                 status.setText("Editing local copy · " + body.length() + " / 60000");
                 main.removeCallbacks(save);
@@ -79,7 +83,15 @@ final class ArticleDraft {
         input.setSaveEnabled(false);
         input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(max)});
+        InputFilter limit = new InputFilter.LengthFilter(max);
+        input.setFilters(new InputFilter[]{(source, start, end, dest, left, right) -> {
+            CharSequence allowed = limit.filter(source, start, end, dest, left, right);
+            if (allowed != null && allowed.length() < end - start) {
+                android.widget.Toast.makeText(app, hint + " has a " + max + " character limit. Some text was omitted.",
+                    android.widget.Toast.LENGTH_LONG).show();
+            }
+            return allowed;
+        }});
         return input;
     }
 
@@ -98,10 +110,22 @@ final class ArticleDraft {
     private void saveChanges() {
         if (!dirty) return;
         // The preferences instance belongs to the original owner even during proof retirement.
-        storage.edit().putString("title", title.getText().toString())
-            .putString("body", body.getText().toString()).putInt("cursor", body.getSelectionStart()).apply();
+        int edit = revision;
+        SharedPreferences.Editor snapshot = storage.edit().putString("title", title.getText().toString())
+            .putString("body", body.getText().toString()).putInt("cursor", body.getSelectionStart());
         dirty = false;
-        if (live.getAsBoolean()) status.setText("Local copy · " + body.length() + " / 60000 · Not sent");
+        if (live.getAsBoolean()) status.setText("Saving on this device…");
+        worker.execute(() -> {
+            boolean saved = snapshot.commit();
+            main.post(() -> {
+                if (revision != edit || !live.getAsBoolean()) return;
+                dirty = !saved;
+                status.setText(saved ? "Local copy · " + body.length() + " / 60000 · Not sent"
+                    : "Could not save. Keep the editor open and copy your text.");
+                if (!saved && !dialog.isShowing()) android.widget.Toast.makeText(body.getContext(),
+                    "Draft save failed. Reopen the local editor.", android.widget.Toast.LENGTH_LONG).show();
+            });
+        });
     }
 
     void close() {

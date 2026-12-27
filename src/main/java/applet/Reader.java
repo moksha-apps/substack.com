@@ -46,7 +46,7 @@ final class Reader {
     private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
     private int ink, muted, surface, size;
-    private int density;
+    private int density, widthDp, heightDp;
     private float fontScale;
     private String lastMessage;
     private boolean lastRetry;
@@ -157,6 +157,8 @@ final class Reader {
 
     Reader(MainActivity activity, SharedPreferences settings) {
         app = activity;
+        widthDp = app.getResources().getConfiguration().screenWidthDp;
+        heightDp = app.getResources().getConfiguration().screenHeightDp;
         density = app.getResources().getConfiguration().densityDpi;
         fontScale = app.getResources().getConfiguration().fontScale;
         prefs = settings;
@@ -186,11 +188,21 @@ final class Reader {
         message("Opening Substack…", false);
     }
 
-    // Size and keyboard changes can relayout the existing screen. Only refresh
-    // pixel dimensions on an actual density or font scale change.
+    // Keep dialogs open across rotations and resize their content in place.
     boolean refreshMetrics() {
         var config = app.getResources().getConfiguration();
-        if (density == config.densityDpi && fontScale == config.fontScale) return false;
+        if (density == config.densityDpi && fontScale == config.fontScale &&
+                widthDp == config.screenWidthDp && heightDp == config.screenHeightDp) return false;
+        widthDp = config.screenWidthDp;
+        heightDp = config.screenHeightDp;
+        if (discussion != null && discussion.isShowing()) {
+            ListView comments = discussion.findViewById(android.R.id.list);
+            if (comments != null) {
+                comments.getLayoutParams().height = app.getResources().getDisplayMetrics().heightPixels / 2;
+                comments.requestLayout();
+                if (commentAdapter != null) commentAdapter.notifyDataSetChanged();
+            }
+        }
         density = config.densityDpi;
         fontScale = config.fontScale;
         for (LinearLayout row : new LinearLayout[]{header, footer}) {
@@ -199,7 +211,9 @@ final class Reader {
         var params = progress.getLayoutParams();
         params.height = dp(2);
         progress.setLayoutParams(params);
-        if (page != null) show(page);
+        if (page != null && discussion != null) {
+            if (adapter != null) adapter.notifyDataSetChanged();
+        } else if (page != null) show(page);
         else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
         else reconnect();
         ViewCompat.requestApplyInsets(screen);
@@ -692,6 +706,7 @@ final class Reader {
         commentStatus.setPadding(dp(16), dp(16), dp(16), dp(16));
         panel.addView(commentStatus);
         ListView comments = new ListView(app);
+        comments.setId(android.R.id.list);
         comments.setItemsCanFocus(true);
         commentAdapter = new BaseAdapter() {
             public int getCount() {

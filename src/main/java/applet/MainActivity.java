@@ -665,7 +665,7 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (articleDraft == null) articleDraft = new ArticleDraft(this, owner,
+            if (articleDraft == null) articleDraft = new ArticleDraft(this, owner, worker,
                 () -> current(ticket) && owner.equals(observedScope));
             articleDraft.show();
         }, main);
@@ -784,7 +784,7 @@ public final class MainActivity extends ComponentActivity {
         close();
         handler.removeCallbacksAndMessages(null);
         reader.artwork.close();
-        worker.shutdownNow();
+        worker.shutdown(); // Let queued draft writes finish after the activity closes.
         super.onDestroy();
     }
 }
