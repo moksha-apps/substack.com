@@ -614,7 +614,7 @@ final class Reader {
                         for (int i = 0; i < rows.length(); i++) {
                             JSONObject live = rows.optJSONObject(i);
                             if (target.equals(live.optString("target")) && row.optString("title").equals(live.optString("title"))) {
-                                app.openAccountLink(target);
+                                app.openAccountLink(target, row.optString("title"));
                                 return;
                             }
                         }

@@ -248,6 +248,21 @@ function directoryResults(doc: Document, filter: string, rows: object[], limit: 
   }
 }
 
+// Settings uses plain labels as well as linked headings. Never export field values.
+function settingsSections(doc: Document) {
+  const labels = /^(?:subscriptions|notifications|marketing|content preferences|muted accounts|blocked accounts|interests|content types|privacy|cookies|security|connected apps|account|profile|appearance|email settings|video autoplay|autoplay videos|explicit content|theme|push notifications|email notifications)$/i;
+  const found = new Map<string, HTMLElement>();
+  const walker = doc.createTreeWalker(doc.querySelector('main,[role="main"]') || doc.body, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const title = node.textContent?.trim() ?? '';
+    const item = node.parentElement;
+    if (!labels.test(title) || !item || item.closest('nav,footer,header,script,style,textarea,select,button,[contenteditable],[hidden],[inert],[aria-hidden=true],[role=dialog]')) continue;
+    if (!item.getClientRects().length || getComputedStyle(item).visibility !== 'visible') continue;
+    if (!found.has(title)) found.set(title, item);
+  }
+  return found;
+}
+
 function extract(doc: Document, profile: string, visible: number) {
   const limit = visible + 1;
   const pathname = doc.location.pathname;
@@ -262,22 +277,21 @@ function extract(doc: Document, profile: string, visible: number) {
   const main = doc.querySelector('main,[role="main"]');
   if (path === '/activity' || path === '/chat' || path === '/settings') {
     // Account-bound read only. Never infer a recipient or submit a setting from these rows.
-    if (main) {
+    if (path === '/settings') {
+      for (const title of settingsSections(doc).keys()) data.rows.push({kind: 'accountLink', title, target: ''});
+      if (!data.rows.length) data.empty = 'Open Substack to review your settings';
+    } else if (main) {
       const seen = new Set<string>();
-      const settings = path === '/settings';
       const activity = path === '/activity';
-      const selector = settings ? 'h1,h2,h3,[role="heading"],a[href]' : 'a[href]';
-      for (const node of main.querySelectorAll<HTMLElement>(selector)) {
+      for (const node of main.querySelectorAll<HTMLAnchorElement>('a[href]')) {
         if (data.rows.length >= visible) break;
         if (!node.getClientRects().length || node.closest('nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) continue;
-        const link = node instanceof HTMLAnchorElement ? node : null;
-        if (link && (link.origin !== 'https://substack.com' || link.username || link.password || link.search || link.hash)) continue;
-        const target = link?.pathname ?? '';
-        if (settings && link && !/^\/settings\/[a-z_-]+$/.test(target)) continue;
+        if (node.origin !== 'https://substack.com' || node.username || node.password || node.search || node.hash) continue;
+        const target = node.pathname;
         if (activity && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
         if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]+$/.test(target)) continue;
         const title = node.innerText.split('\n').map(x => x.trim()).find(Boolean)?.slice(0, 150);
-        if (!title || (settings && !/^(?:subscriptions|notifications|marketing|content preferences|muted accounts|blocked accounts|interests|content types|privacy|cookies|security|connected apps|account|profile|appearance|email settings)$/i.test(title))) continue;
+        if (!title) continue;
         if (target.length > 240) continue;
         const key = target || title;
         if (seen.has(key)) continue;
@@ -564,6 +578,13 @@ startAgent(definePageModule({
     }
   },
   controls: {
+    revealSetting(args: {title: string}, doc: Document) {
+      if (doc.location.pathname !== '/settings' || !owner(doc)) return false;
+      const section = settingsSections(doc).get(args.title);
+      if (!section) return false;
+      section.scrollIntoView({block: 'center', behavior: 'instant'});
+      return true;
+    },
     playback(args: {route: string; operation: string; key?: string}, doc: Document) {
       if (args.operation === 'stopLocal') return pauseLocal(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');

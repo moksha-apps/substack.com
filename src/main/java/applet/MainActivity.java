@@ -746,14 +746,22 @@ public final class MainActivity extends ComponentActivity {
         site("/", "Choose Create for a Note, article, video or podcast");
     }
 
-    void openAccountLink(String target) {
+    void openAccountLink(String target, String title) {
         long ticket = generation;
         String owner = observedScope;
         if (owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            site(target.isEmpty() ? null : target);
+            if (!target.isEmpty()) { site(target); return; }
+            if (!path.equals("/settings")) return;
+            String args = "{\"title\":" + JSONObject.quote(title) + "}";
+            session.control("main", "revealSetting", args, JSON, "true"::equals)
+                .whenCompleteAsync((found, failure) -> {
+                    if (!current(ticket) || !owner.equals(observedScope)) return;
+                    if (failure != null || !Boolean.TRUE.equals(found)) { reload(); return; }
+                    site(null);
+                }, main);
         }, main);
     }
 
