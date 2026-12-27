@@ -80,7 +80,10 @@ function articleRows(body: Element, rows: object[]) {
   const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
   if (title) rows.push({ kind: 'title', text: title });
   const article = body.closest('article');
-  const source = article && postIdentity(article);
+  const head = article?.querySelector('header,.post-header');
+  const deck = head?.querySelector<HTMLElement>('.subtitle,.post-subtitle');
+  if (deck?.getClientRects().length && deck.innerText.trim()) rows.push({kind: 'deck',text:deck.innerText.trim().slice(0,500)});
+  const source = head && postIdentity(head);
   if (source && 'author' in source) rows.push({kind: 'byline', ...source});
   for (const block of body.children) {
     if (block.matches('script,style,[hidden]')) continue;
@@ -136,7 +139,9 @@ function identity(link: HTMLAnchorElement, card: Element) {
     .find(a => a.origin === link.origin && a.pathname === link.pathname && a.querySelector('img'))?.querySelector('img');
   const source = image?.currentSrc || image?.src || '';
   const avatar = /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? source : '';
-  return {author, profile: link.pathname, avatar};
+  const times = card.querySelectorAll<HTMLElement>('time[datetime]');
+  const when = times.length === 1 && times[0].getClientRects().length ? times[0].innerText.trim().slice(0,22) : '';
+  return {author, profile: link.pathname, avatar, when};
 }
 
 function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {

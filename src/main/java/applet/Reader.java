@@ -246,7 +246,12 @@ final class Reader {
         muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
         accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
         screen.setBackgroundColor(paper);
-        footer.setBackgroundColor(paper);
+        int separator = Color.argb(52,Color.red(ink),Color.green(ink),Color.blue(ink));
+        android.graphics.drawable.LayerDrawable nav = new android.graphics.drawable.LayerDrawable(
+            new android.graphics.drawable.Drawable[]{shape(paper,0),shape(separator,0)});
+        nav.setLayerHeight(1,dp(1));
+        nav.setLayerGravity(1,Gravity.TOP | Gravity.FILL_HORIZONTAL);
+        footer.setBackground(nav);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
@@ -379,20 +384,31 @@ final class Reader {
         return key;
     }
 
+    private String sectionName() {
+        if (destination.startsWith("/search/")) return "Search";
+        if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
+        if (destination.startsWith("/inbox")) return "Inbox";
+        if (MainActivity.isProfile(destination)) return destination.split("/")[1];
+        for (int i=0; i<PATHS.length; i++) if (PATHS[i].equals(destination)) return SECTIONS[i];
+        return "Substack";
+    }
+
     private void bars() {
         filterBar();
         header.removeAllViews();
         footer.removeAllViews();
         boolean back = article || MainActivity.isProfile(destination) || MainActivity.isPodcastList(destination);
         if (back) header.addView(icon("Back", ink, app::back));
-        if (!back) {
+        if (destination.equals("/")) {
             ImageView mark = new ImageView(app);
             mark.setImageDrawable(new Glyph("brand", 0xffff6719, dp(24)));
             mark.setPadding(dp(6),0,0,0);
             header.addView(mark,dp(34),dp(48));
         }
-        TextView title = text(article ? "" : "Substack", 24, ink, Typeface.DEFAULT_BOLD);
+        TextView title = text(article ? "" : sectionName(), 24, ink, Typeface.DEFAULT_BOLD);
         title.setLetterSpacing(-.035f);
+        title.setMaxLines(2);
+        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(5), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         if (article && !note && page != null) header.addView(icon("Comments", ink, this::comments));
@@ -416,7 +432,7 @@ final class Reader {
                 if (page == null) continue;
                 ImageButton write = icon("Note", Color.WHITE, app::writeNote);
                 write.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x33000000), shape(0xffe95008,24), null));
+                    android.content.res.ColorStateList.valueOf(0x33000000), new android.graphics.drawable.InsetDrawable(shape(0xffe95008,24),dp(4)), null));
                 footer.addView(write, dp(48), dp(48));
                 continue;
             }
@@ -605,30 +621,28 @@ final class Reader {
         bars();
         list = new ListView(app);
         list.setItemsCanFocus(true);
-        list.setDivider(new android.graphics.drawable.ColorDrawable(surface));
+        list.setDivider(new android.graphics.drawable.ColorDrawable(Color.argb(40,Color.red(ink),Color.green(ink),Color.blue(ink))));
         list.setDividerHeight(article ? 0 : dp(1));
         list.setVerticalScrollBarEnabled(false);
         list.setCacheColorHint(Color.TRANSPARENT);
-        if (!article) {
-            String name = path.equals("/") ? "For you" : path.startsWith("/inbox/podcasts") ? "Podcasts" : "Search results";
-            for (int i = 0; i < INBOX_ROUTES.length; i++) if (path.equals(INBOX_ROUTES[i])) name = INBOX_NAMES[i];
-            for (int i = 0; i < PATHS.length; i++) if (path.equals(PATHS[i])) name = SECTIONS[i];
-            if (MainActivity.isProfile(path)) name = path.split("/")[1];
-            TextView section = text(name, 22, ink, Typeface.DEFAULT_BOLD);
-            ViewCompat.setAccessibilityHeading(section, true);
-            section.setPadding(dp(20), dp(5), dp(20), dp(3));
+        if (path.startsWith("/search/")) {
+            String query = Uri.decode(path.split("[?]",2)[0].substring("/search/".length()));
+            TextView section = text(query, 20, ink, Typeface.DEFAULT_BOLD);
+            section.setMaxLines(2);
+            section.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            ViewCompat.setAccessibilityHeading(section,true);
+            section.setPadding(dp(20), dp(8), dp(20), dp(8));
             list.addHeaderView(section, null, false);
-        }
-        if (article) {
-            TextView notice = text(note ? "Note and visible replies" : "Available text · Open Substack for the original and access options", 13, muted, Typeface.DEFAULT);
-            notice.setPadding(dp(20), dp(12), dp(20), dp(12));
-            list.addFooterView(notice, null, false);
         }
         more = button(continuation(data), () -> {
             if (page == null) return;
             if (page.optBoolean("more")) app.showMore();
             else app.site(null);
         });
+        if (article) {
+            more.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            more.setPadding(dp(20),dp(10),dp(20),dp(18));
+        }
         app.restoreExpansion();
         list.addFooterView(more, null, false);
         adapter = new BaseAdapter() {
@@ -656,6 +670,8 @@ final class Reader {
                 if (view != list || !article || note || visible == 0) return;
                 View firstChild = view.getChildAt(0);
                 float fraction = firstChild == null ? 0 : -firstChild.getTop() / (float) Math.max(1, firstChild.getHeight());
+                boolean scrollable = view.canScrollVertically(-1) || view.canScrollVertically(1);
+                progress.setVisibility(scrollable ? View.VISIBLE : View.INVISIBLE);
                 progress.setProgress(view.canScrollVertically(1)
                     ? Math.min(999, Math.round(1000 * (first + fraction) / Math.max(1, total - 1))) : 1000);
             }
@@ -827,6 +843,8 @@ final class Reader {
         TextView label = text(author,15,ink,Typeface.DEFAULT_BOLD);
         label.setPadding(dp(10),0,dp(8),0);
         team.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        String time = row.optString("when");
+        if (!time.isBlank()) team.addView(text(time,13,muted,Typeface.DEFAULT));
         String path = row.optString("profile");
         if (MainActivity.isProfile(path)) {
             team.setContentDescription("View profile · " + author);
@@ -890,6 +908,18 @@ final class Reader {
             line.setBackgroundColor(muted);
             rule.addView(line, -1, dp(1));
             return rule;
+        }
+        if (kind.equals("deck")) {
+            TextView subtitle = text(value,Math.max(16,size - 1),muted,Typeface.DEFAULT);
+            subtitle.setPadding(dp(21),0,dp(21),dp(12));
+            subtitle.setLineSpacing(0,1.16f);
+            return subtitle;
+        }
+        if (kind.equals("lead")) {
+            LinearLayout hero = column();
+            hero.setPadding(dp(20),dp(10),dp(20),0);
+            addArtwork(hero,row);
+            return hero;
         }
         if (kind.equals("embed")) {
             LinearLayout media = column();
@@ -1402,14 +1432,16 @@ final class Reader {
         String headline = "Where the last train meets the sea";
         try {
             JSONArray feed = new JSONArray()
-                .put(new JSONObject().put("kind","note").put("author","Nora Ellis").put("profile","/@nora")
+                .put(new JSONObject().put("kind","note").put("author","Nora Ellis").put("when","3h").put("profile","/@nora")
                     .put("text","The station clock is still five minutes fast. I think everyone here likes it that way.").put("src","sample:coast"))
                 .put(new JSONObject().put("kind","post").put("text",headline + "\nA letter from the end of the line.").put("author","Field Journal").put("src","sample:evening"))
-                .put(new JSONObject().put("kind","note").put("author","Robin Brooks").put("profile","/@robin")
+                .put(new JSONObject().put("kind","note").put("author","Robin Brooks").put("when","1d").put("profile","/@robin")
                     .put("text","What is the smallest detail you remember about the place you grew up?"))
                 .put(new JSONObject().put("kind","post").put("text","On walking without a map"));
             JSONArray article = new JSONArray().put(new JSONObject().put("kind","title").put("text",headline))
+                .put(new JSONObject().put("kind","deck").put("text","A letter from the end of the line."))
                 .put(new JSONObject().put("kind","byline").put("author","Field Journal"))
+                .put(new JSONObject().put("kind","lead").put("src","sample:evening"))
                 .put(new JSONObject().put("kind","p").put("text","At six in the morning the platform smells of salt. A gull lands on the timetable and watches us fold our maps."))
                 .put(new JSONObject().put("kind","p").put("text","We came for the railway. What we remember is the silence between the last two stops."))
                 .put(new JSONObject().put("kind","heading").put("text","A slower way home"))
@@ -1485,8 +1517,35 @@ final class Reader {
             add.accept(SECTIONS[i], () -> openSection(route));
         }
         add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
-        contents = readerDialog().setTitle("Account " + slot)
-            .setItems(labels.toArray(new String[0]), (dialog, i) -> actions.get(i).run()).show();
+        LinearLayout choices = column();
+        choices.setBackgroundColor(paper);
+        for (int i = 0; i < labels.size(); i++) {
+            String label = labels.get(i);
+            String group = i == 0 ? article ? "This story" : "Substack" :
+                label.equals("Reading & appearance") ? "Reading and writing" :
+                label.startsWith("Switch to") ? "Account " + slot :
+                label.equals("Subscriptions") ? "Explore" : "";
+            if (!group.isEmpty()) {
+                TextView heading = text(group,14,muted,Typeface.DEFAULT_BOLD);
+                heading.setPadding(dp(20),dp(18),dp(20),dp(5));
+                ViewCompat.setAccessibilityHeading(heading,true);
+                choices.addView(heading);
+            }
+            Runnable action = actions.get(i);
+            Button choice = button(label, () -> {
+                contents.dismiss();
+                action.run();
+            });
+            choice.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            choice.setPadding(dp(20),dp(6),dp(20),dp(6));
+            choice.setTextColor(ink);
+            choices.addView(choice, -1, -2);
+        }
+        ScrollView sheet = new ScrollView(app);
+        sheet.addView(choices);
+        contents = readerDialog().setView(sheet).show();
+        contents.getWindow().setGravity(Gravity.BOTTOM);
+        contents.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 3 / 4);
     }
 
     private void appearance() {
@@ -1520,10 +1579,56 @@ final class Reader {
         query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         query.setHint("Posts, publications or people");
-        contents = readerDialog().setTitle("Search Substack").setView(query)
-            .setPositiveButton("Search", (d, i) -> {
-                String value = query.getText().toString().trim();
-                if (!value.isEmpty()) app.navigate("/search/" + Uri.encode(value));
-            }).setNegativeButton("Cancel", null).show();
+        LinearLayout body = column();
+        body.setBackgroundColor(paper);
+        LinearLayout title = bar();
+        title.addView(icon("Back", ink, () -> contents.dismiss()));
+        title.addView(text("Search",24,ink,Typeface.DEFAULT_BOLD),new LinearLayout.LayoutParams(0,-2,1));
+        body.addView(title);
+        query.setImeOptions(query.getImeOptions() | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        query.setBackground(shape(surface,16));
+        query.setTextColor(ink);
+        query.setHintTextColor(muted);
+        query.setTextSize(17);
+        query.setPadding(dp(16),dp(14),dp(16),dp(14));
+        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1,-2);
+        bounds.setMargins(dp(16),dp(12),dp(16),dp(16));
+        body.addView(query,bounds);
+        if (destination.startsWith("/search/")) {
+            query.setText(Uri.decode(destination.split("[?]",2)[0].substring("/search/".length())));
+            query.selectAll();
+        }
+        String[] names = {"Top","Posts","Publications","People","Podcasts"};
+        String[] suffix = {"","?searching=all_posts","?searching=publication","?searching=profile","?searching=podcast"};
+        java.util.function.IntConsumer submit = index -> {
+            String value = query.getText().toString().trim();
+            if (value.isEmpty()) { query.setError("Enter a search"); return; }
+            contents.dismiss();
+            app.navigate("/search/" + Uri.encode(value) + suffix[index]);
+        };
+        title.addView(icon("Search",accent,() -> submit.accept(0)));
+        query.setOnEditorActionListener((v,id,event) -> {
+            if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            submit.accept(0);
+            return true;
+        });
+        for (int i=0;i<names.length;i++) {
+            int index = i;
+            Button tab = button(names[i],() -> submit.accept(index));
+            tab.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            tab.setPadding(dp(22),0,dp(22),0);
+            tab.setTextColor(ink);
+            tab.setCompoundDrawables(new Glyph("Search",muted,dp(18)),null,null,null);
+            tab.setCompoundDrawablePadding(dp(16));
+            body.addView(tab,-1,-2);
+        }
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.addView(body);
+        contents = readerDialog().setView(scroll).show();
+        contents.getWindow().setLayout(-1,-1);
+        contents.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
+            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+        query.requestFocus();
     }
 }
