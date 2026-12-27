@@ -255,7 +255,7 @@ final class Reader {
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
-        if (!previewOnly) EdgeToEdge.enable(app, bars, bars);
+        EdgeToEdge.enable(app, bars, bars);
     }
 
     private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
@@ -273,7 +273,7 @@ final class Reader {
     private TextView text(CharSequence value, int sp, int color, Typeface face) {
         TextView label = new TextView(app);
         label.setText(value);
-        label.setTextSize(sampleScale * (sp));
+        label.setTextSize(sp);
         label.setTextColor(color);
         label.setTypeface(face);
         label.setIncludeFontPadding(false);
@@ -305,7 +305,7 @@ final class Reader {
         Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
         b.setText(title);
         b.setTextColor(accent);
-        b.setTextSize(sampleScale * (15));
+        b.setTextSize(15);
         b.setAllCaps(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
@@ -416,7 +416,7 @@ final class Reader {
             Button type = button("Aa", this::appearance);
             type.setContentDescription("Reading & appearance");
             type.setTextColor(ink);
-            type.setTextSize(sampleScale * (19));
+            type.setTextSize(19);
             type.setMinimumWidth(dp(48));
             header.addView(type);
         } else header.addView(icon("Search", ink, this::search));
@@ -440,7 +440,7 @@ final class Reader {
             Button tab = button(names[i], () -> openSection(route));
             tab.setSelected(active);
             tab.setTextColor(active ? ink : muted);
-            tab.setTextSize(sampleScale * (12));
+            tab.setTextSize(12);
             tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
             tab.setCompoundDrawablePadding(dp(3));
@@ -951,7 +951,7 @@ final class Reader {
         }
         boolean heading = kind.equals("title") || kind.equals("heading");
         TextView label = convert instanceof TextView && !(convert instanceof Button) ? (TextView) convert : new TextView(app);
-        label.setTextSize(sampleScale * (size + (kind.equals("title") ? 12 : heading ? 5 : 0)));
+        label.setTextSize(size + (kind.equals("title") ? 12 : heading ? 5 : 0));
         label.setTypeface(note ? Typeface.DEFAULT : Typeface.SERIF, heading ? Typeface.BOLD : kind.equals("blockquote") ? Typeface.ITALIC : Typeface.NORMAL);
         label.setTextColor(kind.equals("blockquote") ? muted : ink);
         label.setLineSpacing(0, heading ? 1.1f : LEADING[spacing]);
@@ -1440,71 +1440,6 @@ final class Reader {
         app.startActivity(android.content.Intent.createChooser(send, "Share link"));
     }
 
-    // A standalone typography sample. Never attach account views or a browser here.
-    private boolean previewOnly;
-    private float sampleScale = 1f;
-    private void previewLayout(boolean large) {
-        Reader sample = new Reader(app, prefs);
-        sample.previewOnly = true;
-        sample.sampleScale = large ? 1.45f : 1f;
-        sample.palette(THEMES[large ? 1 : 0]);
-        android.app.Dialog preview = new android.app.Dialog(app, android.R.style.Theme_Material_Light_NoActionBar);
-        FrameLayout frame = new FrameLayout(app);
-        sample.screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        sample.screen.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        frame.addView(sample.screen, -1, -1);
-        View advance = new View(app);
-        advance.setClickable(true);
-        frame.addView(advance, -1, -1);
-        String headline = "Where the last train meets the sea";
-        try {
-            JSONArray feed = new JSONArray()
-                .put(new JSONObject().put("kind","note").put("author","Nora Ellis").put("when","3h").put("profile","/@nora")
-                    .put("text","The station clock is still five minutes fast. I think everyone here likes it that way.").put("src","sample:coast"))
-                .put(new JSONObject().put("kind","post").put("text",headline + "\nA letter from the end of the line.").put("author","Field Journal").put("src","sample:evening"))
-                .put(new JSONObject().put("kind","note").put("author","Robin Brooks").put("when","1d").put("profile","/@robin")
-                    .put("text","What is the smallest detail you remember about the place you grew up?"))
-                .put(new JSONObject().put("kind","post").put("text","On walking without a map"));
-            JSONArray article = new JSONArray().put(new JSONObject().put("kind","title").put("text",headline))
-                .put(new JSONObject().put("kind","deck").put("text","A letter from the end of the line."))
-                .put(new JSONObject().put("kind","byline").put("author","Field Journal"))
-                .put(new JSONObject().put("kind","lead").put("src","sample:evening"))
-                .put(new JSONObject().put("kind","p").put("text","At six in the morning the platform smells of salt. A gull lands on the timetable and watches us fold our maps."))
-                .put(new JSONObject().put("kind","p").put("text","We came for the railway. What we remember is the silence between the last two stops."))
-                .put(new JSONObject().put("kind","heading").put("text","A slower way home"))
-                .put(new JSONObject().put("kind","p").put("text","There is a bench facing west just beyond the signal box. From here the tracks seem to vanish into the water."));
-            JSONObject home = new JSONObject().put("path","/").put("rows",feed);
-            JSONObject story = new JSONObject().put("path","/home/post/p-1").put("rows",article);
-            Runnable turn = () -> {
-                JSONObject next = sample.article ? home : story;
-                sample.destination(next.optString("path"));
-                sample.show(next);
-                advance.setContentDescription(sample.article ? "Preview feed" : "Preview story");
-            };
-            sample.show(home);
-            advance.setContentDescription("Preview story");
-            preview.setContentView(frame);
-            preview.setOnDismissListener(d -> { sample.clear(); sample.artwork.close(); });
-            preview.show();
-            // Capture this isolated sample tree only. It has no session, live rows or browser.
-            Runnable render = () -> {
-                if (!preview.isShowing() || sample.screen.getWidth() == 0) return;
-                android.graphics.Bitmap bitmap = android.graphics.Bitmap.createBitmap(sample.screen.getWidth(),
-                    sample.screen.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
-                sample.screen.draw(new android.graphics.Canvas(bitmap));
-                java.io.File out = new java.io.File(app.getCacheDir(), sample.article ? "fiction-story.png" : "fiction-feed.png");
-                new Thread(() -> {
-                    try (java.io.FileOutputStream file = new java.io.FileOutputStream(out)) {
-                        bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, file);
-                    } catch (java.io.IOException ignored) { }
-                    finally { bitmap.recycle(); }
-                }).start();
-            };
-            frame.postDelayed(render, 600);
-            advance.setOnClickListener(v -> { turn.run(); frame.postDelayed(render, 600); });
-        } catch (org.json.JSONException error) { sample.artwork.close(); }
-    }
-
     private void menu() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
@@ -1527,10 +1462,6 @@ final class Reader {
             });
         }
         if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
-        if (app.getPackageName().endsWith(".dev")) {
-            add.accept("Preview layout", () -> previewLayout(true));
-            add.accept("Preview normal", () -> previewLayout(false));
-        }
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
         int other = slot == 1 ? 2 : 1;

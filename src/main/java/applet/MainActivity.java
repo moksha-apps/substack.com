@@ -863,6 +863,8 @@ public final class MainActivity extends ComponentActivity {
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             if (articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
             if (articleDraft != null && articleDraft.needsRecovery()) {
+                android.widget.Toast.makeText(this, "Reopening the article with unsaved changes. Save it before switching drafts.",
+                    android.widget.Toast.LENGTH_LONG).show();
                 articleDraft.show();
                 return;
             }

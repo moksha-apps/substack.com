@@ -27,24 +27,6 @@ final class Artwork {
     private long generation;
 
     void bind(ImageView view, String src) {
-        if (src.startsWith("sample:") && view.getContext().getPackageName().endsWith(".dev")) {
-            Bitmap scene = Bitmap.createBitmap(640, 371, Bitmap.Config.ARGB_8888);
-            android.graphics.Canvas canvas = new android.graphics.Canvas(scene);
-            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            boolean day = src.equals("sample:coast");
-            canvas.drawColor(day ? 0xfff3d5a7 : 0xffcf704e);
-            paint.setColor(0xfffff3c8);
-            canvas.drawCircle(430, 134, 76, paint);
-            paint.setColor(day ? 0xff479190 : 0xff573b5a);
-            canvas.drawRect(0,199,640,371,paint);
-            paint.setColor(day ? 0xff195761 : 0xff312538);
-            canvas.drawOval(-410,116,300,330,paint);
-            canvas.drawOval(386,267,924,520,paint);
-            paint.setColor(0xfff9c992);
-            for (int i=0; i<7; i++) canvas.drawRect(365+i*8,211+i*10,495-i*8,215+i*10,paint);
-            view.setImageBitmap(scene);
-            return;
-        }
         long ticket = generation;
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
             private FutureTask<Void> pending;
