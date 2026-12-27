@@ -69,6 +69,10 @@ public final class MainActivity extends ComponentActivity {
     private long feedRevision;
     private boolean expanding, retryExpansion;
 
+    void restoreExpansion() {
+        if (expanding || retryExpansion) reader.expansion(expanding);
+    }
+
     void showMore() {
         if (expanding || !current(generation) || observedScope == null || isDetail(path)) return;
         int count = limits.getOrDefault(path, 24);
