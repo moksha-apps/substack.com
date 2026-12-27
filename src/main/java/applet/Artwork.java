@@ -9,6 +9,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
@@ -26,44 +28,65 @@ final class Artwork {
     };
     private long generation;
 
-    void bind(ImageView view, String src) {
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final HashMap<String, Request> requests = new HashMap<>();
+
+    // The main thread owns subscribers and the cache. A running decode may finish
+    // after recycling, but never repopulates a retired owner's cache.
+    private final class Request {
+        final HashSet<ImageView> listeners = new HashSet<>();
+        final FutureTask<Void> task;
+        Request(String src, int edge, String key) {
+            long ticket = generation;
+            task = new FutureTask<>(() -> {
+                Bitmap image = fetch(src, edge);
+                main.post(() -> {
+                    if (ticket != generation || requests.get(key) != this) return;
+                    requests.remove(key);
+                    if (image == null) return;
+                    images.put(key, image);
+                    for (ImageView target : listeners) target.setImageBitmap(image);
+                });
+            }, null);
+        }
+    }
+
+    void bind(ImageView view, String src, int pixels) {
         long ticket = generation;
+        int edge = pixels <= 160 ? 192 : pixels <= 384 ? 512 : pixels <= 512 ? 640 : 1280;
+        String key = edge + ":" + src;
         view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            private FutureTask<Void> pending;
             private final Runnable retry = () -> {
                 if (ticket == generation && view.isAttachedToWindow()) onViewAttachedToWindow(view);
             };
             @Override public void onViewAttachedToWindow(View v) {
                 if (ticket != generation) return;
-                Bitmap cached = images.get(src);
+                Bitmap cached = images.get(key);
                 if (cached != null) { view.setImageBitmap(cached); return; }
-                pending = new FutureTask<>(() -> {
-                    Bitmap image = fetch(src);
-                    if (image == null || Thread.currentThread().isInterrupted()) return;
-                    view.post(() -> {
-                        if (generation != ticket || !view.isAttachedToWindow()) return;
-                        images.put(src, image);
-                        view.setImageBitmap(image);
-                    });
-                }, null);
-                try {
-                    workers.execute(pending);
-                } catch (RejectedExecutionException busy) {
-                    if (!workers.isShutdown()) view.postDelayed(retry, 250);
+                Request request = requests.get(key);
+                if (request == null) {
+                    request = new Request(src, edge, key);
+                    try {
+                        workers.execute(request.task);
+                    } catch (RejectedExecutionException busy) {
+                        if (!workers.isShutdown()) view.postDelayed(retry, 250);
+                        return;
+                    }
+                    requests.put(key, request);
                 }
+                request.listeners.add(view);
             }
             @Override public void onViewDetachedFromWindow(View v) {
                 view.removeCallbacks(retry);
-                if (pending != null) {
-                    pending.cancel(true);
-                    workers.remove(pending);
-                }
+                Request request = requests.get(key);
+                if (request != null && request.listeners.remove(view) && request.listeners.isEmpty()
+                        && workers.remove(request.task)) requests.remove(key);
                 view.setImageDrawable(null);
             }
         });
     }
 
-    private static Bitmap fetch(String src) {
+    private static Bitmap fetch(String src, int edge) {
         HttpsURLConnection connection = null;
         try {
             URL url = new URL(src);
@@ -89,7 +112,7 @@ final class Artwork {
             BitmapFactory.decodeByteArray(data, 0, data.length, options);
             if (options.outWidth < 1 || options.outHeight < 1) return null;
             options.inSampleSize = 1;
-            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 1280)
+            while (Math.max(options.outWidth, options.outHeight) / options.inSampleSize > edge)
                 options.inSampleSize *= 2;
             options.inJustDecodeBounds = false;
             return BitmapFactory.decodeByteArray(data, 0, data.length, options);
@@ -102,6 +125,11 @@ final class Artwork {
 
     void clear() {
         generation++;
+        for (Request request : requests.values()) {
+            request.listeners.clear();
+            request.task.cancel(true);
+        }
+        requests.clear();
         workers.getQueue().clear();
         images.evictAll();
     }

@@ -45,6 +45,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
+    private String composeOnHome;
     private boolean controlling;
     private final java.util.ArrayDeque<String> queuedControls = new java.util.ArrayDeque<>();
     private int statusFailures;
@@ -208,6 +209,7 @@ public final class MainActivity extends ComponentActivity {
         draft = null;
         commentsBusy = waitingForComments = false;
         observedScope = null;
+        composeOnHome = null;
         generation++;
         epoch = null;
         if (subscription != null) subscription.close();
@@ -446,7 +448,10 @@ public final class MainActivity extends ComponentActivity {
                                     android.widget.Toast.LENGTH_LONG).show();
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
-                            else resumeEditor(owner, ticket);
+                            else if (draft != null && owner.equals(composeOnHome)) {
+                                composeOnHome = null;
+                                draft.edit();
+                            } else resumeEditor(owner, ticket);
                         }
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
@@ -488,7 +493,11 @@ public final class MainActivity extends ComponentActivity {
         player = strip;
         session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
             if (!current(ticket) || player != strip) return;
-            if (error != null || !placed) { stopMedia(); site(null); return; }
+            if (error != null || !Boolean.TRUE.equals(placed)) {
+                stopMedia();
+                reader.message("Couldn’t open the player. Reload the article or open the website.", true, true);
+                return;
+            }
             root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
             mediaCommand("status");
         }, main);
@@ -898,6 +907,14 @@ public final class MainActivity extends ComponentActivity {
         if (commentsBusy) {
             android.widget.Toast.makeText(this, "Checking the previous discussion. Try again shortly.", android.widget.Toast.LENGTH_SHORT).show();
         } else if (draft != null) draft.edit();
+        else if (current(generation) && observedScope != null) {
+            // The official composer only accepts transfers from Home. Opening
+            // this private editor still requires a fresh proof of the same owner.
+            String expected = observedScope;
+            navigate("/");
+            composeOnHome = expected;
+        } else android.widget.Toast.makeText(this, "Check your sign-in before writing a Note.",
+            android.widget.Toast.LENGTH_SHORT).show();
     }
 
     void createOnSite() {

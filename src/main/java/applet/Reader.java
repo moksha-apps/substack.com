@@ -798,7 +798,7 @@ final class Reader {
             }
             lead.addView(words,new LinearLayout.LayoutParams(0,-2,1));
             if (!row.optString("src").isEmpty()) {
-                ImageView art = picture(row, 10);
+                ImageView art = picture(row, 10, dp(90));
                 art.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 LinearLayout.LayoutParams thumbnail = new LinearLayout.LayoutParams(dp(90),dp(90));
                 thumbnail.setMarginStart(dp(14));
@@ -842,7 +842,7 @@ final class Reader {
         if (!avatar.isBlank()) {
             ImageView photo = new ImageView(app);
             photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
-            artwork.bind(photo, avatar);
+            artwork.bind(photo, avatar, dp(40));
             face = photo;
         } else {
             String initial = author.isBlank() ? "•" : author.substring(0,author.offsetByCodePoints(0,1));
@@ -875,19 +875,19 @@ final class Reader {
         return team;
     }
 
-    private ImageView picture(JSONObject row, int radius) {
+    private ImageView picture(JSONObject row, int radius, int edge) {
         ImageView view = new ImageView(app);
         view.setBackground(shape(surface,radius));
         view.setClipToOutline(true);
         view.setContentDescription(row.optString("alt"));
-        artwork.bind(view,row.optString("src"));
+        artwork.bind(view,row.optString("src"),edge);
         return view;
     }
 
     private void addArtwork(LinearLayout box, JSONObject row) {
         String url = row.optString("src");
         if (url.isEmpty()) return;
-        ImageView view = picture(row, article ? 3 : 12);
+        ImageView view = picture(row, article ? 3 : 12, 1280);
         view.setScaleType(ImageView.ScaleType.FIT_CENTER);
         double ratio = Math.max(0.35, Math.min(1.4, row.optDouble("ratio", 0.58)));
         int width = Math.max(dp(160), screen.getWidth() - dp(40));
