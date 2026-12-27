@@ -184,6 +184,7 @@ final class Reader {
         screen.addView(filters, -1, -2);
         screen.addView(content, new LinearLayout.LayoutParams(-1, 0, 1));
         screen.addView(footer, -1, -2);
+        footer.setElevation(dp(5));
         ViewCompat.setOnApplyWindowInsetsListener(screen, (view, insets) -> {
             var edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
@@ -227,6 +228,7 @@ final class Reader {
 
     void refreshPlayerMetrics(LinearLayout strip) {
         strip.getChildAt(0).setMinimumHeight(dp(48));
+        ((Position) strip.getChildAt(0)).clock.setTextSize(13);
         LinearLayout controls = (LinearLayout) strip.getChildAt(1);
         for (int i = 0; i < controls.getChildCount(); i++) {
             TextView child = (TextView) controls.getChildAt(i);
@@ -244,6 +246,7 @@ final class Reader {
         muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
         accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
         screen.setBackgroundColor(paper);
+        footer.setBackgroundColor(paper);
         progress.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
         progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(surface));
         var bars = dark ? SystemBarStyle.dark(Color.TRANSPARENT) : SystemBarStyle.light(0, 0);
@@ -514,8 +517,12 @@ final class Reader {
         LinearLayout box = column();
         box.setGravity(Gravity.CENTER_VERTICAL);
         box.setPadding(dp(26), dp(16), dp(26), dp(16));
-        box.addView(text("ACCOUNT " + slot, 13, accent, Typeface.DEFAULT_BOLD));
-        TextView prompt = text(status, 29, ink, Typeface.SERIF);
+        if (!retry) {
+            ProgressBar spinner = new ProgressBar(app);
+            spinner.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(accent));
+            box.addView(spinner,dp(30),dp(30));
+        } else if (!verified) box.addView(text("Profile " + slot, 14, muted, Typeface.DEFAULT_BOLD));
+        TextView prompt = text(status, retry ? 23 : 18, ink, retry ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         prompt.setPadding(0, dp(12), 0, dp(20));
         box.addView(prompt);
         Button login = button("Sign in on Substack", () -> app.site("/sign-in"));
@@ -525,7 +532,7 @@ final class Reader {
         login.setBackground(shape);
         login.setTextColor(paper);
         if (!confirmed && retry) box.addView(login);
-        box.addView(button("Open website", () -> app.site(null)));
+        if (retry) box.addView(button("Open website", () -> app.site(null)));
         if (retry) box.addView(button("Reload", () -> {
             if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
         }));
@@ -609,7 +616,7 @@ final class Reader {
             if (MainActivity.isProfile(path)) name = path.split("/")[1];
             TextView section = text(name, 22, ink, Typeface.DEFAULT_BOLD);
             ViewCompat.setAccessibilityHeading(section, true);
-            section.setPadding(dp(20), dp(8), dp(20), dp(10));
+            section.setPadding(dp(20), dp(5), dp(20), dp(3));
             list.addHeaderView(section, null, false);
         }
         if (article) {
@@ -674,9 +681,12 @@ final class Reader {
         android.util.TypedValue focus = new android.util.TypedValue();
         if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
             box.setBackgroundResource(focus.resourceId);
-        box.setPadding(dp(20), dp(14), dp(20), dp(14));
+        box.setPadding(dp(20), dp(10), dp(20), dp(12));
         if ("accountLink".equals(row.optString("kind"))) {
-            box.addView(text(row.optString("title"), 19, ink, Typeface.DEFAULT_BOLD));
+            TextView subject = text(row.optString("title"), 17, ink, Typeface.DEFAULT_BOLD);
+            subject.setLineSpacing(0,1.1f);
+            subject.setPadding(0, dp(6), 0, dp(6));
+            box.addView(subject);
             String target = row.optString("target");
             String route = destination;
             boolean articleLink = route.equals("/activity") && MainActivity.isDetail(target);
@@ -702,7 +712,20 @@ final class Reader {
             return box;
         }
         if ("directory".equals(row.optString("kind"))) {
-            box.addView(text(row.optString("title"), 21, ink, Typeface.DEFAULT_BOLD));
+            LinearLayout heading = bar();
+            heading.setPadding(0,dp(5),0,dp(5));
+            String title = row.optString("title");
+            if (!title.isBlank()) {
+                TextView badge = text(title.substring(0,title.offsetByCodePoints(0,1)),20,accent,Typeface.SERIF);
+                badge.setGravity(Gravity.CENTER);
+                badge.setBackground(shape(surface,"profile".equals(row.optString("category")) ? 24 : 9));
+                badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                heading.addView(badge,dp(46),dp(46));
+            }
+            TextView headingText = text(title,19,ink,Typeface.DEFAULT_BOLD);
+            headingText.setPadding(dp(12),0,0,0);
+            heading.addView(headingText,new LinearLayout.LayoutParams(0,-2,1));
+            box.addView(heading);
             String summary = row.optString("text");
             if (!summary.isEmpty()) {
                 TextView description = text(summary, 16, muted, Typeface.DEFAULT);
@@ -1078,7 +1101,7 @@ final class Reader {
                 LinearLayout box = recycled instanceof LinearLayout ? (LinearLayout) recycled : column();
                 box.removeAllViews();
                 box.setPadding(dp(16 + row.optInt("depth") * 12), dp(12), dp(16), dp(12));
-                box.addView(text(row.optString("author", "Comment"), 14, accent, Typeface.DEFAULT_BOLD));
+                box.addView(identity(row));
                 TextView body = text(row.optString("text"), Math.max(16, size - 2), ink, Typeface.DEFAULT);
                 body.setPadding(0, dp(5), 0, 0);
                 body.setLineSpacing(0, LEADING[spacing]);
@@ -1115,9 +1138,21 @@ final class Reader {
 
     private final class Position extends SeekBar implements SeekBar.OnSeekBarChangeListener {
         private String key = "", dragging;
+        private final TextView clock = text("", 13, muted, Typeface.DEFAULT);
+        private String stamp(int seconds) {
+            return seconds < 3600 ? String.format(java.util.Locale.ROOT,"%d:%02d", seconds / 60, seconds % 60)
+                : String.format(java.util.Locale.ROOT,"%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+        }
+        void display(int elapsed, int length) {
+            clock.setText(length > 0 ? stamp(elapsed) + "  /  " + stamp(length) : stamp(elapsed));
+        }
         Position() {
             super(app);
             setContentDescription("Episode position");
+            setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+            setThumbTintList(android.content.res.ColorStateList.valueOf(accent));
+            clock.setGravity(Gravity.CENTER);
+            clock.setTextDirection(View.TEXT_DIRECTION_LTR);
             setMinimumHeight(dp(48));
             setVisibility(GONE);
             setOnSeekBarChangeListener(this);
@@ -1128,6 +1163,7 @@ final class Reader {
             boolean allowed = !key.isEmpty() && length > 0 && state.optBoolean("seekable");
             setVisibility(allowed ? VISIBLE : GONE);
             if (dragging != null && !dragging.equals(key)) dragging = "";
+            if (dragging == null || !allowed) display(state.optInt("elapsed"),length);
             if (!allowed) { if (dragging != null) dragging = ""; return; }
             if (dragging == null) {
                 setMax(length);
@@ -1136,6 +1172,7 @@ final class Reader {
         }
         public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
         public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
+            if (user) display(seconds,getMax());
             if (user && dragging == null) app.seekMedia(key, seconds);
         }
         public void onStopTrackingTouch(SeekBar bar) {
@@ -1155,8 +1192,10 @@ final class Reader {
     LinearLayout playerBar() {
         LinearLayout strip = column();
         LinearLayout controls = bar();
-        strip.addView(new Position(), -1, -2);
+        Position position = new Position();
+        strip.addView(position, -1, -2);
         strip.addView(controls, -1, -2);
+        strip.addView(position.clock,-1,-2);
         strip.setBackgroundColor(paper);
         controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
         controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
@@ -1166,7 +1205,7 @@ final class Reader {
         controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
         controls.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
         controls.getChildAt(3).setEnabled(false);
-        controls.addView(text("", 13, ink, Typeface.DEFAULT), new LinearLayout.LayoutParams(0, -2, 1));
+
         ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
             var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
@@ -1192,9 +1231,6 @@ final class Reader {
         play.setEnabled(!paused || resume);
         play.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
         play.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
-        int seconds = state.optInt("elapsed");
-        TextView time = (TextView) controls.getChildAt(4);
-        time.setText(String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60));
     }
 
     boolean jumpToFragment(String fragment) {
