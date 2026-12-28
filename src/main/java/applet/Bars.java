@@ -65,7 +65,13 @@ final class Bars {
         header.setPadding(0, 0, 0, 0);
         String route = reader.destination;
         boolean ready = reader.page != null;
-        if (searching && (ready || reader.confirmed) && !reader.article) { header.addView(field(kit), -1, -2); return; }
+        if (searching && (ready || reader.confirmed) && !reader.article) {
+            LinearLayout box = kit.column();
+            box.addView(field(kit), -1, -2);
+            if (reader.inbox()) box.addView(narrow(kit), -1, -2);
+            header.addView(box, -1, -2);
+            return;
+        }
         searching = false;
         LinearLayout bar;
         if (reader.article) bar = kit.header(reader.note ? "Note" : "", app::back, reading(kit));
@@ -80,6 +86,8 @@ final class Bars {
             bar = kit.header(query, app::back, route.contains("?searching=all_posts")
                 ? kit.icon("filter", narrowed ? "Filter posts, on" : "Filter posts", narrowed ? kit.p.accent : kit.p.ink, reader.menus::searchFilter) : null,
                 kit.icon("search", "Search again", kit.p.ink, reader::search));
+        } else if (reader.subscriptions()) {
+            bar = kit.header("Subscriptions", app::back, kit.icon("sort", "Sort subscriptions", kit.p.ink, reader.menus::subscriptions));
         } else if (MainActivity.isProfile(route)) {
             boolean own = reader.own();
             bar = kit.header(own ? "" : route.split("/")[1], app::back,
@@ -169,6 +177,7 @@ final class Bars {
     void find() {
         searching = true;
         header();
+        strip();
     }
 
     boolean leaveSearch() {
@@ -176,12 +185,56 @@ final class Bars {
         searching = false;
         InputMethodManager keys = app.getSystemService(InputMethodManager.class);
         keys.hideSoftInputFromWindow(header.getWindowToken(), 0);
-        if (!reader.localQuery.isEmpty()) { reader.localQuery = ""; reader.refreshFilter(); }
+        boolean narrowed = widen();
+        if (!reader.localQuery.isEmpty() || narrowed) { reader.localQuery = ""; reader.refreshFilter(); }
         header();
+        strip();
         return true;
     }
 
-    void stopSearch() { searching = false; }
+    void stopSearch() { searching = false; widen(); }
+
+    private boolean widen() {
+        boolean narrowed = reader.onlyUnread || reader.onlyPaid || !reader.onlyFrom.isEmpty();
+        reader.onlyUnread = reader.onlyPaid = false;
+        reader.onlyFrom = "";
+        return narrowed;
+    }
+
+    /** Which posts a search of the inbox looks through. */
+    private View narrow(Kit kit) {
+        FrameLayout box = new FrameLayout(app);
+        box.setBackgroundColor(kit.p.paper);
+        fill(kit, box);
+        return box;
+    }
+
+    private void fill(Kit kit, FrameLayout box) {
+        Runnable again = () -> { reader.refreshFilter(); fill(kit, box); };
+        box.removeAllViews();
+        box.addView(kit.chips(
+            kit.chip(reader.onlyFrom.isEmpty() ? "Any publication" : reader.onlyFrom, !reader.onlyFrom.isEmpty(), true, () -> reader.menus.publications(again)),
+            kit.chip("Unread", reader.onlyUnread, false, () -> { reader.onlyUnread = !reader.onlyUnread; again.run(); }),
+            kit.chip("Paid", reader.onlyPaid, false, () -> { reader.onlyPaid = !reader.onlyPaid; again.run(); })));
+    }
+
+    /** Looks like a field and opens the real one in the header, where the keyboard cannot hide it. */
+    View finder() {
+        Kit kit = reader.kit;
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12));
+        TextView field = kit.text("Find a publication", 15, 400, kit.p.muted);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setMinHeight(kit.dp(48));
+        field.setPadding(kit.dp(14), 0, kit.dp(14), 0);
+        field.setCompoundDrawablesRelative(sized(new Glyph("search", kit.p.muted, kit.dp(19)), kit.dp(19)), null, null, null);
+        field.setCompoundDrawablePadding(kit.dp(10));
+        field.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
+        Kit.role(field, android.widget.Button.class);
+        kit.tap(field, this::find);
+        box.addView(field, -1, -2);
+        return box;
+    }
 
     private View field(Kit kit) {
         LinearLayout bar = kit.row();
@@ -190,7 +243,7 @@ final class Bars {
         bar.setPadding(kit.dp(5), kit.dp(4), kit.dp(6), kit.dp(4));
         bar.setBackground(kit.ruled(kit.p.paper));
         bar.addView(kit.icon("left", "Close search", kit.p.ink, this::leaveSearch));
-        EditText words = kit.plain(reader.field("Find in " + reader.sectionName(), 120));
+        EditText words = kit.plain(reader.field(reader.subscriptions() ? "Find a publication" : reader.inbox() ? "Search the inbox" : "Find in " + reader.sectionName(), 120));
         words.setSingleLine();
         words.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         words.setText(reader.localQuery);
@@ -222,7 +275,7 @@ final class Bars {
         String[] names = null;
         int at = 0;
         java.util.function.IntConsumer choose = null;
-        if (reader.article || app.owner() == null) { /* no tabs */ }
+        if (reader.article || app.owner() == null || searching && reader.inbox()) { /* no tabs */ }
         else if (route.equals("/chat") || route.equals("/activity")) {
             String[] kinds = route.equals("/chat") ? CHAT : ACTIVITY;
             names = route.equals("/chat") ? new String[]{"All", "Direct", "Subscriber chats", "Unread"} : kinds;

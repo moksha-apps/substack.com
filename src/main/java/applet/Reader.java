@@ -65,6 +65,9 @@ final class Reader {
     JSONObject page, pendingHome;
     JSONArray visibleRows;
     String localQuery = "", category = "All", nextCategory;
+    /** What narrows a search of the inbox. It lasts as long as the search field is open. */
+    String onlyFrom = "";
+    boolean onlyUnread, onlyPaid;
     boolean newest;
     private String lastMessage;
     private boolean lastRetry;
@@ -396,6 +399,7 @@ final class Reader {
         }
         boolean inInbox = inbox(), home = Topics.feed(destination);
         String query = localQuery.toLowerCase(Locale.ROOT);
+        if (source != null && subscriptions()) { visibleRows = subscribed(source, query); return; }
         if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest && !destination.startsWith("/inbox/podcasts")) {
             visibleRows = source;
             return;
@@ -407,7 +411,8 @@ final class Reader {
                 String link = Shelf.link(row);
                 if (inInbox && archived.contains(link) != category.equals("Archived here")) continue;
                 if (home && hidden.contains(link) != category.equals("Hidden here")) continue;
-                if (category.equals("Unread here") && readHere.contains(link)) continue;
+                if ((category.equals("Unread here") || onlyUnread) && readHere.contains(link)) continue;
+                if (onlyPaid && !row.optBoolean("paid") || !onlyFrom.isEmpty() && !onlyFrom.equals(source(row))) continue;
             }
             if (!query.isEmpty()) {
                 String value = row.optString("author") + " " + row.optString("title") + " " + row.optString("text") + " " +
@@ -435,6 +440,30 @@ final class Reader {
         }
         if (destination.equals("/inbox/podcasts")) matches.sort((a, b) -> Boolean.compare(started(b), started(a)));
         visibleRows = new JSONArray(matches);
+    }
+
+    static String source(JSONObject row) { return row.optString("pub", row.optString("author")); }
+
+    /** The reader's own list of publications, which Substack keeps under their profile. */
+    boolean subscriptions() { return own() && destination.endsWith("/reads"); }
+
+    /** Paid first, then free, then those Substack's page gave no plan for. */
+    private JSONArray subscribed(JSONArray source, String query) {
+        ArrayList<JSONObject> found = new ArrayList<>();
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject row = source.optJSONObject(i);
+            if ((row.optString("title") + " " + row.optString("text")).toLowerCase(Locale.ROOT).contains(query)) found.add(row);
+        }
+        if (prefs.getBoolean("subscriptionsByName", false)) {
+            java.text.Collator names = java.text.Collator.getInstance();
+            found.sort((a, b) -> names.compare(a.optString("title"), b.optString("title")));
+        }
+        found.sort(java.util.Comparator.comparingInt(row -> List.of("Paid", "Free", "").indexOf(plan(row))));
+        return new JSONArray(found);
+    }
+
+    static String plan(JSONObject row) {
+        return switch (row.optString("plan")) { case "paid", "founding" -> "Paid"; case "free" -> "Free"; default -> ""; };
     }
 
     /** An episode that was begun and not finished. */
@@ -639,6 +668,7 @@ final class Reader {
         }
         if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
         if (destination.startsWith("/inbox")) return "Inbox";
+        if (subscriptions()) return "Subscriptions";
         if (MainActivity.isProfile(destination)) return page == null ? "Profile" : destination.split("/")[1];
         if (Topics.branch(destination)) return topics.title(destination);
         return switch (destination) {
@@ -1147,6 +1177,7 @@ final class Reader {
 
     /** What sits above the first row and scrolls away with it. */
     private View head(String path) {
+        if (subscriptions()) return bars.finder();
         if (MainActivity.isProfile(path)) return you.profile(page);
         LinearLayout box = kit.column();
         if (copied() != null) {

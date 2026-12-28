@@ -59,6 +59,14 @@ final class Cards {
             String day = day(row);
             return before != null && day.equals(day(before)) ? "" : day;
         }
+        if (reader.subscriptions()) {
+            String plan = Reader.plan(row);
+            if (before != null && Reader.plan(before).equals(plan) || before == null && plan.isEmpty()) return "";
+            if (plan.isEmpty()) return "Other subscriptions";
+            int count = 0;
+            for (int i = 0; i < reader.visibleRows.length(); i++) if (plan.equals(Reader.plan(reader.visibleRows.optJSONObject(i)))) count++;
+            return plan + (reader.page != null && reader.page.optBoolean("more") ? "" : ", " + count);
+        }
         if (reader.destination.equals("/inbox/podcasts") && "episode".equals(row.optString("kind"))) {
             boolean going = reader.started(row);
             if (before != null && reader.started(before) == going) return "";
@@ -401,7 +409,7 @@ final class Cards {
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
         View line = kit.line(face(row.optString("avatar", row.optString("src", row.optString("logo"))), title, 46, person),
-            title, row.optString("text"), end, kit.p.ink, () -> openPlace(row));
+            title, "founding".equals(row.optString("plan")) ? "Founding member" : row.optString("text"), end, kit.p.ink, () -> openPlace(row));
         if (row.optInt("rank") > 0 && line instanceof LinearLayout ranked) {
             TextView place = kit.mono(String.valueOf(row.optInt("rank")), kit.p.muted);
             place.setGravity(Gravity.CENTER);

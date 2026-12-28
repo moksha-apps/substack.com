@@ -339,6 +339,38 @@ final class Menus {
             .item("check", "Mark all as read", reader::markLoadedRead));
     }
 
+    /** The publications in the loaded part of the inbox. */
+    void publications(Runnable changed) {
+        java.util.TreeSet<String> names = new java.util.TreeSet<>(java.text.Collator.getInstance());
+        for (int i = 0; reader.rows() != null && i < reader.rows().length(); i++) names.add(Reader.source(reader.rows().optJSONObject(i)));
+        names.remove("");
+        Panel.Builder sheet = sheet("Publication");
+        sheet.line(from("Any publication", "", changed));
+        for (String name : names) sheet.line(from(name, name, changed));
+        show(sheet);
+    }
+
+    private View from(String label, String name, Runnable changed) {
+        return reader.kit.choice(label, null, reader.onlyFrom.equals(name), false, () -> {
+            Panel.closeAll();
+            reader.onlyFrom = name;
+            changed.run();
+        });
+    }
+
+    void subscriptions() {
+        boolean named = reader.prefs.getBoolean("subscriptionsByName", false);
+        show(sheet("Sort by")
+            .line(reader.kit.choice("Substack's order", null, !named, false, () -> sort(false)))
+            .line(reader.kit.choice("A to Z", null, named, false, () -> sort(true))));
+    }
+
+    private void sort(boolean named) {
+        Panel.closeAll();
+        reader.prefs.edit().putBoolean("subscriptionsByName", named).apply();
+        reader.refreshFilter();
+    }
+
     private void order(boolean unreadFirst) {
         Panel.closeAll();
         reader.prefs.edit().putBoolean("unreadFirst", unreadFirst).apply();

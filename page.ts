@@ -471,6 +471,8 @@ type Json = Record<string, any>;
 type Fact = Record<string, string | number | boolean>;
 const facts = new Map<string, Fact>();
 const people = new Map<string, Fact>();
+const publications = new Map<string, Fact>();
+const memberships = new Map<string, Fact>();
 let factsAt: Document | undefined;
 
 function asset(url: unknown, width: number) {
@@ -548,6 +550,22 @@ function learnPerson(person: Json) {
   });
 }
 
+function learnPlan(item: Json) {
+  const plan = item.membership_state === 'subscribed' ? item.is_founding ? 'founding' : 'paid' :
+    item.membership_state === 'free_signup' ? 'free' : '';
+  if (plan) remember(memberships, (Number.isInteger(item.user_id) ? item.user_id : '') + ':' + item.publication_id, {plan});
+}
+
+/** The reader's own subscription to a publication. A record of someone else's never counts. */
+function subscription(origin: string, reader: unknown) {
+  for (const [id, fact] of publications) {
+    if (fact.home !== origin + '/') continue;
+    const plan = (reader && memberships.get(reader + ':' + id)?.plan) || memberships.get(':' + id)?.plan;
+    return {...(plan ? {plan} : {}), ...(fact.logo ? {logo: fact.logo} : {})};
+  }
+  return {};
+}
+
 function learn(root: unknown) {
   let left = 9000;
   const visit = (node: unknown, publication: Json | undefined, depth: number): void => {
@@ -559,7 +577,9 @@ function learn(root: unknown) {
       if (typeof item.title === 'string' && typeof item.canonical_url === 'string') learnPost(item, near);
       else if (typeof item.body === 'string' && 'user_id' in item) learnNote(item);
       else if (/^[\w.-]+$/.test(item.handle ?? '') && 'photo_url' in item) learnPerson(item);
+      else if (typeof item.name === 'string' && (item.subdomain || item.custom_domain)) remember(publications, String(item.id), publicationFact(item));
     }
+    if (Number.isInteger(item.publication_id) && typeof item.membership_state === 'string') learnPlan(item);
     for (const [name, child] of Object.entries(item))
       if (child && typeof child === 'object' && name !== 'body_json' && name !== 'theme') visit(child, near, depth + 1);
   };
@@ -576,10 +596,10 @@ function readFacts(doc: Document) {
     let data = JSON.parse(script.textContent);
     if (typeof data === 'string') data = JSON.parse(data);
     // Later replies are newer than the data the page arrived with.
-    const newer = [new Map(facts), new Map(people)];
+    const stores = [facts, people, publications, memberships];
+    const newer = stores.map(store => new Map(store));
     learn(data);
-    for (const [key, fact] of newer[0]) remember(facts, key, fact);
-    for (const [key, fact] of newer[1]) remember(people, key, fact);
+    stores.forEach((store, i) => { for (const [key, fact] of newer[i]) remember(store, key, fact); });
   } catch { /* The rows still come from the document. */ }
 }
 
@@ -795,6 +815,7 @@ function extract(doc: Document, profile: string, visible: number) {
       .filter(tab => tab.innerText.trim() === 'Subscriptions');
     const panel = tabs.length === 1 && tabs[0].closest('[class*="body-"]');
     if (!panel) return JSON.stringify({path, pendingTab: true});
+    const mine = '/' + path.split('/')[1] === profile;
     const seen = new Set<string>();
     for (const link of panel.querySelectorAll<HTMLAnchorElement>('a[href]')) {
       if (link.protocol !== 'https:' || link.username || link.password || link.pathname !== '/' ||
@@ -804,7 +825,8 @@ function extract(doc: Document, profile: string, visible: number) {
       if (!title) continue;
       seen.add(link.origin);
       data.rows.push({kind: 'directory', category: 'publication', title, target: link.origin + '/',
-        text: lines.join('\n').slice(0, 450), external: true});
+        text: lines.join('\n').slice(0, 450), external: true,
+        ...(mine ? subscription(link.origin, people.get(profile.slice(2).toLowerCase())?.id) : {})});
       if (data.rows.length >= limit) break;
     }
   } else if (person) {
