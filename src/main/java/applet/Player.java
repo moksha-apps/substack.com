@@ -120,17 +120,17 @@ final class Player extends LinearLayout {
         words.setContentDescription("Open player, " + headline());
         Kit.role(words, android.widget.Button.class);
         bar.addView(words, new LayoutParams(0, -2, 1));
-        bar.addView(kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.mediaCommand("rewind")));
+        bar.addView(kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind")));
         toggle = kit.icon("pause", "Pause", p.onNight, this::toggle);
         bar.addView(toggle);
-        bar.addView(kit.icon("x", "Stop playing", p.nightMuted, app::stopMedia));
+        bar.addView(kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop));
         addView(bar, -1, -2);
     }
 
     /** A free episode can have a transcript. Others only have what the page's player shows. */
     private boolean readable() { return !Downloads.id(story).isEmpty() && !story.optString("sound").isEmpty(); }
 
-    private void toggle() { app.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
+    private void toggle() { app.playback.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
 
     /** The full player, over the covered page. */
     void expand() {
@@ -253,7 +253,7 @@ final class Player extends LinearLayout {
         for (String speed : SPEEDS) {
             TextView pick = kit.button(speed + "×", null, Kit.Look.OUTLINED, true, () -> {
                 bar.setProgress((int) Math.round(Double.parseDouble(speed) * 20) - 10);
-                app.speed(Double.parseDouble(speed));
+                app.playback.speed(Double.parseDouble(speed));
             });
             pick.setPadding(0, 0, 0, 0);
             chips.add(kit.capped(pick, 14, 1.2f));
@@ -266,10 +266,10 @@ final class Player extends LinearLayout {
             private boolean held;
             public void onProgressChanged(SeekBar of, int step, boolean user) {
                 mark.accept((step + 10) / 20d);
-                if (user && !held) app.speed((step + 10) / 20d);
+                if (user && !held) app.playback.speed((step + 10) / 20d);
             }
             public void onStartTrackingTouch(SeekBar of) { held = true; }
-            public void onStopTrackingTouch(SeekBar of) { held = false; app.speed((of.getProgress() + 10) / 20d); }
+            public void onStopTrackingTouch(SeekBar of) { held = false; app.playback.speed((of.getProgress() + 10) / 20d); }
         });
         mark.accept(now);
         reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Speed").setView(box).show();
@@ -281,10 +281,9 @@ final class Player extends LinearLayout {
 
     private void timers() {
         reader.readerDialog().setTitle("Stop playing").options(
-            new String[]{"Off", "In 15 minutes", "In 30 minutes", "In an hour", "At the end of the episode"}, app.sleepPick, (d, i) -> {
+            new String[]{"Off", "In 15 minutes", "In 30 minutes", "In an hour", "At the end of the episode"}, app.playback.tape.sleepPick, (d, i) -> {
                 d.dismiss();
-                app.sleepPick = i;
-                app.sleepTimer(i < MINUTES.length ? MINUTES[i] : -1);
+                app.playback.sleepTimer(i, i < MINUTES.length ? MINUTES[i] : -1);
                 update(state);
             }).show();
     }
@@ -322,10 +321,10 @@ final class Player extends LinearLayout {
             clock.addView(from, new LayoutParams(0, -2, 1));
             to.setGravity(Gravity.END);
             clock.addView(to, new LayoutParams(0, -2, 1));
-            back = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.mediaCommand("rewind"));
+            back = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind"));
             play = kit.icon("play", "Play", p.night, Player.this::toggle);
             play.setBackground(kit.touch(kit.shape(p.peach, 40), 40));
-            forward = kit.icon("fwd15", "Forward 15 seconds", p.onNight, () -> app.mediaCommand("forward"));
+            forward = kit.icon("fwd15", "Forward 15 seconds", p.onNight, () -> app.playback.mediaCommand("forward"));
             LinearLayout transport = kit.row();
             transport.setGravity(Gravity.CENTER);
             int side = kit.dp(large ? 68 : 52);
@@ -336,20 +335,20 @@ final class Player extends LinearLayout {
             transport.addView(forward, kit.dp(52), kit.dp(52));
             rate = option("1×", Player.this::speeds);
             timer = option("Sleep", Player.this::timers);
-            captions = option("Words", () -> { if (readable()) { transcript = new Words(Player.this); transcript.open(); } else app.mediaCommand("captions"); });
+            captions = option("Words", () -> { if (readable()) { transcript = new Words(Player.this); transcript.open(); } else app.playback.mediaCommand("captions"); });
             LinearLayout options = kit.row();
             options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
             for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
             options.addView(large ? option("Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
-                : option("Done", app::stopMedia), new LayoutParams(0, -2, 1));
+                : option("Done", app.playback::stop), new LayoutParams(0, -2, 1));
             addView(hint, -1, -2);
             addView(words, -1, -2);
             addView(seek, -1, -2);
             addView(clock, -1, -2);
             addView(transport, -1, -2);
             addView(options, -1, -2);
-            if (!large) addView(option("Hide the page and keep playing", app::togglePlayer), -1, -2);
-            else if (!local) addView(option("Show Substack's player", app::togglePlayer), -1, -2);
+            if (!large) addView(option("Hide the page and keep playing", app.playback::togglePlayer), -1, -2);
+            else if (!local) addView(option("Show Substack's player", app.playback::togglePlayer), -1, -2);
         }
 
         private TextView time() {
@@ -392,7 +391,7 @@ final class Player extends LinearLayout {
             captions.setVisibility(readable() || next.optBoolean("available") ? VISIBLE : GONE);
             captions.setText(!readable() && next.optBoolean("captions") ? "Hide words" : "Words");
             rate.setText(number(next.optDouble("rate", 1)) + "×");
-            int sleep = app.sleepPick;
+            int sleep = app.playback.tape.sleepPick;
             timer.setText(sleep == 0 ? "Sleep" : sleep == MINUTES.length ? "Sleep at end" : "Sleep " + MINUTES[sleep] + " min");
             Kit.enable(rate, bound);
             Kit.enable(back, allowed);
@@ -404,10 +403,10 @@ final class Player extends LinearLayout {
         public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
         public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
             if (user) clock(seconds, seek.getMax());
-            if (user && dragging == null) app.seekMedia(key, seconds);
+            if (user && dragging == null) app.playback.seekMedia(key, seconds);
         }
         public void onStopTrackingTouch(SeekBar bar) {
-            if (dragging != null && dragging.equals(key)) app.seekMedia(key, seek.getProgress());
+            if (dragging != null && dragging.equals(key)) app.playback.seekMedia(key, seek.getProgress());
             dragging = null;
         }
 

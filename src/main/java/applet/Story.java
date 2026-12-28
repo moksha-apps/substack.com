@@ -301,7 +301,7 @@ final class Story {
                 String left = heard == null || heard.ended() || heard.elapsed() < 1 ? "Listen"
                     : "Resume, " + Cards.minutes((heard.duration() - heard.elapsed() + 59) / 60) + " left";
                 View play = kit.button(video ? "Watch" : left, "play", Kit.Look.FILLED, false,
-                    () -> { if (video) app.playMedia(); else reader.play(reader.original()); });
+                    () -> { if (video) app.playback.playMedia(); else reader.play(reader.original()); });
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.topMargin = at.bottomMargin = kit.dp(10);
                 JSONObject episode = reader.original();

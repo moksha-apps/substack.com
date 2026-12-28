@@ -210,7 +210,7 @@ final class Settings {
             int chosen = at;
             speed.addView(kit.line((String) null, "Speed", null, kit.count(now + "×"), () -> reader.readerDialog().kind(Panel.Kind.SHEET)
                 .setTitle("Speed").options(names, chosen, (d, i) -> {
-                    app.speed(Double.parseDouble(SPEEDS[i]));
+                    app.playback.speed(Double.parseDouble(SPEEDS[i]));
                     draw[0].run();
                 }).show()));
         };

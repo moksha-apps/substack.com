@@ -54,6 +54,8 @@ final class Shelf {
                     copies.tidy(book.items.keySet());
                     answer(true);
                     if (closed) return;
+                    began();
+                    tell();
                     app.libraryReady(this, owner, result.checkAtLaunch);
                 });
             } catch (IOException | SecurityException invalid) {
@@ -130,6 +132,7 @@ final class Shelf {
     private void changed(Runnable then) {
         if (!ready()) return;
         persist(then);
+        tell();
         reader.cards.savesChanged();
         reader.bars.draw();
         pages.redraw();
@@ -243,6 +246,7 @@ final class Shelf {
         if (known && !first) { reader.notice("Already in Up next", "View", this::queue); return; }
         if (!known && book.queue.size() >= Library.LIMIT || !Library.allowed(episode.link)) { reader.notice("This episode can't be added to Up next"); return; }
         book.queue.remove(episode.link);
+        forgetStarted(Set.of(episode.link));
         book.queue.add(first ? 0 : book.queue.size(), episode.link);
         book.titles.put(episode.link, episode.text.split("\\n", 2)[0]);
         remember(row);
@@ -257,6 +261,7 @@ final class Shelf {
     // The list itself holds links and titles. The rest makes a row worth looking at and saves asking Substack again.
 
     private JSONObject details() {
+        if (reader.markStore == null) return new JSONObject();
         try { return new JSONObject(reader.markStore.getString("upnext", "{}")); }
         catch (org.json.JSONException damaged) { return new JSONObject(); }
     }
@@ -267,6 +272,7 @@ final class Shelf {
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) small.put(name, row.get(name));
+            if (small.has("sound")) small.put("open", true);
             all.put(link(row), small.put("kind", "episode"));
             for (String link : book.queue) if (all.has(link)) kept.put(link, all.get(link));
         } catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
@@ -274,19 +280,47 @@ final class Shelf {
     }
 
     /** What is known about an episode in Up next or among the downloads. */
-    JSONObject episode(String link) {
+    JSONObject episode(String link) { return known(details(), link); }
+
+    private JSONObject known(JSONObject details, String link) {
         for (JSONObject row : downloads.list()) if (link(row).equals(link)) return row;
-        JSONObject row = reader.markStore == null ? null : details().optJSONObject(link);
-        if (row != null) return row;
+        JSONObject row = details.optJSONObject(link);
+        if (row != null) {
+            if (!row.optBoolean("open")) row.remove("sound"); // Written before only open episodes kept their recording.
+            return row;
+        }
         String title = book == null ? "" : book.titles.getOrDefault(link, "");
         try { return title.isEmpty() ? null : new JSONObject().put("kind", "episode").put("target", link).put("headline", title); }
         catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
     }
 
-    String upNext() { return book.queue.isEmpty() ? null : book.queue.get(0); }
+    /** The player keeps its own copy of the list, so it can go on while this one is closed. */
+    private void tell() {
+        LinkedHashMap<String, JSONObject> rows = new LinkedHashMap<>();
+        JSONObject known = details();
+        for (String link : book.queue) {
+            JSONObject row = known(known, link);
+            rows.put(link, row == null ? Tape.named(link) : row);
+        }
+        app.playback.tape.queue(owner, rows);
+    }
 
-    /** An episode leaves Up next when it starts. */
-    void playing(JSONObject row) { if (book != null && book.queue.remove(link(row))) changed(); }
+    private android.content.SharedPreferences marks() {
+        return app.getSharedPreferences("reading-marks-" + owner, android.content.Context.MODE_PRIVATE);
+    }
+
+    /** Episodes that began leave Up next, also those that began while the list was closed. */
+    void began() {
+        Set<String> started = Set.copyOf(marks().getStringSet("started", Set.of()));
+        if (started.isEmpty() || !opened()) return;
+        if (book.queue.removeAll(started)) changed(() -> forgetStarted(started)); else forgetStarted(started);
+    }
+
+    private void forgetStarted(Set<String> links) {
+        Set<String> left = new HashSet<>(marks().getStringSet("started", Set.of()));
+        if (left.removeAll(links)) marks().edit().putStringSet("started", left).apply();
+    }
+
     void browse() { if (ready()) pages.home(); }
     void settings() { if (ready()) pages.settings(); }
     void search(String words) { if (ready()) pages.find(null, words); }

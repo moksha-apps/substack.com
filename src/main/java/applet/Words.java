@@ -163,7 +163,7 @@ final class Words {
         }
         kit.tap(view, () -> {
             browse(false);
-            app.seekMedia(app.resumeKey, (int) line.from());
+            app.playback.seekMedia(app.playback.key(), (int) line.from());
         });
         view.setContentDescription(line.words() + ". Plays from " + EpisodeProgress.stamp((int) line.from()));
         return view;

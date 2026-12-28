@@ -1012,9 +1012,9 @@ final class Saved {
 
     /** What is playing now, with its own pause button. */
     private View playing(Page page) {
-        if (app.player == null) return null;
+        if (app.playback.player == null) return null;
         Kit kit = kit();
-        JSONObject row = app.player.story(), state = app.player.state();
+        JSONObject row = app.playback.player.story(), state = app.playback.player.state();
         LinearLayout box = kit.column();
         box.addView(kit.eyebrow("Now playing"));
         String cover = row.optString("cover", row.optString("src")), from = row.optString("pub");
@@ -1023,11 +1023,11 @@ final class Saved {
         View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(56));
         if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
         boolean paused = state.optBoolean("paused", true);
-        box.addView(kit.line(art, app.player.headline(), from.isEmpty() ? null : from,
+        box.addView(kit.line(art, app.playback.player.headline(), from.isEmpty() ? null : from,
             kit.icon(paused ? "play" : "pause", paused ? "Play" : "Pause", kit.p.accent, () -> {
-                app.mediaCommand(paused ? "resume" : "pause");
+                app.playback.mediaCommand(paused ? "resume" : "pause");
                 page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250);
-            }), kit.p.ink, () -> { Panel.closeAll(); if (app.player != null && app.player.compact) app.player.expand(); }));
+            }), kit.p.ink, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); }));
         return box;
     }
 
@@ -1052,7 +1052,7 @@ final class Saved {
             LinearLayout box = kit.column();
             if (playing != null) box.addView(playing);
             else {
-                TextView all = kit.button("Play all", "play", Kit.Look.FILLED, false, () -> { Panel.closeAll(); app.playAll(List.of()); });
+                TextView all = kit.button("Play all", "play", Kit.Look.FILLED, false, () -> { Panel.closeAll(); app.playback.playAll(List.of()); });
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
                 box.addView(all, at);

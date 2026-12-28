@@ -98,9 +98,7 @@ final class Reader {
     private String anchorOwner;
     SharedPreferences markStore;
     ReadingMarks readHere, archived, hidden;
-    private EpisodeProgress episodeProgress;
-    private boolean progressChanged;
-    private long lastProgressWrite;
+    private Positions positions;
     private String myFace = "", myName = "", myPath = "";
 
     Reader(MainActivity activity, SharedPreferences settings) {
@@ -261,8 +259,7 @@ final class Reader {
         anchorOwner = null;
         markStore = null;
         readHere = archived = hidden = null;
-        episodeProgress = null;
-        progressChanged = false;
+        positions = null;
         localQuery = "";
         newest = false;
         category = "All";
@@ -315,37 +312,18 @@ final class Reader {
         readHere = new ReadingMarks(markStore.getString("read", ""));
         archived = new ReadingMarks(markStore.getString("archive", ""));
         hidden = new ReadingMarks(markStore.getString("hidden", ""));
-        episodeProgress = new EpisodeProgress(markStore.getString("episodes", ""));
-        progressChanged = false;
-        lastProgressWrite = 0;
+        positions = Positions.of(app.getApplicationContext(), owner);
     }
 
     void recordProgress(String owner, String route, String previousKey, JSONObject state) {
         if (page == null || !route.equals(page.optString("path")) || !owner.equals(anchorOwner)) return;
-        if (episodeProgress.observe(route, previousKey, state.optString("key"), state.optString("endedKey"),
-                state.optInt("elapsed", -1), state.optInt("duration", -1))) progressChanged = true;
-        if (state.optBoolean("paused") || !state.optString("endedKey").isEmpty() ||
-                android.os.SystemClock.elapsedRealtime() - lastProgressWrite >= 15000) saveProgress();
+        positions.observe(route, previousKey, state);
     }
 
-    void saveProgress() {
-        if (!progressChanged) return;
-        markStore.edit().putString("episodes", episodeProgress.snapshot()).apply();
-        lastProgressWrite = android.os.SystemClock.elapsedRealtime();
-        progressChanged = false;
-    }
-
-    void recordLocal(JSONObject row, String key, JSONObject state) {
-        if (episodeProgress == null || state.optInt("duration") <= 0) return;
-        if (episodeProgress.observe(row.optString("target"), key, state.optString("key"), state.optString("endedKey"),
-                state.optInt("elapsed"), state.optInt("duration"))) progressChanged = true;
-        if (state.optBoolean("paused") || android.os.SystemClock.elapsedRealtime() - lastProgressWrite >= 15000) saveProgress();
-    }
+    void saveProgress() { if (positions != null) positions.save(); }
 
     void markPlayed(JSONObject row, boolean played) {
-        if (episodeProgress == null || !episodeProgress.mark(row.optString("target"), row.optInt("seconds"), played)) return;
-        progressChanged = true;
-        saveProgress();
+        if (positions == null || !positions.mark(row, played)) return;
         refilter();
         notice(played ? "Marked as played" : "Marked as not played", "Undo", () -> markPlayed(row, !played));
     }
@@ -356,7 +334,7 @@ final class Reader {
     }
 
     EpisodeProgress.Position position(JSONObject row) {
-        return episodeProgress == null ? null : episodeProgress.get(row.optString("target"), row.optInt("seconds"));
+        return positions == null ? null : positions.get(row);
     }
 
     String heard(JSONObject row) {
@@ -1342,7 +1320,7 @@ final class Reader {
         if (page == null) return;
         contents = readerDialog().setTitle("Play these in order?")
             .setMessage("Free episodes play here while you read. One for paid readers opens its page, which may mark it as read, and may need a tap on Substack's player.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> app.playAll(links)).show();
+            .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> app.playback.playAll(links)).show();
     }
 
     /** The bar under an open article or note. */
@@ -1475,7 +1453,7 @@ final class Reader {
     void startVoice() {
         if (page == null || !article || note) return;
         stopVoice();
-        app.stopMedia();
+        app.playback.stop();
         voice = new Voice(this);
     }
 
@@ -1490,7 +1468,7 @@ final class Reader {
     void listen() {
         if (page == null) return;
         if (hearing()) { play(original()); return; }
-        if (!page.optString("media").isEmpty()) { app.playMedia(); return; }
+        if (!page.optString("media").isEmpty()) { app.playback.playMedia(); return; }
         menus.noRecording();
     }
 
@@ -1508,16 +1486,17 @@ final class Reader {
 
     /** Plays an episode, from a time when it is not negative. A free or downloaded one needs no page. */
     void play(JSONObject row, int from) {
-        if (app.track.playing(Downloads.id(row)) && !app.resumeKey.isEmpty()) {
-            if (from >= 0) app.seekMedia(app.resumeKey, from);
-            app.mediaCommand("resume");
-        } else if (app.shelf != null && (app.shelf.downloads.has(row) || app.shelf.downloads.offered(row))) app.track.play(row, from);
+        Playback playback = app.playback;
+        if (playback.tape.playing(Downloads.id(row))) {
+            if (from >= 0) playback.seekMedia(playback.key(), from);
+            playback.mediaCommand("resume");
+        } else if (app.shelf != null && (app.shelf.downloads.has(row) || app.shelf.downloads.offered(row))) playback.play(row, from);
         else if (article && Downloads.id(row).equals(Downloads.id(original()))) {
-            app.playMedia();
-            app.startAt = from;
+            playback.playMedia();
+            playback.startAt = from;
         } else {
             expect(row);
-            app.playAll(Collections.singletonList(Shelf.link(row)));
+            playback.playAll(Collections.singletonList(Shelf.link(row)));
         }
     }
 

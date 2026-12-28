@@ -32,10 +32,10 @@ import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
 public final class MainActivity extends ComponentActivity {
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    final Handler handler = new Handler(Looper.getMainLooper());
     final Executor main = handler::post;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private FrameLayout root;
+    FrameLayout root;
     Reader reader;
     Shelf shelf;
     private String copyOwner, checkedAtLaunch;
@@ -195,31 +195,29 @@ public final class MainActivity extends ComponentActivity {
     private Panel articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
-    Player player;
+    Playback playback;
     private String observedScope;
     private boolean ownProfile;
     private String composeOnHome;
-    private boolean controlling;
-    private final java.util.ArrayDeque<String> queuedControls = new java.util.ArrayDeque<>();
-    private int statusFailures;
-    private final Runnable refreshPlayer = () -> mediaCommand("status");
-    private static final Codec<String> JSON = new Codec<>() {
+    static final Codec<String> JSON = new Codec<>() {
         public String encode(String value) { return value; }
         public String decode(String value) { return value; }
     };
-    private Session session;
+    Session session;
     private Closeable signals;
     private Subscription subscription;
-    private CompletableFuture<Boolean> visit;
+    CompletableFuture<Boolean> visit;
     /** The sign-in page was opened and no account has been proved since. */
     private boolean signing;
-    private boolean started, website, disconnected;
-    private long generation, delivery;
-    private boolean dirty, switching;
+    boolean started, website, switching;
+    private boolean disconnected, dirty;
+    long generation;
+    private long delivery;
     private int recoveryAttempts, proofAttempts;
     private long stableTicket = -1;
-    private int slot;
-    private String path = "/", epoch, lastOwner;
+    int slot;
+    String path = "/";
+    private String epoch, lastOwner;
     private final java.util.LinkedHashMap<String, Integer> limits = new java.util.LinkedHashMap<>();
 
     private long feedRevision;
@@ -259,7 +257,7 @@ public final class MainActivity extends ComponentActivity {
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            if (player != null && !player.compact) { stopMedia(); return; }
+            if (playback.player != null && !playback.player.compact) { playback.stop(); return; }
             if (reader.leaveFind()) return;
             if (!history.isEmpty()) {
                 String target = history.removeLast(), left = path;
@@ -277,9 +275,6 @@ public final class MainActivity extends ComponentActivity {
         super.onCreate(saved);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         DebugControls.install(this);
-        var noisy = new android.content.IntentFilter(android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY);
-        if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged, noisy, RECEIVER_NOT_EXPORTED);
-        else registerReceiver(unplugged, noisy);
         SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
         slot = prefs.getInt("slot", 1);
         String key = "profile-" + slot;
@@ -294,6 +289,7 @@ public final class MainActivity extends ComponentActivity {
         getOnBackPressedDispatcher().addCallback(this, back);
         root = new FrameLayout(this);
         reader = new Reader(this, prefs);
+        playback = new Playback(this, reader);
         if (saved != null && saved.getInt("slot") == slot) {
             path = saved.getString("route", "/");
             var routes = saved.getStringArrayList("history");
@@ -348,8 +344,7 @@ public final class MainActivity extends ComponentActivity {
                     signals = client.onSignal(this::signal);
                     client.mount("main", root, reader.screen, reader.paper,
                         new SiteOptions(false, new DesktopPage()), fault -> fail(generation));
-                    if (getSharedPreferences("sound", MODE_PRIVATE).getBoolean("quiet-" + slot, false))
-                        setQuiet(true);
+                    playback.connected();
                     String visit = startupVisit;
                     startupVisit = null;
                     if (visit != null && started) site(visit);
@@ -364,9 +359,8 @@ public final class MainActivity extends ComponentActivity {
         if (session == null) return;
         if (signal instanceof SessionSignal.Website site) {
             website = site.getVisible();
-            if (restorePrompt != null) restorePrompt.dismiss();
+            playback.prompted();
             if (website) {
-                exposedMedia = true;
                 out = false;
                 outcome = null;
                 // Another account could sign in there, so what this one kept stays closed until Substack answers again.
@@ -375,7 +369,7 @@ public final class MainActivity extends ComponentActivity {
             visit = null;
             invalidate();
             if (!website) reload();
-            else if (quiet) soundNotice();
+            else playback.website();
         } else if (signal instanceof SessionSignal.Account account) {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
                 rememberEditor();
@@ -398,8 +392,8 @@ public final class MainActivity extends ComponentActivity {
     private void invalidate(boolean keep) {
         if (!keep) Snack.clear(this); // Its words and its Undo belong to the account that was open.
         expanding = retryExpansion = false;
-        if (restorePrompt != null && !website) restorePrompt.dismiss();
-        if (!track.on() || !keep) stopMedia();
+        if (!website) playback.prompted();
+        if (keep) playback.pageLeft(); else playback.stop();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
         if (articleDraft != null) articleDraft.close();
@@ -423,7 +417,7 @@ public final class MainActivity extends ComponentActivity {
         if (keep) reader.clear(); else reader.wipe();
     }
 
-    private boolean current(long ticket) {
+    boolean current(long ticket) {
         return ticket == generation && !switching && started && !website && session != null && !isDestroyed();
     }
 
@@ -481,12 +475,10 @@ public final class MainActivity extends ComponentActivity {
     /** Opens a page in a session of its own, over the reader. */
     void outside(String url) {
         if (session == null || !url.startsWith("https://")) return;
-        if (player != null) stopMedia();
-        outsideMedia = true;
-        pendingLinks++;
+        playback.outside(1);
         session.openLink("main", url, reader.outsideSheet())
             .whenCompleteAsync((shown, error) -> {
-                pendingLinks--;
+                playback.outside(-1);
                 if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
                     reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
             }, main);
@@ -740,7 +732,7 @@ public final class MainActivity extends ComponentActivity {
                         ownProfile = page.optBoolean("ownProfile");
                         // Only a verified replacement retires the previous site's players.
                         // An outside sheet can outlive the main document.
-                        if (dirty && player == null) exposedMedia = false;
+                        if (dirty) playback.pageReplaced();
                         dirty = false;
                         reader.verifyOwner(owner);
                         if (reader.hasRows() && page.optJSONArray("rows") != null &&
@@ -759,6 +751,7 @@ public final class MainActivity extends ComponentActivity {
                             if (shelf != null) shelf.close();
                             remember(owner);
                             settle(owner);
+                            playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             changes = new Changes(this, owner, session, main, worker,
                                 () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
@@ -774,7 +767,7 @@ public final class MainActivity extends ComponentActivity {
                             else resumeEditor(owner, ticket);
                         }
                         copySaves();
-                        openEpisode(page,owner);
+                        playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
                             handler.postDelayed(() -> {
@@ -800,119 +793,6 @@ public final class MainActivity extends ComponentActivity {
         }, 8000);
     }
 
-    private EpisodeRun episodes;
-
-    /** Plays a list in order. Free and downloaded episodes need no page. */
-    void playAll(java.util.List<String> links) {
-        if (observedScope != null) track.begin(links);
-    }
-
-    /** Plays from Substack's own player on each episode's page. */
-    void playPages(java.util.List<String> links) {
-        String owner = observedScope;
-        long ticket = generation;
-        if (track.on()) stopMedia();
-        if (owner == null || !current(ticket) || player != null) return;
-        EpisodeRun run = new EpisodeRun(owner,links);
-        run.pauseAt = sleepAt;
-        if (run.count() == 0 || quiet) {
-            reader.notice(quiet ? "Restore browser sound first" : "No playable episode links");
-            return;
-        }
-        session.accountScope("main").whenCompleteAsync((proof,error) -> {
-            if (!current(ticket) || !owner.equals(observedScope) || player != null || quiet) return;
-            if (error != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            navigate(run.route());
-            waitForEpisode(run);
-        },main);
-    }
-
-    private void waitForEpisode(EpisodeRun run) {
-        episodes = run;
-        long ticket = generation;
-        handler.postDelayed(() -> {
-            if (current(ticket) && episodes == run && player == null) {
-                episodes = null;
-                reader.notice("Play all stopped. Check this episode.");
-            }
-        },15000);
-    }
-
-    private void openEpisode(JSONObject page, String owner) {
-        if (episodes == null || player != null || page.optString("media").isEmpty()) return;
-        if (quiet || !"Audio".equals(page.optString("media")) || !episodes.start(owner,path,SystemClock.elapsedRealtime())) {
-            episodes = null;
-            reader.notice("Play all stopped","Open player",this::playMedia);
-            return;
-        }
-        if (episodes.pauseAt > 0) handler.postDelayed(sleep,Math.max(0,episodes.pauseAt-SystemClock.elapsedRealtime()));
-        playMedia();
-    }
-
-    void playMedia() {
-        if (track.on()) stopMedia();
-        if (player != null && player.compact) { togglePlayer(); return; }
-        if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
-        long ticket = generation;
-        if (quiet) {
-            if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = reader.readerDialog().setTitle("Restore browser sound?")
-                .setMessage("Other embedded media may still be playing.")
-                .setPositiveButton("Restore and open", (dialog, which) -> {
-                    if (current(ticket)) setQuiet(false, confirmed -> { if (current(ticket)) playMedia(); });
-                }).setNegativeButton("Cancel", null).show();
-            return;
-        }
-        reader.stopVoice();
-        exposedMedia = true;
-        pauseTicket++;
-        Player strip = new Player(reader, null);
-        player = strip;
-        session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
-            if (!current(ticket) || player != strip) return;
-            if (error != null || !Boolean.TRUE.equals(placed)) {
-                stopMedia();
-                reader.message("Couldn’t open the player. Reload the article or open the website.", true, true);
-                return;
-            }
-            root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            mediaCommand(episodes == null ? "status" : "startEpisode");
-        }, main);
-    }
-
-    // Only the native controls move. The current media element, playback key,
-    // timer and queued commands stay with the same mounted page.
-    void togglePlayer() {
-        Player strip = player;
-        long ticket = generation;
-        String owner = observedScope;
-        String key = resumeKey;
-        if (strip == null || !current(ticket) || owner == null || strip.changingSize || key.isEmpty()) return;
-        boolean collapse = !strip.compact;
-        strip.changingSize = true;
-        session.accountScope("main").whenCompleteAsync((scope, error) -> {
-            if (!current(ticket) || player != strip) return;
-            if (error != null || scope.filter(owner::equals).isEmpty() || !owner.equals(observedScope)) {
-                fail(ticket);
-                return;
-            }
-            if (!key.equals(resumeKey)) { strip.changingSize = false; return; }
-            session.place("main", collapse ? PagePlace.COVERED : PagePlace.TOUCH).whenCompleteAsync((placed, failure) -> {
-                if (!current(ticket) || player != strip) return;
-                strip.changingSize = false;
-                if (failure != null || !Boolean.TRUE.equals(placed) || !key.equals(resumeKey)) {
-                    stopMedia();
-                    reader.notice("Couldn’t switch player views","Open player",this::playMedia);
-                    return;
-                }
-                if (strip.getParent() instanceof android.view.ViewGroup host) host.removeView(strip);
-                strip.resize(collapse);
-                if (!collapse) root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            },main);
-        },main);
-    }
-
-    final Track track = new Track(this);
     private Downloads episodeFiles;
 
     /** One set of downloads for each account. A download carries on while the pages behind it change. */
@@ -922,298 +802,6 @@ public final class MainActivity extends ComponentActivity {
             episodeFiles = new Downloads(reader, owner, worker);
         }
         return episodeFiles;
-    }
-
-    double rate = 1;
-    private long sleepAt;
-    int startAt = -1, sleepPick;
-    boolean lastEpisode;
-    private final Runnable sleep = () -> {
-        episodes = null;
-        if (player != null) mediaCommand("pause");
-    };
-
-    void sleepTimer(int minutes) {
-        handler.removeCallbacks(sleep);
-        lastEpisode = minutes < 0;
-        sleepAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
-        if (episodes != null) episodes.pauseAt = sleepAt;
-        if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
-        reader.notice(lastEpisode ? "Stops after this episode" : minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off");
-    }
-
-    void speed(double value) {
-        rate = value;
-        reader.prefs.edit().putFloat("speed", (float) value).apply();
-        queuedControls.remove("speed");
-        mediaCommand("speed");
-    }
-
-    int seekSeconds = -1;
-    private String seekKey = "";
-
-    void seekMedia(String key, int seconds) {
-        if (player == null || !track.on() && !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
-        seekKey = key;
-        seekSeconds = seconds;
-        queuedControls.remove("seek");
-        mediaCommand("seek");
-    }
-
-    private CompletableFuture<JSONObject> control(String operation) {
-        String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation)
-            + ",\"key\":" + JSONObject.quote(resumeKey)
-            + (operation.equals("speed") ? ",\"rate\":" + rate : "")
-            + (operation.equals("seek") ? ",\"seconds\":" + seekSeconds : "") + "}";
-        return session.control("main", "playback", args, JSON, value -> {
-            try { return new JSONObject(value); }
-            catch (Exception invalid) { throw new IllegalArgumentException(); }
-        });
-    }
-
-    void mediaCommand(String operation) {
-        if (track.on()) { track.command(operation); return; }
-        if (player == null || !current(generation)) return;
-        if (controlling) {
-            if (operation.equals("resume")) {
-                if (!resumeKey.isEmpty() && !queuedControls.contains("pause") && !queuedControls.contains("resume"))
-                    queuedControls.addLast(operation);
-                return;
-            }
-            if (operation.equals("pause")) {
-                queuedControls.remove("resume");
-                if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
-            } else if (!operation.equals("status") && queuedControls.size() < 12) {
-                queuedControls.addLast(operation);
-            }
-            return;
-        }
-        Player strip = player;
-        long ticket = generation;
-        controlling = true;
-        handler.removeCallbacks(refreshPlayer);
-        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
-            if (!current(ticket) || player != strip) return;
-            if (failure != null || scope.isEmpty() || !scope.get().equals(observedScope)) {
-                stopMedia();
-                fail(ticket);
-                return;
-            }
-            if (operation.equals("startEpisode") && (episodes == null || quiet ||
-                    episodes.pauseAt > 0 && SystemClock.elapsedRealtime() >= episodes.pauseAt)) {
-                stopMedia();
-                return;
-            }
-            boolean seek = operation.equals("seek");
-            if (seek) queuedControls.remove("seek");
-            String action = seek && !seekKey.equals(resumeKey) ? "status" : operation;
-            control(action).whenCompleteAsync((state, error) -> {
-                if (!current(ticket) || player != strip) return;
-                controlling = false;
-                if (error != null || state == null) {
-                    queuedControls.remove("resume");
-                    if (operation.equals("startEpisode")) {
-                        episodes = null;
-                        reader.notice("Play all stopped. Check the website player.");
-                    } else if (operation.equals("speed") || operation.equals("captions")) {
-                        reader.notice("Control unavailable on this player");
-                    } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
-                        reader.notice("Seek unconfirmed. Check the player.");
-                    } else if (!operation.equals("status") || ++statusFailures >= 3) {
-                        stopMedia();
-                        reader.notice("Player unavailable. Open the original on Substack.");
-                        return;
-                    }
-                } else {
-                    statusFailures = 0;
-                    reader.recordProgress(observedScope, path, resumeKey, state);
-                    EpisodeRun run = episodes;
-                    java.util.List<String> rest = java.util.List.of();
-                    if (run != null) {
-                        EpisodeRun.Status next = run.observe(observedScope,path,state.optString("key"),
-                            state.optString("endedKey"),SystemClock.elapsedRealtime());
-                        if (next != EpisodeRun.Status.WAIT) episodes = null;
-                        if (next == EpisodeRun.Status.NEXT) rest = run.links();
-                    }
-                    String finished = state.optString("endedKey");
-                    if (!finished.isEmpty() && finished.equals(resumeKey) && (run != null || strip.compact)) {
-                        if (lastEpisode) stopMedia();
-                        else track.begin(rest);
-                        return;
-                    }
-                    if (!resumeKey.equals(state.optString("key"))) {
-                        if (strip.compact) {
-                            stopMedia();
-                            return;
-                        }
-                        queuedControls.remove("speed");
-                        queuedControls.remove("captions");
-                        queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
-                        queuedControls.remove("resume");
-                    } else if (!state.optBoolean("paused"))
-                        queuedControls.remove("resume");
-                    boolean fresh = resumeKey.isEmpty() && !state.optString("key").isEmpty();
-                    resumeKey = state.optString("key");
-                    strip.update(state);
-                    // A new episode takes the speed chosen last time.
-                    rate = reader.prefs.getFloat("speed", 1);
-                    if (fresh && startAt >= 0) {
-                        seekKey = resumeKey;
-                        seekSeconds = startAt;
-                        startAt = -1;
-                        queuedControls.addLast("seek");
-                    }
-                    if (fresh && Math.abs(rate - state.optDouble("rate", 1)) > .01) queuedControls.addLast("speed");
-                    // Once the sound plays, the article comes back above a small player.
-                    if (strip.started && !strip.settled && !resumeKey.isEmpty()) {
-                        strip.settled = true;
-                        if (!strip.compact && reader.hearing()) togglePlayer();
-                    }
-                }
-                if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
-                else handler.postDelayed(refreshPlayer, 1200);
-            }, main);
-        }, main);
-    }
-
-    String resumeKey = "";
-    private int pauseTicket;
-    private boolean pauseUnconfirmed;
-    private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
-        @Override public void onReceive(android.content.Context context, android.content.Intent intent) {
-            if (android.media.AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                interruptAudio();
-            }
-        }
-    };
-
-    private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
-    private int soundTicket, pendingLinks;
-
-    boolean needsSoundRestore() { return quiet; }
-
-    void restoreSound() {
-        if (quiet && started && !switching && pendingLinks == 0)
-            setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
-    }
-
-    private Panel restorePrompt;
-
-    private void soundNotice() {
-        if (website && started && !switching) {
-            if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = reader.readerDialog()
-                .setMessage("Restore browser sound? Embedded media may still be playing.")
-                .setNegativeButton("Keep muted", null)
-                .setPositiveButton("Restore sound", (dialog, which) -> {
-                    if (website && started && !switching && quiet) setQuiet(false);
-                }).show();
-            return;
-        }
-        String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
-            : "Sound state unknown. Check the website player and Menu.";
-        reader.notice(message);
-    }
-
-    private void setQuiet(boolean muted) { setQuiet(muted, null); }
-
-    private void setQuiet(boolean muted, java.util.function.Consumer<Boolean> restored) {
-        Session client = session;
-        if (client == null) return;
-        int ticket = ++soundTicket;
-        boolean wasConfirmed = muteConfirmed;
-        muteConfirmed = false;
-        if (muted) {
-            quiet = true;
-            getSharedPreferences("sound", MODE_PRIVATE).edit().putBoolean("quiet-" + slot, true).apply();
-        }
-        client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
-            if (session != client || soundTicket != ticket || isDestroyed()) return;
-            if (error == null && Boolean.TRUE.equals(ok)) {
-                quiet = muteConfirmed = muted;
-            } else if (!muted && !wasConfirmed) {
-                // Unsupported WebViews cannot confirm a mute or its removal.
-                quiet = false;
-                reader.notice("Check sound in the website player.");
-            }
-            if (!quiet) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
-            if (started && quiet) soundNotice();
-            else if (started && restored != null) restored.accept(error == null && Boolean.TRUE.equals(ok));
-        }, main);
-    }
-
-    private void interruptAudio() {
-        episodes = null;
-        if (track.on()) { stopMedia(); return; }
-        if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
-        setQuiet(true);
-        if (player != null) stopMedia();
-        else pauseOutput(false);
-    }
-
-    private void pauseOutput(boolean hadPlayer) {
-        Session client = session;
-        if (client == null) return;
-        int ticket = ++pauseTicket;
-        handler.postDelayed(() -> {
-            if (ticket == pauseTicket && session == client) {
-                pauseTicket++;
-                pauseUnconfirmed = true;
-                if (started) showPauseWarning();
-            }
-        }, 2000);
-        pauseAttempt(client, ticket, 0, hadPlayer);
-    }
-
-    private void pauseAttempt(Session client, int ticket, int attempt, boolean hadPlayer) {
-        if (session != client || ticket != pauseTicket || isDestroyed()) return;
-        control("stopLocal").whenCompleteAsync((state, error) -> {
-            if (session != client || ticket != pauseTicket || isDestroyed()) return;
-            int observed = error == null && state != null ? state.optInt("observed", -1) : -1;
-            // Mute covers outside sheets and embedded players. It cannot confirm a pause.
-            if (observed == 0 && !hadPlayer && muteConfirmed) {
-                pauseTicket++;
-                return;
-            }
-            if (observed > 0 && state.optBoolean("paused")) {
-                pauseTicket++;
-                pauseUnconfirmed = false;
-                return;
-            }
-            if (attempt < 2) handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1, hadPlayer), 180);
-        }, main);
-    }
-
-    void stopMedia() {
-        lastEpisode = false;
-        sleepPick = 0;
-        sleepAt = 0;
-        handler.removeCallbacks(sleep);
-        release();
-    }
-
-    /** Takes the player down but leaves the sleep timer running, for when another episode follows. */
-    void release() {
-        episodes = null;
-        boolean phone = track.on();
-        track.close();
-        if (player == null) return;
-        player.close();
-        handler.removeCallbacks(refreshPlayer);
-        reader.saveProgress();
-        if (player.getParent() instanceof android.view.ViewGroup host) host.removeView(player);
-        player = null;
-        resumeKey = "";
-        seekKey = "";
-        seekSeconds = -1;
-        startAt = -1;
-        queuedControls.clear();
-        statusFailures = 0;
-        controlling = false;
-        if (session != null && !phone) {
-            pauseOutput(true);
-            session.place("main", PagePlace.COVERED);
-        }
     }
 
     private SharedPreferences commentActions(String scope) {
@@ -1512,6 +1100,7 @@ public final class MainActivity extends ComponentActivity {
         String owner = prefs().getString("keeper-" + slot, "");
         if (shelf == null && !owner.isEmpty() && observedScope == null && !prefs().getBoolean("suspended-" + slot, false)) {
             reader.verifyOwner(owner);
+            playback.attach(owner);
             shelf = new Shelf(this, reader, owner, worker);
         }
         return shelf != null;
@@ -1559,6 +1148,7 @@ public final class MainActivity extends ComponentActivity {
         signing = false;
         out = true;
         invalidate();
+        playback.leave();
         history.clear();
         back.setEnabled(false);
         path = "/";
@@ -1589,6 +1179,7 @@ public final class MainActivity extends ComponentActivity {
     private void erase(String owner, boolean tell) {
         SharedPreferences prefs = prefs();
         Erasure.ask(prefs, owner);
+        playback.erase(owner);
         for (var kept : prefs.getAll().entrySet())
             if (kept.getKey().startsWith("keeper-") && owner.equals(kept.getValue())) prefs.edit().remove(kept.getKey()).apply();
         if (shelf != null && shelf.owner.equals(owner)) { shelf.close(); shelf = null; }
@@ -1736,6 +1327,7 @@ public final class MainActivity extends ComponentActivity {
 
     void switchAccount(int slot) {
         invalidate();
+        playback.leave();
         if (episodeFiles != null) episodeFiles.close();
         switching = true;
         int previous = this.slot;
@@ -1752,7 +1344,7 @@ public final class MainActivity extends ComponentActivity {
             }, main);
     }
 
-    private void fail(long ticket) {
+    void fail(long ticket) {
         if (!current(ticket)) return;
         rememberEditor();
         invalidate();
@@ -1791,23 +1383,15 @@ public final class MainActivity extends ComponentActivity {
         reader.savePosition(out);
     }
 
-    private void showPauseWarning() {
-        pauseUnconfirmed = false;
-        reader.notice("Check playback on Substack. Pause was not confirmed.");
-    }
-
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
-        if (reader != null && reader.refreshMetrics() && player != null) {
-            player.refreshMetrics();
-        }
+        if (reader != null && reader.refreshMetrics()) playback.refreshMetrics();
     }
 
     @Override protected void onStart() {
         super.onStart();
         started = true;
-        if (quiet) soundNotice();
-        else if (pauseUnconfirmed) showPauseWarning();
+        playback.shown();
         read(false);
     }
     private SharedPreferences interruption(String owner) {
@@ -1843,14 +1427,13 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onStop() {
         started = false;
         startupVisit = null;
-        if (restorePrompt != null) restorePrompt.dismiss();
-        interruptAudio();
+        playback.hide();
         invalidate();
         super.onStop();
     }
     @Override protected void onDestroy() {
-        unregisterReceiver(unplugged);
         close();
+        playback.close();
         handler.removeCallbacksAndMessages(null);
         reader.artwork.close();
         worker.shutdown(); // Let queued draft writes finish after the activity closes.

@@ -73,14 +73,27 @@ final class Downloads {
         });
     }
 
-    static String id(JSONObject row) {
-        String target = row.optString("target");
+    static String id(JSONObject row) { return id(row.optString("target")); }
+
+    static String id(String target) {
         return target.matches("(?:https://substack\\.com)?/(?:home|inbox)/post/(?:p-)?[0-9]{1,24}")
             ? target.substring(target.lastIndexOf('/') + 1).replaceFirst("^p-", "") : "";
     }
 
     private File file(String id) { return new File(folder, id + ".audio"); }
-    File file(JSONObject row) { return file(id(row)); }
+
+    static File file(android.content.Context app, String owner, String id) {
+        return new File(new File(app.getNoBackupFilesDir(), "episodes-" + owner), id + ".audio");
+    }
+
+    /** One finished download, looked up on the phone itself so it can be played while no page is open. */
+    static JSONObject find(android.content.Context app, String owner, String id) {
+        if (id.isEmpty() || !file(app, owner, id).isFile()) return null;
+        try {
+            String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
+            return saved == null ? null : new JSONObject(saved);
+        } catch (JSONException | ClassCastException damaged) { return null; }
+    }
 
     boolean has(JSONObject row) { return kept.containsKey(id(row)); }
     boolean busy(JSONObject row) { return jobs.containsKey(id(row)); }
@@ -96,14 +109,14 @@ final class Downloads {
 
     void start(JSONObject row, boolean quietly) {
         String id = id(row);
-        if (closed || !loaded || has(row) || busy(row) || !offered(row)) return;
+        if (closed || has(row) || busy(row) || !offered(row)) return;
         if (!loaded) { if (!quietly) reader.notice("Downloads are still opening. Try again in a moment."); return; }
         if (reader.app.offline()) { if (!quietly) reader.notice("You're offline. Download this when you're connected."); return; }
         JSONObject copy = new JSONObject();
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "home", "author", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) copy.put(name, row.get(name));
-            copy.put("kind", "episode");
+            copy.put("kind", "episode").put("open", true); // Only episodes for everyone are offered.
         } catch (JSONException impossible) { return; }
         jobs.put(id, new Job(id, copy));
         if (!quietly) reader.notice("Downloading", "View", reader::downloads);
