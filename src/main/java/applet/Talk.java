@@ -402,6 +402,7 @@ final class Talk {
         })));
         panel.addView(tools);
         Panel[] shown = new Panel[1];
+        Runnable[] leave = new Runnable[1];
         TextView review = kit.button(chat ? "Copy and open chat" : "Copy and reply", null, Kit.Look.FILLED, true, () -> {
             JSONObject live = selected(id);
             if (live == null || !author.equals(live.optString("author", "Comment")) || !excerpt.equals(live.optString("text"))) {
@@ -412,7 +413,8 @@ final class Talk {
             app.reviewReply(id, shown[0]);
         });
         Panel editor = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE)
-            .header(kit.header(chat ? "Message" : "Reply", () -> shown[0].dismiss(), review)).setView(kit.scroll(panel)).create();
+            .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review)).setView(kit.scroll(panel))
+            .setBack(() -> { leave[0].run(); return true; }).create();
         reader.contents = editor;
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
         int[] revision = {0};
@@ -454,6 +456,13 @@ final class Talk {
             if (flush == save) flush = null;
             save.run();
         });
+        leave[0] = () -> {
+            if (input.getText().toString().isBlank()) { editor.dismiss(); return; }
+            reader.readerDialog().setTitle(chat ? "Leave the message?" : "Leave the reply?")
+                .setMessage("It can wait on this phone until you come back.")
+                .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
+                .setPositiveButton("Keep draft", (d, which) -> editor.dismiss()).show();
+        };
         editor.show();
         input.requestFocus();
     }

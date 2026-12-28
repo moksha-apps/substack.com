@@ -188,6 +188,8 @@ public final class MainActivity extends ComponentActivity {
     private Closeable signals;
     private Subscription subscription;
     private CompletableFuture<Boolean> visit;
+    /** The sign-in page was opened and no account has been proved since. */
+    private boolean signing;
     private boolean started, website, disconnected;
     private long generation, delivery;
     private boolean dirty, switching;
@@ -587,9 +589,10 @@ public final class MainActivity extends ComponentActivity {
                     if (!reader.showingWelcome()) reader.welcome();
                 }
                 else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
-                    : "Sign in again or check the original page", true);
+                    : signing ? Reader.UNFINISHED : "Sign in again or check the original page", true);
                 return;
             }
+            signing = false;
             stayed(scope.get());
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
                 pickerOwner = copyOwner = null;
@@ -1581,6 +1584,7 @@ public final class MainActivity extends ComponentActivity {
     void site(String target, String detail) {
         if (session == null || website) return;
         forgetKeeper();
+        signing = "/sign-in".equals(target);
         invalidate();
         long ticket = generation;
         reader.message("Opening Substack…", false);

@@ -145,7 +145,11 @@ final class You {
         if (about.optInt("subscribers") > 0) counts += (counts.isEmpty() ? "" : "   ") + Cards.amount(about.optInt("subscribers")) + " subscribers";
         if (!counts.isEmpty()) {
             TextView line = kit.text(counts, 14, 500, kit.p.soft);
-            line.setPadding(0, kit.dp(10), 0, 0);
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.setMinHeight(kit.dp(48));
+            line.setContentDescription(counts + ". See who on Substack");
+            Kit.role(line, android.widget.Button.class);
+            kit.tap(line, () -> app.verifiedVisit(null, "Choose the followers count to see who"));
             box.addView(line);
         }
         LinearLayout actions = kit.row();
@@ -161,10 +165,10 @@ final class You {
                 actions.addView(reader.cards.followButton(followKey, about.optBoolean("follows")), wide(0));
             }
             String home = about.optString("home");
-            if (!home.isEmpty()) actions.addView(kit.button(about.optBoolean("subscribed") ? "Subscribed" : "Subscribe", null,
-                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.outside(home + "/subscribe"); }), wide(actions.getChildCount() == 0 ? 0 : 10));
-            else if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,
+            if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,
                 () -> app.verifiedVisit(null, "Choose Message on this profile")), wide(actions.getChildCount() == 0 ? 0 : 10));
+            else if (!home.isEmpty()) actions.addView(kit.button(about.optBoolean("subscribed") ? "Subscribed" : "Subscribe", null,
+                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.outside(home + "/subscribe"); }), wide(actions.getChildCount() == 0 ? 0 : 10));
         }
         if (actions.getChildCount() > 0) box.addView(actions);
         if (!about.optString("pub").isEmpty() && !about.optString("home").isEmpty()) {

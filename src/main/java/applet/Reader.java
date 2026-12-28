@@ -75,6 +75,7 @@ final class Reader {
     ListView list;
     BaseAdapter adapter;
     private TextView more, pill;
+    private android.widget.FrameLayout blank;
     Panel contents;
     int pendingPosition = -1, pendingOffset;
     private boolean scrolling;
@@ -760,6 +761,7 @@ final class Reader {
         episodesLine = null;
         adapter = null;
         more = null;
+        blank = null;
         page = null;
         pendingHome = null;
         pill = null;
@@ -779,6 +781,7 @@ final class Reader {
     }
 
     boolean hasRows() { return page != null || confirmed; }
+    static final String UNFINISHED = "Sign-in didn't finish";
     boolean waitingForFirstPage() { return LOADING.equals(lastMessage); }
     void message(String status, boolean retry) { message(status, retry, false); }
 
@@ -898,9 +901,12 @@ final class Reader {
             if (destination.equals("/chat")) return new String[]{"No chats yet", "Write to someone, or join a chat from a publication you read.", "message"};
             if (destination.equals("/activity")) return new String[]{"You don't have any activity yet", "Replies, likes and new followers show here.", "write"};
             if (destination.startsWith("/search/")) return new String[]{"Nothing found", "Try fewer words, or another tab.", "search"};
+            if (subscriptions()) return new String[]{"No subscriptions yet", "Publications you subscribe to show here.", "explore"};
             if (MainActivity.isProfile(destination)) return new String[]{"Nothing here yet", "Notes, likes and restacks show here.", own() ? "write" : "site"};
             return new String[]{"Nothing here yet", status, "site"};
         }
+        if (status.equals(UNFINISHED))
+            return new String[]{UNFINISHED, "The link or code may be old, or it was opened somewhere else. You can ask for a new one.", ""};
         if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
             return new String[]{"Sign in again", "Your saved posts and drafts are still on this phone.", ""};
         if (article && !confirmed) return new String[]{note ? "This note didn't open" : "This post didn't open", "Substack didn't answer.", ""};
@@ -993,11 +999,32 @@ final class Reader {
         if (more == null || page == null) return;
         more.setEnabled(true);
         more.setText(continuation(page));
+        fillBlank();
+    }
+
+    /** What the list says when a tab, a filter or a search leaves nothing of what is loaded. */
+    private void fillBlank() {
+        if (blank == null) return;
+        blank.removeAllViews();
+        if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null || rows().length() == 0) return;
+        boolean whole = localQuery.isEmpty() && onlyFrom.isEmpty() && !onlyPaid;
+        String[] words = page.optBoolean("more") ? new String[]{"Nothing here so far", "Only part of this list is loaded. Load more to keep looking."}
+            : !whole ? new String[]{"Nothing matches", "Try fewer words, or take a filter off."}
+            : switch (category) {
+                case "Unread", "Unread here" -> new String[]{"You're all caught up", destination.equals("/chat") ? "Every chat is read." : "Every post here is read."};
+                case "Replies" -> new String[]{"No replies yet", "Replies to you and notes that mention you show here."};
+                case "Restacks" -> new String[]{"No restacks yet", "When someone passes your words on, it shows here."};
+                case "Archived here" -> new String[]{"Nothing archived", "Posts you archive on this phone wait here."};
+                case "Hidden here" -> new String[]{"Nothing hidden", "Notes you hide on this phone wait here."};
+                default -> inbox() && category.equals("All") ? new String[]{"You're all caught up", "Posts you archived are in the inbox options."}
+                    : new String[]{"Nothing here yet", "Pick another tab to see the rest."};
+            };
+        blank.addView(kit.empty(false, words[0], words[1]));
     }
 
     private String continuation(JSONObject data) {
         if (visibleRows != null && visibleRows.length() == 0)
-            return data.optBoolean("more") ? "Nothing matches yet. Load more" : inbox() ? "You're all caught up" : "Nothing matches here";
+            return data.optBoolean("more") ? "Load more" : "Open original page";
         if (data.optBoolean("truncated")) return "Read the rest on Substack";
         if (data.optBoolean("more")) return "Show more";
         return data.optBoolean("overflow") ? "Continue on Substack" : "Open original page";
@@ -1119,6 +1146,9 @@ final class Reader {
         foot.setPadding(dp(16), dp(10), dp(16), dp(Topics.feed(path) ? 84 : 26));
         if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "You're up to date", "That's everything from people you follow.",
             kit.button("Go to For you", null, Kit.Look.OUTLINED, true, () -> app.navigate("/"))));
+        blank = new android.widget.FrameLayout(app);
+        foot.addView(blank, -1, -2);
+        fillBlank();
         foot.addView(more, -1, -2);
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
