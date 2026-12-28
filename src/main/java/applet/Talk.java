@@ -402,15 +402,18 @@ final class Talk {
         })));
         panel.addView(tools);
         Panel[] shown = new Panel[1];
-        Runnable[] leave = new Runnable[1];
+        Runnable[] leave = new Runnable[1], after = new Runnable[1];
+        java.util.function.Consumer<Runnable>[] keep = new java.util.function.Consumer[1];
         TextView review = kit.button(chat ? "Copy and open chat" : "Copy and reply", null, Kit.Look.FILLED, true, () -> {
             JSONObject live = selected(id);
             if (live == null || !author.equals(live.optString("author", "Comment")) || !excerpt.equals(live.optString("text"))) {
                 status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
                 return;
             }
-            reader.menus.copy(input.getText().toString(), null);
-            app.reviewReply(id, shown[0]);
+            keep[0].accept(() -> {
+                reader.menus.copy(input.getText().toString(), null);
+                app.reviewReply(id, shown[0]);
+            });
         });
         Panel editor = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE)
             .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review)).setView(kit.scroll(panel))
@@ -418,24 +421,35 @@ final class Talk {
         reader.contents = editor;
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
         int[] revision = {0};
-        boolean[] changed = {false};
+        boolean[] changed = {false}, saving = {false};
         Runnable save = () -> {
             if (!changed[0]) return;
             changed[0] = false;
+            saving[0] = true;
             String value = input.getText().toString();
             int version = revision[0];
             worker.execute(() -> {
                 boolean saved = (value.isEmpty() ? drafts.edit().remove(key) : drafts.edit().putString(key, value)).commit();
                 app.runOnUiThread(() -> {
                     if (revision[0] != version) return;
+                    saving[0] = false;
+                    Runnable next = after[0];
+                    after[0] = null;
                     if (!editor.isShowing()) {
                         if (!saved) failure.run();
                         return;
                     }
                     changed[0] = !saved;
-                    status.setText(saved ? "Saved on this phone. Nothing sent." : "Couldn't save. Copy the text before you close this.");
+                    status.setText(saved ? "Saved on this phone. Nothing sent." : "Couldn't save. The text is still here. Copy it, or try again.");
+                    if (saved && next != null) next.run();
                 });
             });
+        };
+        // Goes on once the phone has the last words. The editor stays open when it can't write them.
+        keep[0] = then -> {
+            if (!changed[0] && !saving[0]) { then.run(); return; }
+            after[0] = then;
+            save.run();
         };
         Runnable enable = () -> Kit.enable(review, !input.getText().toString().isBlank());
         enable.run();
@@ -461,7 +475,7 @@ final class Talk {
             reader.readerDialog().setTitle(chat ? "Leave the message?" : "Leave the reply?")
                 .setMessage("It can wait on this phone until you come back.")
                 .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
-                .setPositiveButton("Keep draft", (d, which) -> editor.dismiss()).show();
+                .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();
         };
         editor.show();
         input.requestFocus();

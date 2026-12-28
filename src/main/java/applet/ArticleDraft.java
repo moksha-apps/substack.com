@@ -364,7 +364,7 @@ final class ArticleDraft {
         if (!active()) return;
         if (blank()) { page.dismiss(); return; }
         show(sheet("Leave the article?").setMessage(dirty ? "The last words are still being saved." : "Everything is saved on this phone.")
-            .setPositiveButton("Leave and keep the draft", (d, which) -> page.dismiss())
+            .setPositiveButton("Leave and keep the draft", (d, which) -> saved(page::dismiss))
             .setNeutralButton("Delete the draft", (d, which) -> delete()).setNegativeButton("Keep writing", null));
     }
 
@@ -378,16 +378,24 @@ final class ArticleDraft {
             steps.addView(kit.line(lines[i][0], lines[i][1], lines[i][2], null, i == 0 ? this::copy : null));
         show(sheet("Publish on Substack").setMessage("Substack sends the article. This draft stays here until you delete it.")
             .setView(steps).setNegativeButton("Go back", null).setPositiveButton("Open Substack", (d, which) -> {
-                if (!active()) return;
-                int edit = revision;
-                // The single writer posts the save result before this continuation.
-                worker.execute(() -> main.post(() -> {
-                    if (!active() || revision != edit) return;
-                    if (dirty) { reader.notice("The draft isn’t saved yet. Try again."); return; }
+                saved(() -> {
                     page.dismiss();
                     app.verifiedVisit("/", "Choose Create, then Article. Paste your text, then check who gets it before you publish.");
-                }));
+                });
             }));
+    }
+
+    /** Goes on once the phone has the last words. The article stays open when it can't write them. */
+    private void saved(Runnable then) {
+        if (!active()) return;
+        main.removeCallbacks(save);
+        saveChanges();
+        int edit = revision;
+        // The single writer posts the save result before this continuation.
+        worker.execute(() -> main.post(() -> {
+            if (!active() || revision != edit) return;
+            if (dirty) reader.notice("The draft isn’t saved yet. Try again."); else then.run();
+        }));
     }
 
     // Older versions
