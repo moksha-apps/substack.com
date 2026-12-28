@@ -92,7 +92,7 @@ final class Bars {
             boolean own = reader.own();
             bar = kit.header(own ? "" : route.split("/")[1], app::back,
                 kit.icon("search", own ? "Search your posts" : "Search their posts", kit.p.ink, this::find),
-                own ? kit.icon("share", "Share your profile", kit.p.ink, reader::shareProfile) : null,
+                kit.icon("share", own ? "Share your profile" : "Share this profile", kit.p.ink, reader::shareProfile),
                 kit.icon("dots", "Options", kit.p.ink, reader::profileMenu));
         } else if (Topics.branch(route)) {
             bar = kit.header(reader.sectionName(), app::back,

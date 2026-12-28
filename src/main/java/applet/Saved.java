@@ -365,7 +365,7 @@ final class Saved {
                 words.addView(note, at);
             }
             line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!view.selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view)), kit.dp(44), kit.dp(44));
+            if (!view.selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(44), kit.dp(44));
             line.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             kit.tap(line, () -> {
                 if (!view.selecting) { visit(item, view.tag); return; }
@@ -408,7 +408,7 @@ final class Saved {
 
     // One saved post
 
-    private void menu(Library.Item item, Filter view) {
+    private void menu(Library.Item item, Filter view, Runnable redraw) {
         Kit kit = kit();
         Panel.Builder menu = sheet("Saved post")
             .item("folder", "Change categories", null, kit.count(item.tags.size()), false, () -> choose(Set.of(item.link), false))
@@ -416,7 +416,12 @@ final class Saved {
             .item("open", "Open the post", () -> visit(item, view.tag))
             .item("text", "Read the saved copy", () -> copy(item, false))
             .item("link", "Copy link", () -> { reader.menus.copy(item.link, "Link copied"); })
-            .item("share", "Share", () -> reader.shareUrl(item.link));
+            .item("share", "Share", () -> reader.shareUrl(item.link))
+            .item("check", "Select more", () -> {
+                view.selecting = true;
+                view.picked.add(item.link);
+                redraw.run();
+            });
         if (view.tag != null && !view.tag.isEmpty()) {
             String tag = view.tag;
             menu.item("minus", "Take out of " + tag, () -> {

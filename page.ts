@@ -550,6 +550,9 @@ function learnPerson(person: Json) {
   });
 }
 
+/** Whom the reader blocked, by number. Unknown until the site says. */
+let blocks: Set<number> | undefined;
+
 function learnPlan(item: Json) {
   const plan = item.membership_state === 'subscribed' ? item.is_founding ? 'founding' : 'paid' :
     item.membership_state === 'free_signup' ? 'free' : '';
@@ -691,7 +694,7 @@ function learnList(path: string, url: URL, reply: Json) {
   const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])];
   for (const group of offered) for (const {user} of Array.isArray(group) ? group.filter(item => item?.user) : [])
     if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && list.people.size < 120) list.people.set(user.handle.toLowerCase(), user.handle);
-  if (url.pathname === '/api/v1/reader/feed' && Array.isArray(reply.items)) {
+  if (/^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && Array.isArray(reply.items)) {
     // Only the site's own last page proves that a feed is empty or has ended.
     list.read ||= reply.items.length > 0;
     list.end = !reply.nextCursor;
@@ -981,8 +984,9 @@ function extract(doc: Document, profile: string, visible: number) {
     if (listing.end && listing.read) Object.assign(data, {end: true});
     if (listing.end && !listing.read && !data.rows.length) data.empty = 'You have nothing here yet';
   }
+  if (person && listing?.path === path && listing.end && !listing.read && !data.rows.length) data.empty = 'There is nothing on this tab.';
   const about = facts.get(entity(path)) ?? (person && people.get(path.split('/')[1].slice(1).toLowerCase()));
-  if (about) Object.assign(data, {about});
+  if (about) Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...about, blocked: true} : about});
   // Offer continuation only when the signed-in document contains another row.
   if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
     data.rows.length = visible;
@@ -1162,6 +1166,7 @@ startAgent(definePageModule({
           const reply = JSON.parse(response.body);
           learn(reply);
           learnList(doc.location.pathname, url, reply);
+          if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
           const done = accept(response.url, response.method, response.requestBody);
           if (!done) return;

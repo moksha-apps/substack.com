@@ -184,9 +184,9 @@ final class Story {
         LinearLayout names = kit.column();
         names.setPadding(kit.dp(12), 0, kit.dp(8), 0);
         names.addView(Kit.clamp(kit.text(name.isBlank() ? "Substack" : name, 15.5f, 700, kit.p.heading), 2));
-        String when = article ? date(about.optLong("stamp")) : row.optString("when");
-        if (when.isEmpty()) when = row.optString("when");
-        if (article && about.optInt("minutes") > 0) when += (when.isEmpty() ? "" : " · ") + about.optInt("minutes") + " min";
+        String when = article ? episode() ? "" : date(about.optLong("date")) : row.optString("when");
+        if (when.isEmpty() && !(article && episode())) when = row.optString("when");
+        if (article && !episode() && about.optInt("minutes") > 0) when += (when.isEmpty() ? "" : " · ") + about.optInt("minutes") + " min";
         if (!article && !about.optString("pub").isEmpty()) when = about.optString("pub") + (when.isEmpty() ? "" : " · " + when);
         if (!when.isEmpty()) names.addView(kit.text(when, 13, 400, kit.p.muted));
         line.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
@@ -197,6 +197,40 @@ final class Story {
             if (pub != null) line.addView(kit.button("Publication", null, Kit.Look.OUTLINED, true, () -> reader.publication(pub)));
         }
         return line;
+    }
+
+    /** An episode that comes with a cover. */
+    private boolean episode() { return !reader.page.optString("media").isEmpty() && !about().optString("cover").isEmpty(); }
+
+    /** The cover, the show, and how long the episode runs. */
+    private View show(JSONObject about, String name, Publication pub) {
+        Kit kit = reader.kit;
+        LinearLayout line = kit.row();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, kit.dp(12), 0, kit.dp(6));
+        line.addView(reader.cards.picture(about.optString("cover"), "", 3, kit.dp(84)), kit.dp(84), kit.dp(84));
+        LinearLayout words = kit.column();
+        words.setPadding(kit.dp(14), 0, 0, 0);
+        words.addView(Kit.clamp(kit.text(name.isEmpty() ? "Substack" : name, 15, 700, kit.p.accent), 2));
+        int seconds = about.optInt("seconds");
+        String when = date(about.optLong("date"));
+        if (seconds > 0) when += (when.isEmpty() ? "" : " · ") + Cards.minutes(Math.max(1, seconds / 60));
+        if (!when.isEmpty()) words.addView(kit.text(when, 13, 400, kit.p.muted));
+        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (pub != null) {
+            line.setBackground(kit.touch(null, 3));
+            kit.tap(line, () -> reader.publication(pub));
+        }
+        return line;
+    }
+
+    /** Only the first group of chapters gets a heading. */
+    private boolean firstChapters(int index) {
+        for (int i = 0; i < index; i++) {
+            JSONObject row = reader.rows().optJSONObject(i);
+            if (row != null && !Episode.chapters(row.optString("text")).isEmpty()) return false;
+        }
+        return true;
     }
 
     private View chapter(Episode.Chapter chapter) {
@@ -228,7 +262,8 @@ final class Story {
                 JSONObject about = about();
                 Publication pub = Publication.from(reader.page.optString("source"));
                 String name = about.optString("pub", pub == null ? "" : pub.host);
-                if (!name.isEmpty()) {
+                if (episode()) box.addView(show(about, name, pub));
+                else if (!name.isEmpty()) {
                     LinearLayout place = kit.row();
                     place.setGravity(Gravity.CENTER_VERTICAL);
                     place.setMinimumHeight(kit.dp(44));
@@ -331,6 +366,11 @@ final class Story {
             default -> {
                 List<Episode.Chapter> chapters = finding() || reader.page.optString("media").isEmpty() ? List.of() : Episode.chapters(row.optString("text"));
                 if (!chapters.isEmpty()) {
+                    if (firstChapters(index)) {
+                        TextView label = kit.eyebrow("In this episode");
+                        label.setPadding(0, kit.dp(20), 0, kit.dp(4));
+                        box.addView(label);
+                    }
                     for (Episode.Chapter chapter : chapters) box.addView(chapter(chapter));
                     break;
                 }

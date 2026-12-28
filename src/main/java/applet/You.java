@@ -111,7 +111,7 @@ final class You {
         LinearLayout box = kit.column();
         JSONObject about = page.optJSONObject("about");
         if (about != null && !about.optString("name").isEmpty()) box.addView(card(about));
-        box.addView(reader.bars.shelves(reader.destination));
+        if (about == null || !about.optBoolean("blocked")) box.addView(reader.bars.shelves(reader.destination));
         return box;
     }
 
@@ -151,6 +151,11 @@ final class You {
             Kit.role(line, android.widget.Button.class);
             kit.tap(line, () -> app.verifiedVisit(null, "Choose the followers count to see who"));
             box.addView(line);
+        }
+        if (about.optBoolean("blocked")) {
+            box.addView(kit.empty(false, "You blocked " + name, "You can't see each other's notes.",
+                kit.button("Unblock", Kit.Look.OUTLINED, () -> app.verifiedVisit(null, "Open the profile menu and choose Unblock"))));
+            return box;
         }
         LinearLayout actions = kit.row();
         actions.setPadding(0, kit.dp(14), 0, 0);

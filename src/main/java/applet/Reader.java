@@ -1006,7 +1006,11 @@ final class Reader {
     private void fillBlank() {
         if (blank == null) return;
         blank.removeAllViews();
-        if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null || rows().length() == 0) return;
+        if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null) return;
+        if (rows().length() == 0) {
+            if (bare(page) && !page.optJSONObject("about").optBoolean("blocked")) blank.addView(kit.empty(false, "Nothing here yet", page.optString("empty")));
+            return;
+        }
         boolean whole = localQuery.isEmpty() && onlyFrom.isEmpty() && !onlyPaid;
         String[] words = page.optBoolean("more") ? new String[]{"Nothing here so far", "Only part of this list is loaded. Load more to keep looking."}
             : !whole ? new String[]{"Nothing matches", "Try fewer words, or take a filter off."}
@@ -1037,9 +1041,16 @@ final class Reader {
 
     // Showing a page
 
+    /** A profile keeps its head and tabs when the open tab has nothing in it. */
+    private static boolean bare(JSONObject data) {
+        JSONObject about = data.optJSONObject("about");
+        return about != null && MainActivity.isProfile(data.optString("path"))
+            && (about.optBoolean("blocked") || !data.optString("empty").isEmpty());
+    }
+
     void show(JSONObject data) {
         JSONArray rows = data.optJSONArray("rows");
-        if (rows == null || rows.length() == 0) {
+        if (rows == null || rows.length() == 0 && !bare(data)) {
             String empty = data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);

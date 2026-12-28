@@ -265,6 +265,12 @@ final class Shelf {
         }
         if (items.isEmpty()) { reader.notice("Substack shows nothing saved for this account"); return; }
         batch = book.new Import(items);
+        carryOn();
+    }
+
+    /** Copies the rest of the batch. A stopped one goes on from where it was. */
+    private void carryOn() {
+        if (!ready() || copying) return;
         copying = true;
         pages.copying();
         Runnable step = new Runnable() {
@@ -276,7 +282,7 @@ final class Shelf {
                 copying = false;
                 changed();
                 int added = batch.added, known = batch.duplicates;
-                reader.notice(added == 0 ? "Nothing new to bring over" : "Added " + added + "." + (known == 0 ? "" : " " + known + (known == 1 ? " was" : " were") + " already here."),
+                reader.notice(added == 0 ? "Nothing new to bring over" : "Added " + added + "." + (known == 0 ? "" : " " + known + (known == 1 ? " was" : " were") + " already here.") + (batch.full == 0 ? "" : " Your phone's list is full, so " + batch.full + " stayed on Substack."),
                     "See them", () -> { if (ready()) pages.list(book.importTag.isEmpty() ? null : book.importTag); });
             }
         };
@@ -287,7 +293,7 @@ final class Shelf {
         if (!copying) return;
         copying = false;
         changed();
-        reader.notice("Stopped. " + batch.added + (batch.added == 1 ? " is" : " are") + " saved.");
+        reader.notice("Stopped. " + batch.added + (batch.added == 1 ? " is" : " are") + " saved.", "Carry on", this::carryOn);
     }
 
     void transfer(Uri uri, String type, boolean notes, Bitmap image, String article) {
