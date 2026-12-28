@@ -303,6 +303,13 @@ final class Tape {
         if (broken) { report(); next.broke(stored); } else beat();
     }
 
+    /** The window went away or no longer has a proved account. The controls outside look again at how long it was paused. */
+    void hide(Screen last) {
+        if (screen != last) return;
+        screen = null;
+        if (watch != null) watch.run();
+    }
+
     /** Asks for the controls outside the applet. That only works while the applet is on the screen. */
     private void back() { if (!backed && screen != null) backed = PlaybackService.start(context); }
 

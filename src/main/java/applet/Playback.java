@@ -513,7 +513,7 @@ final class Playback implements Tape.Screen {
     void leave() {
         tape.leave();
         stop();
-        if (tape.screen == this) tape.screen = null;
+        tape.hide(this);
     }
 
     /** The account's files are about to go. */
@@ -531,7 +531,7 @@ final class Playback implements Tape.Screen {
     /** No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. */
     void aside() {
         if (!tape.on()) stop();
-        if (tape.screen == this) tape.screen = null;
+        tape.hide(this);
         if (local) clear();
         if (!tape.backed && tape.screen == null) tape.command("pause");
     }

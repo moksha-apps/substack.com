@@ -5,8 +5,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
@@ -39,7 +41,12 @@ public final class PlaybackService extends Service {
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock connected;
     private int start;
-    private boolean closing = true, resting;
+    private boolean closing = true;
+    /** When it was paused, in time that also counts while the phone sleeps. Zero while something plays or a call holds it. */
+    private long pausedAt;
+    private final BroadcastReceiver woken = new BroadcastReceiver() {
+        @Override public void onReceive(Context from, Intent intent) { idle(); }
+    };
     private String drawn = "";
     private int shownAt = -1;
     private long shownTime;
@@ -79,6 +86,7 @@ public final class PlaybackService extends Service {
         // Android expects the notification after every start, also when the episode ended before this ran.
         boolean shown = foreground();
         if (!shown || !tape.on()) { if (!shown) tape.unbacked(); close(); return START_NOT_STICKY; }
+        if (closing) registerReceiver(woken, new IntentFilter(Intent.ACTION_SCREEN_ON));
         closing = false;
         tape.backed = true;
         tape.watch = watch;
@@ -219,20 +227,26 @@ public final class PlaybackService extends Service {
         if (busy) awake.acquire(60_000); else if (awake.isHeld()) awake.release();
         if (busy && tape.streams()) { if (!connected.isHeld()) connected.acquire(); }
         else if (connected.isHeld()) connected.release();
-        if (tape.wanted()) { handler.removeCallbacks(idle); resting = false; }
-        else if (!resting) { resting = true; handler.postDelayed(idle, IDLE); }
+        if (tape.wanted()) { handler.removeCallbacks(idle); pausedAt = 0; return; }
+        if (pausedAt == 0) pausedAt = SystemClock.elapsedRealtime();
+        handler.removeCallbacks(idle);
+        // A reload takes the window away for a moment, so a pause that is long over gets a few seconds more.
+        handler.postDelayed(idle, Math.max(5000, pausedAt + IDLE - SystemClock.elapsedRealtime()));
     }
 
-    /** Paused for a long time. The place is kept, so the controls can go. */
+    /**
+     * Paused for ten minutes with no window. The place is kept, so the controls can go. A timer stands still while the
+     * phone sleeps, so this also runs when the screen comes on. With a window open it waits until that leaves.
+     */
     private void idle() {
-        resting = false;
-        if (closing) return;
-        if (tape.screen == null) tape.end(); else stayAwake();
+        if (closing || tape.wanted() || pausedAt == 0 || SystemClock.elapsedRealtime() - pausedAt < IDLE) return;
+        if (tape.screen == null) tape.end();
     }
 
     private void close() {
+        if (!closing) unregisterReceiver(woken);
         closing = true;
-        resting = false;
+        pausedAt = 0;
         handler.removeCallbacks(idle);
         if (tape.watch == watch) tape.watch = null;
         if (awake.isHeld()) awake.release();
