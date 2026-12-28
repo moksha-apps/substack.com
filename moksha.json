@@ -31,6 +31,12 @@
     }
   },
   "commands": {
+    "act": {
+      "context": "main",
+      "actionClass": "once",
+      "accountReader": "owner",
+      "evidenceReader": "actEvidence"
+    },
     "openComments": {
       "context": "main",
       "actionClass": "once",

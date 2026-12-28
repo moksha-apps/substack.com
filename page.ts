@@ -435,9 +435,15 @@ function settingsSections(doc: Document) {
   return found;
 }
 
+function face(node: Element) {
+  const image = node.querySelector<HTMLImageElement>('img');
+  const source = image?.currentSrc || image?.src || '';
+  return /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? {avatar: source} : {};
+}
+
 type AccountEvent = {
   kind: 'accountLink'; title: string; target: string; category: string; unread: boolean;
-  mention: boolean; others?: string[];
+  mention: boolean; others?: string[]; avatar?: string; detail?: string;
 };
 
 // Group only within the current window. Loading more must preserve the page boundary.
@@ -457,6 +463,212 @@ function groupActivity(events: AccountEvent[]) {
     rows.push(event);
   }
   return rows.sort((a,b) => Number(b.unread) - Number(a.unread));
+}
+
+// What Substack's own data says about the posts, notes and people on this page.
+// It only adds detail to rows already found in the document, never a new row.
+type Json = Record<string, any>;
+type Fact = Record<string, string | number | boolean>;
+const facts = new Map<string, Fact>();
+const people = new Map<string, Fact>();
+let factsAt: Document | undefined;
+
+function asset(url: unknown, width: number) {
+  if (typeof url !== 'string' || !url.startsWith('https://') || url.length > 900) return '';
+  if (url.startsWith('https://substackcdn.com/image/fetch/')) return url.includes('?') ? '' : url;
+  return 'https://substackcdn.com/image/fetch/w_' + width + ',c_limit,f_auto,q_auto:good,fl_progressive:steep/' + encodeURIComponent(url);
+}
+
+function words(text: unknown, limit: number) {
+  return typeof text === 'string' ? text.trim().slice(0, limit) : '';
+}
+
+function count(number: unknown) {
+  return typeof number === 'number' && Number.isFinite(number) && number >= 0 ? Math.floor(number) : undefined;
+}
+
+/** Keeps known values only, so an incomplete reply never erases a fuller one. */
+function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
+  const fact = store.get(key) ?? {};
+  for (const [name, item] of Object.entries(next)) if (item !== undefined && item !== '') fact[name] = item;
+  store.delete(key);
+  store.set(key, fact);
+  if (store.size > 600) store.delete(store.keys().next().value!);
+}
+
+function publicationFact(publication: Json | undefined) {
+  const home = typeof publication?.base_url === 'string' ? publication.base_url :
+    typeof publication?.custom_domain === 'string' ? 'https://' + publication.custom_domain :
+    /^[\w-]+$/.test(publication?.subdomain ?? '') ? 'https://' + publication!.subdomain + '.substack.com' : '';
+  return {pub: words(publication?.name, 120), logo: asset(publication?.logo_url, 160),
+    home: /^https:\/\/[\w.-]+$/.test(home) ? home + '/' : ''};
+}
+
+function learnPost(post: Json, publication: Json | undefined) {
+  const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
+  const length = count(post.wordcount);
+  const audio = count(post.podcast_duration);
+  remember(facts, 'p-' + post.id, {
+    headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(publication),
+    cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
+    seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
+    aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
+    paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
+    date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),
+    face: asset(writer?.photo_url, 160),
+    likes: count(post.reaction_count), comments: count(post.comment_count), restacks: count(post.restacks),
+    liked: 'reaction' in post ? !!post.reaction : undefined, restacked: 'restacked' in post ? !!post.restacked : undefined,
+  });
+}
+
+function learnNote(note: Json) {
+  remember(facts, 'c-' + note.id, {
+    body: words(note.body, 2400), by: words(note.name, 120), handle: words(note.handle, 80), face: asset(note.photo_url, 160),
+    pub: words(note.user_primary_publication?.name, 120), date: Date.parse(note.date) || undefined,
+    likes: count(note.reaction_count), comments: count(note.children_count), restacks: count(note.restacks),
+    liked: 'reaction' in note ? !!note.reaction : undefined, restacked: 'restacked' in note ? !!note.restacked : undefined,
+  });
+}
+
+function learnPerson(person: Json) {
+  remember(people, person.handle.toLowerCase(), {
+    id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320), bio: words(person.bio, 700),
+    followers: count(person.followerCount), subscribers: words(person.subscriberCountString, 60),
+    follows: typeof person.isFollowing === 'boolean' ? person.isFollowing : undefined,
+    subscribed: typeof person.isSubscribed === 'boolean' ? person.isSubscribed : undefined,
+    followsYou: typeof person.followsViewer === 'boolean' ? person.followsViewer : undefined,
+    messages: typeof person.can_dm === 'boolean' ? person.can_dm : undefined,
+    ...publicationFact(person.primaryPublication),
+  });
+}
+
+function learn(root: unknown) {
+  let left = 9000;
+  const visit = (node: unknown, publication: Json | undefined, depth: number): void => {
+    if (!node || typeof node !== 'object' || depth > 10 || left-- <= 0) return;
+    if (Array.isArray(node)) { for (const item of node) visit(item, publication, depth + 1); return; }
+    const item = node as Json;
+    const near = item.publication ?? item.pub ?? publication;
+    if (Number.isInteger(item.id) && item.id > 0) {
+      if (typeof item.title === 'string' && typeof item.canonical_url === 'string') learnPost(item, near);
+      else if (typeof item.body === 'string' && 'user_id' in item) learnNote(item);
+      else if (/^[\w.-]+$/.test(item.handle ?? '') && 'photo_url' in item) learnPerson(item);
+    }
+    for (const [name, child] of Object.entries(item))
+      if (child && typeof child === 'object' && name !== 'body_json' && name !== 'theme') visit(child, near, depth + 1);
+  };
+  visit(root, undefined, 0);
+}
+
+function readFacts(doc: Document) {
+  if (factsAt === doc) return;
+  const script = doc.querySelector<HTMLElement>('script#preloads-json[type="application/json"]');
+  if (!script?.textContent) return;
+  factsAt = doc;
+  if (script.textContent.length > 6000000) return;
+  try {
+    let data = JSON.parse(script.textContent);
+    if (typeof data === 'string') data = JSON.parse(data);
+    // Later replies are newer than the data the page arrived with.
+    const newer = [new Map(facts), new Map(people)];
+    learn(data);
+    for (const [key, fact] of newer[0]) remember(facts, key, fact);
+    for (const [key, fact] of newer[1]) remember(people, key, fact);
+  } catch { /* The rows still come from the document. */ }
+}
+
+const entity = (target: unknown) => typeof target === 'string'
+  ? target.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1].replace(/^/, 'p-') ?? target.match(/\/note\/(c-\d+)$/)?.[1] ?? '' : '';
+
+function enrich(row: Json) {
+  const fact = facts.get(entity(row.target));
+  if (!fact) return;
+  const {body, cover, face, date, by, seconds, paid, ...rest} = fact;
+  Object.assign(row, rest);
+  if (body && row.kind === 'note' && !row.poll) row.text = body;
+  if (cover && !row.src && row.kind !== 'note') row.src = cover;
+  if (face && !row.avatar) row.avatar = face;
+  if (by && !row.author) row.author = by;
+  if (date && !row.stamp) row.stamp = date;
+  if (seconds && !row.seconds) row.seconds = seconds;
+  if (paid) row.paid = true;
+}
+
+// One confirmed change at a time: like, restack or follow. The site's own reply is
+// the only proof. A changed icon can be a guess that the site later takes back.
+type Change = {op: string; key: string; target: string; submissionId: string; attemptId: string; owner: string; done: boolean};
+let change: Change | undefined;
+let changeRevision = 1;
+
+const pressed = (button: Element) => button.getAttribute('aria-pressed') === 'true' ||
+  /^(?:Unlike|Undo restack|Following|Unfollow)\b/.test(button.getAttribute('aria-label') || button.textContent?.trim() || '') ||
+  [...button.classList].some(name => name.startsWith('active-'));
+
+function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
+  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled]'));
+  if (op.endsWith('follow')) {
+    if (doc.location.pathname.split('/')[1]?.toLowerCase() !== '@' + key) return undefined;
+    const area = doc.querySelector('main,[role="main"]');
+    const found = visible(area?.querySelectorAll<HTMLElement>('button') ?? []).filter(button =>
+      !button.closest('[data-entity-key],aside,[role="dialog"]') && /^(?:Follow|Following|Unfollow)$/.test(button.textContent?.trim() ?? ''));
+    return found.length === 1 ? found[0] : undefined;
+  }
+  const label = op.endsWith('like') ? /^(?:Like|Unlike|\d[\d,.KM]* Likes?)\b/ : /^(?:Restack|Undo restack|\d[\d,.KM]* Restacks?)\b/;
+  const within = (area: Element, skip = '') => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
+    label.test(button.getAttribute('aria-label')!) && (!skip || !button.closest(skip)));
+  const card = [...doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]')].find(item => item.getClientRects().length);
+  if (card) return within(card)[0];
+  if (key.startsWith('p-')) {
+    const article = entity(doc.location.pathname) === key ? doc.querySelector(viewer + ' article') ?? doc.querySelector('article') : null;
+    return article ? within(article.closest(viewer) ?? article, '.comments-page,.comment,[data-entity-key]')[0] : undefined;
+  }
+  const link = [...doc.querySelectorAll<HTMLAnchorElement>('a[href$="/note/' + key + '"]')].find(a => a.getClientRects().length);
+  for (let area = link?.parentElement, depth = 0; area && depth < 9; area = area.parentElement, depth++) {
+    if (area.querySelectorAll('.FeedProseMirror').length > 1) return undefined;
+    const buttons = within(area);
+    if (buttons.length) return buttons.length === 1 ? buttons[0] : undefined;
+  }
+  return undefined;
+}
+
+/** Applies a change the site accepted, whoever asked for it. Returns what was changed. */
+function accept(url: string, method: string, request?: string) {
+  const path = new URL(url).pathname;
+  const on = method === 'POST';
+  const reaction = path.match(/^\/api\/v1\/(comment|post)\/(\d+)\/reaction$/);
+  if (reaction) return toggle((reaction[1] === 'post' ? 'p-' : 'c-') + reaction[2], 'liked', 'likes', on) + (on ? ':like' : ':unlike');
+  if (path === '/api/v1/restack/feed' && request) {
+    const body = JSON.parse(request);
+    const key = body.commentId ? 'c-' + body.commentId : body.postId ? 'p-' + body.postId : '';
+    return key && toggle(key, 'restacked', 'restacks', on) + (on ? ':restack' : ':unrestack');
+  }
+  const follow = path.match(/^\/api\/v1\/feed\/(\d+)\/follow$/);
+  if (follow) for (const [handle, person] of people) if (person.id === Number(follow[1])) {
+    person.follows = on;
+    return handle + (on ? ':follow' : ':unfollow');
+  }
+  return '';
+}
+
+function toggle(key: string, name: string, total: string, on: boolean) {
+  const fact = facts.get(key) ?? {};
+  if (typeof fact[total] === 'number' && fact[name] !== on) fact[total] = Math.max(0, Number(fact[total]) + (on ? 1 : -1));
+  fact[name] = on;
+  facts.set(key, fact);
+  return key;
+}
+
+function actEvidence(doc: Document) {
+  const request = change;
+  if (!request?.done || request.owner !== owner(doc)) return {revision: String(changeRevision)};
+  change = undefined;
+  return {revision: String(++changeRevision), target: request.target, submissionId: request.submissionId,
+    attemptId: request.attemptId, accepted: true};
+}
+
+/** Wakes the readers after a reply that may not change the document. */
+function refreshReaders(doc: Document) {
+  doc.documentElement.setAttribute('data-facts', String((Number(doc.documentElement.getAttribute('data-facts')) || 0) + 1));
 }
 
 function extract(doc: Document, profile: string, visible: number) {
@@ -500,7 +712,8 @@ function extract(doc: Document, profile: string, visible: number) {
           : /\bliked\b/i.test(title) ? 'Likes' : /\bfollowed\b/i.test(title) ? 'Followers' : '')
           : node.dataset.chatType === 'direct' ? 'Direct' : node.dataset.chatType === 'subscriber' ? 'Subscriber' : '';
         events.push({kind: 'accountLink', title, target, category, unread,
-          mention: category === 'Replies' && /\bmentioned\b/i.test(title), ...timestamp(node)});
+          mention: category === 'Replies' && /\bmentioned\b/i.test(title), ...timestamp(node), ...face(node),
+          ...(lines.length > (activity ? 2 : 1) ? {detail: lines.slice(activity ? 2 : 1).join('\n').slice(0, 300)} : {})});
       }
       if (events.length > visible) {
         events.length = visible;
@@ -553,6 +766,8 @@ function extract(doc: Document, profile: string, visible: number) {
   // Only after the selected tab has been recognized. The app rechecks account
   // proof before opening any local draft, including on a profile with no posts.
   if (person && '/' + path.split('/')[1] === profile) Object.assign(data, {ownProfile: true});
+  const self = people.get(profile.slice(2).toLowerCase());
+  if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face}});
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
@@ -675,6 +890,10 @@ function extract(doc: Document, profile: string, visible: number) {
       if (data.rows.length >= limit) break;
     }
   }
+  readFacts(doc);
+  for (const row of data.rows) enrich(row);
+  const about = facts.get(entity(path)) ?? (person && people.get(path.split('/')[1].slice(1).toLowerCase()));
+  if (about) Object.assign(data, {about});
   // Offer continuation only when the signed-in document contains another row.
   if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
     data.rows.length = visible;
@@ -759,8 +978,30 @@ function draftEvidence(doc: Document) {
 
 let commentRequest: {target: string; submissionId: string; attemptId: string} | undefined;
 let commentRevision = 1;
+let watching = false;
 startAgent(definePageModule({
   commands: {
+    act({document: doc}, args) {
+      const [, op, key] = args.target.match(/^(like|unlike|restack|unrestack|follow|unfollow):([cp]-\d{1,18}|[\w.-]{1,80})$/) ?? [];
+      const account = owner(doc);
+      const button = op && changeButton(doc, op, key);
+      const on = op === 'like' || op === 'restack' || op === 'follow';
+      if (!account || !button || !watching) throw new Error('Control unavailable');
+      if (pressed(button) === on) throw new Error('Already changed');
+      const request: Change = change = {op, key, target: args.target, submissionId: args.submissionId, attemptId: args.attemptId, owner: account, done: false};
+      window.setTimeout(() => { if (change === request) change = undefined; }, 15000);
+      button.setAttribute('data-act', args.submissionId);
+      const css = '[data-act="' + CSS.escape(args.submissionId) + '"]';
+      const steps: any[] = [{op: 'click', target: {css}}];
+      if (op.endsWith('restack')) steps.push({op: 'click', target: {role: 'menuitem', name: on ? 'Restack' : 'Undo restack'}, timeoutMs: 2500});
+      return {
+        steps,
+        guard: (element: Element | null, completed: number) => !!element && change === request && owner(doc) === account &&
+          (completed > 0 || element.matches(css) && element === changeButton(doc, op, key) && pressed(element) !== on),
+        until: () => request.done,
+        deadlineMs: 9000,
+      };
+    },
     openComments({document: doc}, args) {
       if (args.target !== doc.location.pathname || !doc.querySelector(viewer + ' article') ||
           doc.querySelector(threadSelector) || doc.querySelectorAll(commentsButton).length !== 1) {
@@ -822,6 +1063,22 @@ startAgent(definePageModule({
       if (resumable?.item === event.target) resumable = undefined;
     }, true);
     page.net.holdMedia(true);
+    if (page.net.supported) {
+      watching = true;
+      page.net.tap(['/api/v1/'], response => {
+        const url = new URL(response.url);
+        if (url.origin !== 'https://substack.com' || response.status < 200 || response.status > 299) return;
+        if (response.method === 'GET') {
+          if (response.body.length > 2000000 || !/^\s*[{[]/.test(response.body)) return;
+          learn(JSON.parse(response.body));
+        } else if (response.method === 'POST' || response.method === 'DELETE') {
+          const done = accept(response.url, response.method, response.requestBody);
+          if (!done) return;
+          if (change && done === change.key + ':' + change.op) change.done = true;
+        } else return;
+        refreshReaders(doc);
+      }, {requestBody: true});
+    }
     if (page.net.supported && location.pathname.startsWith('/inbox')) {
       const route = location.pathname;
       page.net.tap(['/api/v1/inbox/', '/api/vn/inbox/'], response => {
@@ -933,6 +1190,7 @@ startAgent(definePageModule({
   readers: {
     owner: value(owner),
     draftEvidence: value(draftEvidence),
+    actEvidence: value(actEvidence),
     commentsEvidence: value(doc => {
       if (!commentRequest || doc.location.pathname !== commentRequest.target || !doc.querySelector(threadSelector))
         return {revision: String(commentRevision)};
@@ -981,7 +1239,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
