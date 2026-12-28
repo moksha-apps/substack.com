@@ -20,9 +20,12 @@ final class Voice {
     private final LinearLayout bar;
     private final TextView detail;
     private final ImageButton toggle;
+    private final View back;
     private TextToSpeech speech;
     private int at;
     private boolean speaking, closed;
+    /** This reading may speak: the voice stays on the phone, or the person agreed to an online one. */
+    private boolean allowed;
 
     Voice(Reader reader) {
         this.reader = reader;
@@ -45,20 +48,23 @@ final class Voice {
         detail = kit.text("Starting the phone's voice…", 12.5f, 400, kit.p.nightMuted);
         words.addView(detail);
         bar.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        bar.addView(kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); say(); }));
+        back = kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); say(); });
+        back.setVisibility(View.INVISIBLE);
+        bar.addView(back);
         toggle = kit.icon("pause", "Pause", kit.p.onNight, () -> { if (speaking) pause(); else say(); });
+        toggle.setVisibility(View.INVISIBLE);
         bar.addView(toggle);
         bar.addView(kit.icon("x", "Stop reading", kit.p.nightMuted, reader::stopVoice));
         reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new LinearLayout.LayoutParams(-1, -2));
         Motion.fadeIn(bar);
-        speech = new TextToSpeech(reader.app, status -> reader.app.runOnUiThread(() -> {
+        speech = new TextToSpeech(reader.app, status -> bar.post(() -> {
             if (closed) return;
             if (status != TextToSpeech.SUCCESS || speech.setLanguage(Locale.getDefault()) < 0) {
                 reader.stopVoice();
                 reader.notice("This phone has no voice ready. Add one in Android's text-to-speech settings.");
                 return;
             }
-            if (stays()) say(); else ask();
+            if (stays()) allow(); else ask();
         }));
         speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
@@ -100,16 +106,22 @@ final class Voice {
 
     private void ask() {
         detail.setText("Waiting for your answer");
-        toggle.setVisibility(View.INVISIBLE);
         reader.readerDialog().setTitle("Use an online voice?")
             .setMessage("This phone has no voice that is known to work offline. The words of this post would go to the company that makes the voice. You can add an offline voice in Android's text-to-speech settings.")
             .setNegativeButton("Cancel", (d, i) -> { if (!closed) reader.stopVoice(); })
-            .setPositiveButton("Read online", (d, i) -> { if (!closed) { toggle.setVisibility(View.VISIBLE); say(); } })
+            .setPositiveButton("Read online", (d, i) -> { if (!closed) allow(); })
             .setOnCancelListener(() -> { if (!closed) reader.stopVoice(); }).show();
     }
 
+    private void allow() {
+        allowed = true;
+        back.setVisibility(View.VISIBLE);
+        toggle.setVisibility(View.VISIBLE);
+        say();
+    }
+
     private void say() {
-        if (toggle.getVisibility() != View.VISIBLE) return;
+        if (!allowed || closed) return;
         if (at >= parts.size()) { reader.stopVoice(); return; }
         speaking = true;
         face();
