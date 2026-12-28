@@ -1275,7 +1275,8 @@ startAgent(definePageModule({
       const tracks = Array.from(player.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
       const current = tracks.find(t => t.mode === 'showing');
       const caption = Array.from(current?.activeCues ?? []).map(cue => 'text' in cue ? String(cue.text) : '').join(' ').slice(0,300);
-      return { key, endedKey:player.ended ? bound : '', rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      const loading = !player.paused && !player.ended && player.readyState < 3;
+      return { ...(loading ? {loading} : {}), key, endedKey:player.ended ? bound : '', rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {
