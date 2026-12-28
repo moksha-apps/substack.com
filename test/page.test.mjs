@@ -60,6 +60,7 @@ test('chat keeps valid thread links, drops duplicates and clears rows when proof
   f.link('/chat/thread/2','Duplicate');
   f.link('/chat/4','Direct example','direct');
   f.link('/chat/requests','Not a thread');
+  f.link('/chat/thread/'+ '4'.repeat(25),'Invalid identifier');
   f.load();
   assert.deepEqual(f.batches[0].rows.map(row=>[row.category,row.unread]),[['Subscriber',true],['Direct',false]]);
   f.update();
@@ -258,6 +259,28 @@ test('speed and caption controls bind to a previously played source and route', 
   player.currentSrc='replacement';
   assert.equal(control('speed',2),null);
   assert.equal(control('captions'),null);
+});
+
+test('poll previews reject hidden or ambiguous choices and keep reply restrictions local', () => {
+  const {pollPreview,replyBlocked} = runInNewContext(source.slice(source.indexOf('function pollPreview('),
+    source.indexOf('function discussion(')) + '\n({pollPreview,replyBlocked})');
+  const option = innerText=>({innerText,closest:()=>null,getClientRects:()=>[{}]});
+  const choices = [option('A'),option('B')];
+  const poll = {...option('Question'),querySelectorAll:()=>choices,matches:()=>true};
+  const groups = [poll];
+  const read = ()=>pollPreview({querySelectorAll:()=>groups});
+  assert.equal(read().closed,true);
+  assert.deepEqual(Array.from(read().options),['A','B']);
+  choices[0].getClientRects=()=>[];
+  assert.equal(read(),undefined);
+  choices[0]=option('B');
+  assert.equal(read(),undefined);
+  choices[0]=option('A');
+  groups.push(poll);
+  assert.equal(read(),undefined);
+  assert.equal(replyBlocked({matches:()=>true}),true);
+  assert.equal(replyBlocked({matches:()=>false,querySelector:()=>null}),false);
+  assert.equal(replyBlocked({matches:()=>false,querySelector:s=>s.includes('aria-disabled')}),true);
 });
 
 test('offline text needs a public article signal and never exports a hidden or blocked body', () => {

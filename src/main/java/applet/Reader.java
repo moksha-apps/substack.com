@@ -538,7 +538,10 @@ final class Reader {
                 localTabs(strip,"All","Notes","Posts","Hidden here");
             }
             if (!destination.equals("/chat")) addOrder(strip);
-            if (destination.equals("/chat")) strip.addView(button("Requests & new chat", () -> app.site(null)));
+            if (destination.equals("/chat")) {
+                strip.addView(button("New message", () -> app.verifiedVisit(null,"Choose New message and check the recipient before sending")));
+                strip.addView(button("Requests", () -> app.verifiedVisit(null,"Review requests in Chat if available")));
+            }
             return;
         }
         if (page == null && !confirmed) { filters.setVisibility(View.GONE); return; }
@@ -1062,6 +1065,8 @@ final class Reader {
             }
             String target = row.optString("target");
             String route = destination;
+            if (route.equals("/chat") && MainActivity.chatThread(target))
+                box.addView(button("Private message draft", () -> app.writeReply(target)));
             boolean articleLink = route.equals("/activity") && (MainActivity.isDetail(target) || MainActivity.isProfile(target));
             box.addView(text(articleLink ? "Open in reader" : "Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
             box.setOnClickListener(v -> {
@@ -1181,6 +1186,10 @@ final class Reader {
             attached.setBackground(shape(surface,3));
             box.addView(attached,-1,-2);
         }
+        if (row.optBoolean("poll"))
+            box.addView(button("View poll",() -> app.navigate(row.optString("target"))));
+        if (reply && !page.optBoolean("closed") && !row.optBoolean("closed"))
+            box.addView(button("Draft reply",() -> app.writeReply(row.optString("target"))));
         if (!reply) {
             Button save = button("Save on phone", () -> {
                 if (app.shelf != null) app.shelf.save(Shelf.item(row),false);
@@ -1332,6 +1341,20 @@ final class Reader {
     private View paragraph(JSONObject row, View convert, int index) {
         String kind = row.optString("kind");
         String value = row.optString("text");
+        if (kind.equals("poll")) {
+            LinearLayout poll = column();
+            poll.setPadding(dp(20),dp(10),dp(20),dp(10));
+            poll.addView(text(row.optBoolean("closed") ? "Poll closed" : "Poll",17,ink,Typeface.DEFAULT_BOLD));
+            JSONArray options = row.optJSONArray("options");
+            for (int i=0; options != null && i<options.length(); i++) {
+                TextView choice = text(options.optString(i),16,ink,Typeface.DEFAULT);
+                choice.setPadding(dp(12),dp(10),dp(12),dp(10));
+                choice.setBackgroundColor(surface);
+                poll.addView(choice);
+            }
+            poll.addView(button("Review poll on Substack",() -> app.verifiedVisit(null,"Review the poll and voting options on the original Note")));
+            return poll;
+        }
         if (kind.equals("player")) return button("Open " + value.toLowerCase(java.util.Locale.ROOT), app::playMedia);
         if (kind.equals("reply")) return card(row, convert, index);
         if (kind.equals("byline") || kind.equals("actions")) {
@@ -1342,7 +1365,7 @@ final class Reader {
                 if (selectedComment("original") != null)
                     box.addView(button("Draft a reply", () -> app.writeReply("original")));
                 else if (page.optBoolean("closed")) box.addView(text("Replies closed",15,muted,Typeface.DEFAULT));
-                box.addView(button("Reply, like or restack on Substack", () -> app.site(null)));
+                box.addView(button("Note options on Substack", () -> app.verifiedVisit(null,"Review available actions on the original Note")));
                 box.addView(button(newest ? "Replies · newest first" : "Replies · site order", () -> {
                     rememberAnchor();
                     newest = !newest;
@@ -1504,6 +1527,23 @@ final class Reader {
 
     JSONObject selectedComment(String id) {
         if (page == null) return null;
+        boolean chat = destination.equals("/chat") && MainActivity.chatThread(id);
+        if (chat || note && MainActivity.noteTarget(id) && !page.optBoolean("closed")) {
+            JSONObject match = null;
+            for (int i=0; i<rows().length(); i++) {
+                JSONObject row = rows().optJSONObject(i);
+                if (!id.equals(row.optString("target"))) continue;
+                if (match != null || row.optBoolean("closed") ||
+                        !(chat ? "accountLink" : "reply").equals(row.optString("kind"))) return null;
+                match = row;
+            }
+            if (match == null) return null;
+            try {
+                return new JSONObject().put("id",id)
+                    .put("author",chat ? match.optString("title") : match.optString("author","Note"))
+                    .put("text",chat ? "Check the conversation on Substack before sending." : match.optString("text"));
+            } catch (org.json.JSONException invalid) { return null; }
+        }
         if (article && id.equals("original") && !page.optBoolean("closed")) {
             String author = "", excerpt = "";
             for (int i=0; i<rows().length(); i++) {
@@ -1526,7 +1566,7 @@ final class Reader {
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row != null && id.equals(row.optString("id"))) {
-                if (found != null) return null;
+                if (found != null || row.optBoolean("closed")) return null;
                 found = row;
             }
         }
@@ -1545,7 +1585,8 @@ final class Reader {
         TextView context = text(author + "\n" + excerpt, 15, muted, Typeface.DEFAULT);
         context.setMaxLines(3);
         panel.addView(context);
-        EditText input = ArticleDraft.draftField(app, "Write a private reply draft", 5000);
+        boolean chat = MainActivity.chatThread(id);
+        EditText input = ArticleDraft.draftField(app, chat ? "Draft a message" : "Write a private reply draft", 5000);
         input.setTextColor(ink);
         input.setHintTextColor(muted);
         input.setMinLines(3);
@@ -1553,9 +1594,10 @@ final class Reader {
         input.setText(drafts.getString(key, ""));
         input.setSelection(input.length());
         panel.addView(input);
-        TextView status = text("Private draft on this device. Copy manually to reply on Substack.", 14, muted, Typeface.DEFAULT);
+        TextView status = text(chat ? "Private draft on this phone. Opening Chat may mark messages read. Copy and send manually."
+            : "Private draft on this device. Copy manually to reply on Substack.", 14, muted, Typeface.DEFAULT);
         panel.addView(status);
-        AlertDialog editor = readerDialog().setTitle("Private reply draft").setView(panel)
+        AlertDialog editor = readerDialog().setTitle(chat ? "Private message draft" : "Private reply draft").setView(panel)
             .setNegativeButton("Close", null).setNeutralButton("Select text", null)
             .setPositiveButton("Review on site", null).create();
         contents = editor;
@@ -1608,7 +1650,7 @@ final class Reader {
             JSONObject live = selectedComment(id);
             if (live == null || !author.equals(live.optString("author", "Comment")) ||
                     !excerpt.equals(live.optString("text"))) {
-                status.setText("The comment changed. Close this draft and review the discussion.");
+                status.setText("The original changed. Close this draft and review the conversation.");
                 return;
             }
             app.reviewReply(id, editor);
@@ -1651,7 +1693,7 @@ final class Reader {
                 body.setTextIsSelectable(true);
                 box.addView(body);
                 String id = row.optString("id");
-                if (!page.optBoolean("closed") && id.matches("comment-[0-9]{1,24}")) {
+                if (!page.optBoolean("closed") && !row.optBoolean("closed") && id.matches("comment-[0-9]{1,24}")) {
                     box.addView(button("Draft reply", () -> app.writeReply(id)));
                 }
                 return box;
@@ -1662,7 +1704,7 @@ final class Reader {
         panel.addView(comments, new LinearLayout.LayoutParams(-1, available / 2));
         if (selectedComment("original") != null)
             panel.addView(button("Draft a comment", () -> app.writeReply("original")));
-        panel.addView(button("View all or reply on Substack", () -> app.site(null)));
+        panel.addView(button("Review discussion on Substack", () -> app.verifiedVisit(null,"Check reply permissions and the parent comment")));
         AlertDialog opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
         discussionSettled = false;
         discussion = opened;
@@ -2045,11 +2087,13 @@ final class Reader {
 
     private void create() {
         contents = readerDialog().setTitle("Create").setItems(new String[]{"Write a Note", "Article drafts",
-            "Video, podcast or live studio on Substack", "Start a publication on Substack"}, (dialog, i) -> {
+            "Video, podcast or live studio on Substack", "Start a publication on Substack",
+            "Poll, reply audience or schedule on Substack"}, (dialog, i) -> {
                 if (i == 0) app.writeNote();
                 if (i == 1) app.writeArticle();
                 if (i == 2) app.createOnSite();
-                if (i == 3) app.site("/settings");
+                if (i == 3) app.verifiedVisit("/settings","Choose Start a Substack to review publication setup");
+                if (i == 4) app.verifiedVisit("/","Choose Create, then Note. Review poll, reply and scheduling options before posting.");
             }).show();
     }
 
@@ -2091,8 +2135,9 @@ final class Reader {
                 add.accept(note ? "Draft a reply" : "Draft a comment", () -> app.writeReply("original"));
             add.accept("Share link", () -> share(route));
             add.accept("Copy link", () -> copyLink("https://substack.com" + route));
-            add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
-                if (page != null && route.equals(destination)) app.site(null);
+            add.accept(note ? "Note options on Substack" : "Save or react on Substack", () -> {
+                if (page != null && route.equals(destination))
+                    app.verifiedVisit(null,"Review available actions on the original item");
             });
         }
         if (app.shelf != null) add.accept("Saved on this phone", () -> {

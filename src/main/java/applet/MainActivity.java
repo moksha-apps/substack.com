@@ -879,7 +879,7 @@ public final class MainActivity extends ComponentActivity {
         SharedPreferences state = interruption(owner);
         if (state.getBoolean("reply", false)) {
             state.edit().remove("reply").apply();
-            android.widget.Toast.makeText(this, "Reopen the comment to continue your private reply.", android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, "Reopen the conversation to continue your private draft.", android.widget.Toast.LENGTH_LONG).show();
         }
         if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0));
         else if (draft != null && state.getBoolean("note", false)) {
@@ -982,7 +982,7 @@ public final class MainActivity extends ComponentActivity {
         if (live != null && selected != null && id.equals(selected.optString("id")) &&
                 selected.optString("author").equals(live.optString("author")) &&
                 selected.optString("text").equals(live.optString("text"))) return true;
-        android.widget.Toast.makeText(this, "This comment changed. Try again.", android.widget.Toast.LENGTH_SHORT).show();
+        android.widget.Toast.makeText(this, "This conversation changed. Check the original.", android.widget.Toast.LENGTH_SHORT).show();
         return false;
     }
 
@@ -997,23 +997,29 @@ public final class MainActivity extends ComponentActivity {
 
     void reviewReply(String id, android.app.AlertDialog editor) { withReply(id, editor); }
 
+    static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
+    static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
+
     private void withReply(String id, android.app.AlertDialog editor) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
         JSONObject selected = reader.selectedComment(id);
-        if (selected == null || !isDetail(route) || !id.matches("original|comment-[0-9]{1,24}") ||
-                owner == null || !current(ticket)) return;
+        boolean chat = route.equals("/chat") && chatThread(id);
+        boolean nested = noteTarget(route) && noteTarget(id);
+        boolean local = isDetail(route) && id.matches("original|comment-[0-9]{1,24}");
+        if (selected == null || !(chat || nested || local) || owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((proof, failure) -> {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
             if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             if (!sameComment(id, selected)) return;
             if (editor != null) {
                 if (!editor.isShowing()) return;
-                site(null, "Check the recipient and paste manually. Nothing has been sent.");
+                site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
             } else {
                 String post = route.substring(route.lastIndexOf('/') + 1).replaceFirst("^p-", "");
-                reader.composeReply(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), post + "-" + id, worker, () -> failedDraft = owner);
+                String key = chat ? id : nested ? id.substring(id.lastIndexOf('/') + 1) + "-original" : post + "-" + id;
+                reader.composeReply(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), key, worker, () -> failedDraft = owner);
             }
         }, main);
     }
@@ -1111,8 +1117,8 @@ public final class MainActivity extends ComponentActivity {
                 navigate(target);
                 return;
             }
-            if (path.equals("/chat") && target.matches("/chat/(?:thread/)?[0-9]+")) {
-                site(target);
+            if (path.equals("/chat") && chatThread(target)) {
+                site(target,"Check the conversation before sending. Use its menu for attachments and alerts when available.");
                 return;
             }
             if (!path.equals("/settings")) return;

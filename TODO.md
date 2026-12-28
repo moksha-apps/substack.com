@@ -23,8 +23,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Sort dated Note replies and return to the original order.
 - [x] ✅ Preview a loaded public photo and save the displayed resolution as a PNG.
 - [ ] Watch a video note.
-- [ ] Vote in a poll.
+- [x] ✅ Preview recognized poll choices and open the original Note for a decision.
+- [ ] Verify eligibility, voting and results on Substack.
 - [x] ✅ Keep a private reply per Note and review the original before pasting.
+- [x] ✅ Keep a private draft for each linked reply and honor explicit reply restrictions.
 - [ ] Verify reply permissions and confirmation on Substack.
 - [ ] Like a note.
 - [ ] Restack a note.
@@ -125,10 +127,11 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 ## 8. Conversations
 
-- [ ] Start a direct message.
+- [x] ✅ Keep an owner-specific private message draft for a recognized thread. Review the same thread on Substack.
+- [ ] Verify the New message and request controls on a populated account.
 - [ ] Send a message.
 - [ ] Attach something.
-- [ ] Send a voice message.
+- [ ] ⚠️ Leave voice recording unavailable until both the website and browser support microphone access.
 - [ ] React to or act on a message.
 - [ ] Delete your own message.
 - [ ] Manage a conversation.
@@ -150,7 +153,8 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 - [ ] Record or go live.
 - [ ] Write and post a note.
-- [ ] Add a poll.
+- [x] ✅ Direct the writer to Create and Note for poll, audience and scheduling choices.
+- [ ] Check poll creation on the website.
 - [ ] Choose who can reply.
 - [ ] Schedule a note.
 - [x] ✅ Keep a private Note while typing and review the transfer on Substack.

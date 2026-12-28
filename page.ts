@@ -198,6 +198,24 @@ function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {
   return links.length && links.every(a => a.pathname === links[0].pathname) ? identity(links[0], card) : {};
 }
 
+function pollPreview(container: Element) {
+  const groups = [...container.querySelectorAll<HTMLElement>('[data-testid="poll"],[role="radiogroup"][aria-label*="poll" i]')]
+    .filter(group => group.getClientRects().length && !group.closest('[hidden],[inert],[aria-hidden="true"]'));
+  if (groups.length !== 1) return undefined;
+  const group = groups[0];
+  const choices = [...group.querySelectorAll<HTMLElement>('[role="radio"],[data-testid="poll-option"]')]
+    .filter(item => item.getClientRects().length && !item.closest('[hidden],[inert],[aria-hidden="true"]'));
+  if (choices.length < 2 || choices.length > 12) return undefined;
+  const options = choices.map(choice => choice.innerText.trim().slice(0,180));
+  if (options.some(label => !label) || new Set(options).size !== options.length) return undefined;
+  return {kind:'poll', options, closed:group.matches('[data-closed="true"]')};
+}
+
+function replyBlocked(container: Element) {
+  return container.matches('[data-replies-disabled="true"]') ||
+    !!container.querySelector('[data-replies-disabled="true"],button[aria-label="Reply"][disabled],button[aria-label="Reply"][aria-disabled="true"]');
+}
+
 function discussion(doc: Document, path: string, rows: object[]) {
   // The underlying timeline stays mounted. Only read the permalink and its reply column.
   const header = [...doc.querySelectorAll('[class*="permalinkHeader-"]')].find(el =>
@@ -206,7 +224,8 @@ function discussion(doc: Document, path: string, rows: object[]) {
   if (!header || !header.parentElement) return;
   const body = header.querySelector('.FeedProseMirror') ?? header.querySelector('[class*="feedCommentBody-"]');
   const image = artwork(header);
-  if (!body && !image.src && !header.querySelector('video,iframe,audio')) return;
+  const poll = pollPreview(header);
+  if (!body && !image.src && !poll && !header.querySelector('video,iframe,audio')) return;
   rows.push({ kind: 'byline', ...byline(header, path) });
   for (const block of body?.children ?? []) {
     if (block.matches('ul,ol')) {
@@ -220,6 +239,7 @@ function discussion(doc: Document, path: string, rows: object[]) {
   if (image.src || header.querySelector('video,iframe,audio')) {
     rows.push({ kind: 'embed', ...image, text: 'View media on Substack' });
   }
+  if (poll) rows.push(poll);
   rows.push({ kind: 'actions' });
   const seen = new Set([path]);
   for (const reply of header.parentElement.querySelectorAll('.FeedProseMirror')) {
@@ -233,13 +253,14 @@ function discussion(doc: Document, path: string, rows: object[]) {
       if (!seen.has(link.pathname)) {
         const text = ((reply as HTMLElement).innerText || reply.textContent || '').trim();
         if (text) rows.push({kind: 'reply', ...byline(card, link.pathname), text: text.length > 900 ? text.slice(0, 900) + '…' : text,
-          target: link.pathname});
+          target: link.pathname, closed: replyBlocked(card)});
         seen.add(link.pathname);
       }
       break;
     }
     if (seen.size > 40) break;
   }
+  return replyBlocked(header);
 }
 
 const inboxRoutes = new Map<string, string>();
@@ -292,7 +313,7 @@ function readComments(doc: Document) {
     for (let parent = item.parentElement?.closest('.comment'); parent && depth < 3; parent = parent.parentElement?.closest('.comment')) depth++;
     const excerpt = text.length > 1200 ? text.slice(0, 1200) + '…' : text;
     const parent = item.parentElement?.closest('.comment')?.querySelector(':scope > .comment-content .comment-author-name');
-    rows.push({ id: anchor.id, author, text: excerpt, depth, ...timestamp(content),
+    rows.push({ id: anchor.id, author, text: excerpt, depth, closed:replyBlocked(content), ...timestamp(content),
       parent: depth === 3 ? parent?.textContent?.trim().slice(0,100) : undefined });
     remaining -= excerpt.length;
     if (rows.length >= 40 || remaining <= 0) break;
@@ -388,7 +409,7 @@ function extract(doc: Document, profile: string, visible: number) {
         const target = node.pathname;
         const follower = activity && /^\/@[\w.-]+$/.test(target) && /\b(?:followed you|started following you)\b/i.test(node.innerText);
         if (activity && !follower && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
-        if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]+$/.test(target)) continue;
+        if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]{1,24}$/.test(target)) continue;
         const lines = node.innerText.split('\n').map(x => x.trim()).filter(Boolean);
         const title = lines.slice(0, activity ? 2 : 1).join(' · ').slice(0, 150);
         if (!title) continue;
@@ -460,16 +481,15 @@ function extract(doc: Document, profile: string, visible: number) {
   if (person?.[1] === 'posts' || person?.[1] === 'reads') {
     data.overflow = true;
   } else if (notePath.test(path)) {
-    discussion(doc, path, data.rows);
-    const detail = doc.querySelector<HTMLElement>('[class*="permalinkHeader-"]')?.parentElement;
-    data.closed = !!detail?.querySelector('[data-replies-disabled="true"],button[aria-label="Reply"][disabled]');
+    data.closed = discussion(doc, path, data.rows) ?? true;
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
     articleRows(body, data.rows);
     data.source = articleSource(body);
     data.offlineText = publicText(doc,body as HTMLElement,data.source);
     const thread = doc.querySelector(threadSelector);
-    data.closed = !!thread?.querySelector('[data-comments-disabled="true"],button[aria-label="Reply"][disabled]');
+    data.closed = !!thread && (thread.matches('[data-comments-disabled="true"]') ||
+      !!thread.querySelector('[data-comments-disabled="true"]'));
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
   } else if (directory && filter) {
@@ -563,11 +583,13 @@ function extract(doc: Document, profile: string, visible: number) {
       const lines = (card.innerText || card.textContent || '').split('\n').map(s => s.trim())
         .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s)) || [];
       const image = artwork(preview || item);
+      const poll = post ? undefined : pollPreview(item);
+      if (!lines.length && poll) lines.push("Poll");
       if (!lines.length && image.src) lines.push(image.alt || 'View image');
       const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
         /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
         ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
-      if (lines.length) data.rows.push({...attached, ...image, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
+      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
@@ -843,7 +865,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
