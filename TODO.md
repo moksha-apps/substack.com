@@ -74,7 +74,10 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ Host tests bind speed and caption controls to a previously played source. The app offers active caption cues and a foreground pause timer.
 - [x] ✅ Episode cards offer Share and Queue. The phone queue supports opening, moving and removing episodes. Listen and the queue offer Play all. Listen totals recognized durations.
 - [x] ✅ Host tests reject ambiguous durations and unsuitable players. The sequence advances on a matching end event and stops on an owner, route or source change or an expired timer.
-- [ ] Show listening progress on episode rows and let readers expand a mini player without restarting. Support transcript following beyond active caption cues.
+- [x] ✅ Episode rows show the last reported position on this phone for up to 100 posts per account. Only a matching end event marks an episode finished. Host tests cover replay, changed durations, mismatched sources, storage and eviction.
+- [x] ✅ Minimize moves the controls under the article. Expand returns to the same mounted website player. Neither action requests playback or changes the position. Host tests check that polling leaves the player alone.
+- [ ] On Android, minimize and expand during playback and while paused. Check the clock, audible output, timer, queue, Done, Back and source changes. Confirm progress after reopening the list and switching accounts.
+- [ ] Support transcript following beyond active caption cues.
 - [ ] Check episode actions, audio-only playback, manual start, continuous play, speed, timer, captions and stop on Android.
 - [ ] Test player placement, background restrictions, screen lock, full-screen rotation, focus loss and headphone removal. Verify silence and pause separately.
 - [ ] Add episode downloads, automatic Wi-Fi downloads and cleanup. Keep downloaded audio separate from exported articles, phone saves and temporary images.

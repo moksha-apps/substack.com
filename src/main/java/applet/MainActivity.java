@@ -6,7 +6,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.view.Gravity;
 import computer.nirvana.moksha.client.Codec;
 import computer.nirvana.moksha.runtime.PagePlace;
@@ -144,7 +143,7 @@ public final class MainActivity extends ComponentActivity {
     private android.app.AlertDialog articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
-    private LinearLayout player;
+    private Reader.PlayerBar player;
     private String observedScope;
     private boolean ownProfile;
     private String composeOnHome;
@@ -374,6 +373,7 @@ public final class MainActivity extends ComponentActivity {
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
+            if (player != null) stopMedia();
             outsideMedia = true;
             pendingLinks++;
             session.openLink("main", url, reader.outsideSheet())
@@ -659,6 +659,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void playMedia() {
+        if (player != null && player.compact) { togglePlayer(); return; }
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
         if (quiet) {
@@ -672,7 +673,7 @@ public final class MainActivity extends ComponentActivity {
         }
         exposedMedia = true;
         pauseTicket++;
-        LinearLayout strip = reader.playerBar();
+        Reader.PlayerBar strip = reader.new PlayerBar();
         player = strip;
         session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
             if (!current(ticket) || player != strip) return;
@@ -684,6 +685,38 @@ public final class MainActivity extends ComponentActivity {
             root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
             mediaCommand(episodes == null ? "status" : "startEpisode");
         }, main);
+    }
+
+    // Only the native controls move. The current media element, playback key,
+    // timer and queued commands stay with the same mounted page.
+    void togglePlayer() {
+        Reader.PlayerBar strip = player;
+        long ticket = generation;
+        String owner = observedScope;
+        String key = resumeKey;
+        if (strip == null || !current(ticket) || owner == null || strip.changingSize || key.isEmpty()) return;
+        boolean collapse = !strip.compact;
+        strip.changingSize = true;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket) || player != strip) return;
+            if (error != null || scope.filter(owner::equals).isEmpty() || !owner.equals(observedScope)) {
+                fail(ticket);
+                return;
+            }
+            if (!key.equals(resumeKey)) { strip.changingSize = false; return; }
+            session.place("main", collapse ? PagePlace.COVERED : PagePlace.TOUCH).whenCompleteAsync((placed, failure) -> {
+                if (!current(ticket) || player != strip) return;
+                strip.changingSize = false;
+                if (failure != null || !Boolean.TRUE.equals(placed) || !key.equals(resumeKey)) {
+                    stopMedia();
+                    reader.notice("Couldn’t switch player views","Open player",this::playMedia);
+                    return;
+                }
+                if (strip.getParent() instanceof android.view.ViewGroup host) host.removeView(strip);
+                strip.resize(collapse);
+                if (!collapse) root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+            },main);
+        },main);
     }
 
     private double rate = 1;
@@ -744,7 +777,7 @@ public final class MainActivity extends ComponentActivity {
             }
             return;
         }
-        LinearLayout strip = player;
+        Reader.PlayerBar strip = player;
         long ticket = generation;
         controlling = true;
         handler.removeCallbacks(refreshPlayer);
@@ -783,6 +816,7 @@ public final class MainActivity extends ComponentActivity {
                     }
                 } else {
                     statusFailures = 0;
+                    reader.recordProgress(observedScope, path, resumeKey, state);
                     EpisodeRun run = episodes;
                     if (run != null) {
                         EpisodeRun.Status next = run.observe(observedScope,path,state.optString("key"),
@@ -795,6 +829,10 @@ public final class MainActivity extends ComponentActivity {
                         if (next == EpisodeRun.Status.STOP) episodes = null;
                     }
                     if (!resumeKey.equals(state.optString("key"))) {
+                        if (strip.compact) {
+                            stopMedia();
+                            return;
+                        }
                         queuedControls.remove("speed");
                         queuedControls.remove("captions");
                         queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
@@ -802,7 +840,7 @@ public final class MainActivity extends ComponentActivity {
                     } else if (!state.optBoolean("paused"))
                         queuedControls.remove("resume");
                     resumeKey = state.optString("key");
-                    reader.playerState(strip, state);
+                    strip.update(state);
                 }
                 if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
                 else handler.postDelayed(refreshPlayer, 1200);
@@ -922,7 +960,8 @@ public final class MainActivity extends ComponentActivity {
         if (player == null) return;
         handler.removeCallbacks(refreshPlayer);
         handler.removeCallbacks(sleep);
-        root.removeView(player);
+        reader.saveProgress();
+        if (player.getParent() instanceof android.view.ViewGroup host) host.removeView(player);
         player = null;
         resumeKey = "";
         seekKey = "";
@@ -1336,7 +1375,7 @@ public final class MainActivity extends ComponentActivity {
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         if (reader != null && reader.refreshMetrics() && player != null) {
-            reader.refreshPlayerMetrics(player);
+            player.refreshMetrics();
         }
     }
 

@@ -1,0 +1,68 @@
+package applet;
+
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.regex.Pattern;
+
+/** Positions reported by a played source. One instance per verified owner's reading marks. */
+final class EpisodeProgress {
+    private static final int LIMIT = 100;
+    private static final Pattern POST = Pattern.compile("/(?:inbox|home)/post/(?:p-)?([0-9]{1,24})");
+    private final LinkedHashMap<String, Position> positions = new LinkedHashMap<>();
+
+    record Position(int elapsed, int duration, boolean ended) {
+        String label() {
+            return ended ? "Finished on this phone" : "On this phone · " + stamp(elapsed) + " / " + stamp(duration);
+        }
+    }
+
+    static String stamp(int seconds) {
+        return seconds < 3600 ? String.format(Locale.ROOT,"%d:%02d", seconds / 60, seconds % 60)
+            : String.format(Locale.ROOT,"%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
+    EpisodeProgress(String saved) {
+        for (String line : saved.split("\n")) {
+            String[] fields = line.split(" ", -1);
+            if (fields.length != 4 || !fields[0].matches("[0-9]{1,24}") ||
+                !fields[3].equals("0") && !fields[3].equals("1")) continue;
+            try {
+                remember(fields[0], Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), fields[3].equals("1"));
+            } catch (NumberFormatException ignored) { }
+        }
+    }
+
+    private boolean remember(String id, int elapsed, int duration, boolean ended) {
+        if (elapsed < 0 || duration <= 0 || elapsed > duration || !ended && elapsed == 0) return false;
+        Position mark = new Position(elapsed, duration, ended);
+        if (mark.equals(positions.get(id))) return false;
+        positions.remove(id);
+        positions.put(id, mark);
+        if (positions.size() > LIMIT) positions.remove(positions.keySet().iterator().next());
+        return true;
+    }
+
+    boolean observe(String route, String previous, String active, String ended, int elapsed, int duration) {
+        var post = POST.matcher(route);
+        if (!post.matches()) return false;
+        if (!ended.isEmpty()) {
+            if (!active.isEmpty() || !ended.equals(previous)) return false;
+        } else if (active.isEmpty() || !previous.isEmpty() && !previous.equals(active)) return false;
+        return remember(post.group(1), elapsed, duration, !ended.isEmpty());
+    }
+
+    Position get(String route, int expectedSeconds) {
+        var post = POST.matcher(route);
+        if (!post.matches()) return null;
+        Position mark = positions.get(post.group(1));
+        if (mark == null || expectedSeconds > 0 && Math.abs(expectedSeconds - mark.duration()) > 2) return null;
+        return mark;
+    }
+
+    String snapshot() {
+        StringBuilder saved = new StringBuilder();
+        positions.forEach((id,mark) -> saved.append(id).append(' ').append(mark.elapsed()).append(' ')
+            .append(mark.duration()).append(mark.ended() ? " 1\n" : " 0\n"));
+        return saved.toString();
+    }
+}

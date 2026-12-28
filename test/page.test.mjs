@@ -371,6 +371,37 @@ test('a Note transfer stops at review and guards occupied editors and changed ow
   assert.equal(f.module.readers.draftEvidence(f.document).accepted,undefined);
 });
 
+test('polling follows the same episode without replaying or seeking', () => {
+  const route='/home/post/p-3';
+  const {module,document,Media,profile}=fixture(route);
+  const events={};
+  document.addEventListener=(name,fn)=>{events[name]=fn;};
+  let time=12.8;
+  const player=Object.assign(new Media(),{currentSrc:'synthetic',closest:()=>true,textTracks:[],seekable:{length:0},
+    paused:false,tagName:'AUDIO',duration:180,play:()=>assert.fail('unexpected play'),pause:()=>assert.fail('unexpected pause')});
+  Object.defineProperty(player,'currentTime',{get:()=>time,set:()=>assert.fail('unexpected seek')});
+  const query=document.querySelectorAll;
+  document.querySelectorAll=selector=>selector==='article video,article audio'?[player]:query(selector);
+  module.start({document,net:{holdMedia(){},supported:false}});
+  const status=()=>module.controls.playback({route,operation:'status'},document);
+  assert.equal(status().key,'');
+  events.playing({target:player});
+  const first=status();
+  assert.ok(first.key);
+  assert.equal(first.elapsed,12);
+  time=16.2;
+  assert.equal(status().key,first.key);
+  assert.equal(status().elapsed,16);
+  player.paused=true;
+  assert.equal(status().paused,true);
+  assert.equal(status().key,first.key);
+  profile.pathname='/@other';
+  assert.equal(status().key,'');
+  profile.pathname='/@synthetic';
+  events.emptied({target:player});
+  assert.equal(status().key,'');
+});
+
 test('speed and caption controls bind to a previously played source and route', () => {
   const route = '/home/post/p-1';
   const {module,document,Media} = fixture(route);

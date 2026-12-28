@@ -206,6 +206,9 @@ final class Reader {
     }
     private SharedPreferences markStore;
     private ReadingMarks readHere, archived, hidden;
+    private EpisodeProgress episodeProgress;
+    private boolean progressChanged;
+    private long lastProgressWrite;
 
     private boolean inbox() {
         return java.util.Arrays.asList(INBOX_ROUTES).contains(destination);
@@ -216,6 +219,24 @@ final class Reader {
         readHere = new ReadingMarks(markStore.getString("read",""));
         archived = new ReadingMarks(markStore.getString("archive",""));
         hidden = new ReadingMarks(markStore.getString("hidden",""));
+        episodeProgress = new EpisodeProgress(markStore.getString("episodes",""));
+        progressChanged = false;
+        lastProgressWrite = 0;
+    }
+
+    void recordProgress(String owner, String route, String previousKey, JSONObject state) {
+        if (page == null || !route.equals(page.optString("path")) || !anchorOwner.equals(owner)) return;
+        if (episodeProgress.observe(route, previousKey, state.optString("key"), state.optString("endedKey"),
+                state.optInt("elapsed",-1), state.optInt("duration",-1))) progressChanged = true;
+        if (state.optBoolean("paused") || !state.optString("endedKey").isEmpty() ||
+                android.os.SystemClock.elapsedRealtime() - lastProgressWrite >= 15000) saveProgress();
+    }
+
+    void saveProgress() {
+        if (!progressChanged) return;
+        markStore.edit().putString("episodes",episodeProgress.snapshot()).apply();
+        lastProgressWrite = android.os.SystemClock.elapsedRealtime();
+        progressChanged = false;
     }
 
     private void updateMarks(ReadingMarks marks, java.util.Collection<String> links, boolean add, String feedback) {
@@ -413,18 +434,6 @@ final class Reader {
         else reconnect();
         ViewCompat.requestApplyInsets(screen);
         return true;
-    }
-
-    void refreshPlayerMetrics(LinearLayout strip) {
-        strip.getChildAt(0).setMinimumHeight(dp(48));
-        ((Position) strip.getChildAt(0)).clock.setTextSize(13);
-        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
-        for (int i = 0; i < controls.getChildCount(); i++) {
-            TextView child = (TextView) controls.getChildAt(i);
-            if (child instanceof Button) child.setMinimumHeight(dp(48));
-            child.setTextSize(child instanceof Button ? 15 : 13);
-        }
-        ViewCompat.requestApplyInsets(strip);
     }
 
     private void palette(String name) {
@@ -1270,6 +1279,18 @@ final class Reader {
                 lead.addView(art,thumbnail);
             }
             box.addView(lead);
+            if (episode && episodeProgress != null) {
+                EpisodeProgress.Position mark = episodeProgress.get(row.optString("target"), row.optInt("seconds"));
+                if (mark != null) {
+                    box.addView(text(mark.label(), 13, muted, Typeface.DEFAULT));
+                    ProgressBar heard = new ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+                    heard.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                    heard.setProgressTintList(android.content.res.ColorStateList.valueOf(accent));
+                    heard.setMax(mark.duration());
+                    heard.setProgress(mark.ended() ? mark.duration() : mark.elapsed());
+                    box.addView(heard, -1, dp(6));
+                }
+            }
         } else {
             TextView body = text(row.optString("text"), reply ? size : 17, ink, Typeface.DEFAULT);
             body.setLineSpacing(0, reply ? LEADING[spacing] : 1.16f);
@@ -1830,12 +1851,9 @@ final class Reader {
     private final class Position extends SeekBar implements SeekBar.OnSeekBarChangeListener {
         private String key = "", dragging;
         private final TextView clock = text("", 13, muted, Typeface.DEFAULT);
-        private String stamp(int seconds) {
-            return seconds < 3600 ? String.format(java.util.Locale.ROOT,"%d:%02d", seconds / 60, seconds % 60)
-                : String.format(java.util.Locale.ROOT,"%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
-        }
         void display(int elapsed, int length) {
-            clock.setText(length > 0 ? stamp(elapsed) + "  /  " + stamp(length) : stamp(elapsed));
+            String time = EpisodeProgress.stamp(elapsed);
+            clock.setText(length > 0 ? time + "  /  " + EpisodeProgress.stamp(length) : time);
         }
         Position() {
             super(app);
@@ -1848,11 +1866,11 @@ final class Reader {
             setVisibility(GONE);
             setOnSeekBarChangeListener(this);
         }
-        void update(JSONObject state) {
+        void update(JSONObject state, boolean compact) {
             int length = state.optInt("duration");
             key = state.optString("key");
             boolean allowed = !key.isEmpty() && length > 0 && state.optBoolean("seekable");
-            setVisibility(allowed ? VISIBLE : GONE);
+            setVisibility(allowed && !compact ? VISIBLE : GONE);
             if (dragging != null && !dragging.equals(key)) dragging = "";
             if (dragging == null || !allowed) display(state.optInt("elapsed"),length);
             if (!allowed) { if (dragging != null) dragging = ""; return; }
@@ -1880,80 +1898,117 @@ final class Reader {
         }
     }
 
-    LinearLayout playerBar() {
-        LinearLayout strip = column();
-        LinearLayout controls = bar();
-        Position position = new Position();
-        strip.addView(position, -1, -2);
-        strip.addView(controls, -1, -2);
-        strip.addView(position.clock,-1,-2);
-        LinearLayout extras = bar();
-        Button rate = button("Speed",() -> {
+    final class PlayerBar extends LinearLayout {
+        private final Position position = new Position();
+        private final LinearLayout controls = bar(), extras = bar();
+        private final Button done = button("Done", app::stopMedia);
+        private final Button timer = button("Timer", this::chooseTimer);
+        private final Button pause = button("Pause", () -> app.mediaCommand("pause"));
+        private final Button rewind = button("−15s", () -> app.mediaCommand("rewind"));
+        private final Button forward = button("+15s", () -> app.mediaCommand("forward"));
+        private final Button sizeButton = button("Minimize", app::togglePlayer);
+        private final Button captions = button("Captions", () -> app.mediaCommand("captions"));
+        private final Button rate = button("Speed", this::chooseSpeed);
+        private final TextView caption = text("",16,ink,Typeface.DEFAULT);
+        private boolean seekable;
+        boolean compact, changingSize;
+
+        PlayerBar() {
+            super(Reader.this.app);
+            setOrientation(VERTICAL);
+            setBackgroundColor(paper);
+            addView(position, -1, -2);
+            for (Button control : new Button[]{rewind, pause, forward, sizeButton, rate}) control.setEnabled(false);
+            controls.addView(done, new LinearLayout.LayoutParams(0, -2, 1));
+            controls.addView(rewind, new LinearLayout.LayoutParams(0, -2, 1));
+            controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
+            controls.addView(forward, new LinearLayout.LayoutParams(0, -2, 1));
+            addView(controls, -1, -2);
+            LinearLayout timing = bar();
+            timing.setPadding(dp(8),0,dp(8),0);
+            timing.addView(position.clock,new LinearLayout.LayoutParams(0,-2,1));
+            sizeButton.setContentDescription("Minimize player");
+            timing.addView(sizeButton);
+            addView(timing,-1,-2);
+            extras.addView(rate,new LinearLayout.LayoutParams(0,-2,1));
+            extras.addView(timer,new LinearLayout.LayoutParams(0,-2,1));
+            captions.setVisibility(GONE);
+            extras.addView(captions,new LinearLayout.LayoutParams(0,-2,1));
+            addView(extras,-1,-2);
+            caption.setGravity(Gravity.CENTER);
+            caption.setMaxLines(3);
+            caption.setVisibility(GONE);
+            addView(caption,-1,-2);
+            ViewCompat.setOnApplyWindowInsetsListener(this, (v, insets) -> {
+                if (compact) return insets; // The reader already pads for system bars.
+                var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+                v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
+                return insets;
+            });
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            ViewCompat.requestApplyInsets(this);
+        }
+
+        void refreshMetrics() {
+            position.setMinimumHeight(dp(48));
+            position.clock.setTextSize(13);
+            for (Button control : new Button[]{done, rewind, pause, forward, sizeButton, rate, timer, captions}) {
+                control.setMinimumHeight(dp(48));
+                control.setTextSize(15);
+            }
+            ViewCompat.requestApplyInsets(this);
+        }
+
+        private void chooseSpeed() {
             String[] speeds = {"0.75","1","1.25","1.5","1.75","2"};
             contents = readerDialog().setTitle("Playback speed").setItems(speeds,
                 (d,i) -> app.speed(Double.parseDouble(speeds[i]))).show();
-        });
-        rate.setEnabled(false);
-        extras.addView(rate,new LinearLayout.LayoutParams(0,-2,1));
-        extras.addView(button("Timer", () -> {
+        }
+
+        private void chooseTimer() {
             int[] minutes = {0, 10, 20, 30, 60};
             contents = readerDialog().setTitle("Pause after").setItems(
                 new String[]{"Off","10 minutes","20 minutes","30 minutes","An hour"},(d,i) -> app.sleepTimer(minutes[i])).show();
-        }),new LinearLayout.LayoutParams(0,-2,1));
-        Button captions = button("Captions",() -> app.mediaCommand("captions"));
-        captions.setVisibility(View.GONE);
-        extras.addView(captions,new LinearLayout.LayoutParams(0,-2,1));
-        strip.addView(extras,-1,-2);
-        TextView caption = text("",16,ink,Typeface.DEFAULT);
-        caption.setGravity(Gravity.CENTER);
-        caption.setMaxLines(3);
-        caption.setVisibility(View.GONE);
-        strip.addView(caption,-1,-2);
-        strip.setBackgroundColor(paper);
-        controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
-        controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
-        controls.getChildAt(1).setEnabled(false);
-        Button pause = button("Pause", () -> app.mediaCommand("pause"));
-        pause.setEnabled(false);
-        controls.addView(pause, new LinearLayout.LayoutParams(0, -2, 1.25f));
-        controls.addView(button("+15s", () -> app.mediaCommand("forward")), new LinearLayout.LayoutParams(0, -2, 1));
-        controls.getChildAt(3).setEnabled(false);
+        }
 
-        ViewCompat.setOnApplyWindowInsetsListener(strip, (v, insets) -> {
-            var bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            v.setPadding(dp(6) + bars.left, dp(4), dp(6) + bars.right, dp(4) + bars.bottom);
-            return insets;
-        });
-        strip.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            public void onViewAttachedToWindow(View view) { ViewCompat.requestApplyInsets(view); }
-            public void onViewDetachedFromWindow(View view) { }
-        });
-        return strip;
-    }
+        void resize(boolean collapse) {
+            compact = collapse;
+            sizeButton.setText(compact ? "Expand" : "Minimize");
+            sizeButton.setContentDescription(compact ? "Expand player" : "Minimize player");
+            rewind.setVisibility(compact ? GONE : VISIBLE);
+            forward.setVisibility(compact ? GONE : VISIBLE);
+            extras.setVisibility(compact ? GONE : VISIBLE);
+            position.setVisibility(!compact && seekable ? VISIBLE : GONE);
+            caption.setVisibility(!compact && caption.length() > 0 ? VISIBLE : GONE);
+            if (compact) {
+                setPadding(0,0,0,0);
+                screen.addView(this,screen.indexOfChild(footer),new LinearLayout.LayoutParams(-1,-2));
+            }
+        }
 
-    void playerState(LinearLayout strip, JSONObject state) {
-        ((Position) strip.getChildAt(0)).update(state);
-        LinearLayout extras = (LinearLayout) strip.getChildAt(3);
-        Button rate = (Button) extras.getChildAt(0);
-        rate.setText(state.optString("rate","1") + "×");
-        rate.setEnabled(!state.optString("key").isEmpty());
-        Button captions = (Button) extras.getChildAt(2);
-        captions.setVisibility(state.optBoolean("available") ? View.VISIBLE : View.GONE);
-        captions.setText(state.optBoolean("captions") ? "Hide text" : "Captions");
-        TextView caption = (TextView) strip.getChildAt(4);
-        caption.setText(state.optString("caption"));
-        caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
-        LinearLayout controls = (LinearLayout) strip.getChildAt(1);
-        boolean seekable = !state.optString("key").isEmpty() && state.optBoolean("seekable") && state.optInt("duration") > 0;
-        controls.getChildAt(1).setEnabled(seekable);
-        controls.getChildAt(3).setEnabled(seekable);
-        Button play = (Button) controls.getChildAt(2);
-        boolean paused = state.optBoolean("paused", true);
-        boolean resume = paused && !state.optString("key").isEmpty();
-        play.setText(resume ? "Resume" : paused ? "Paused" : "Pause");
-        play.setEnabled(!paused || resume);
-        play.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
-        play.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
+        void update(JSONObject state) {
+            boolean bound = !state.optString("key").isEmpty();
+            sizeButton.setEnabled(bound);
+            position.update(state,compact);
+            rate.setText(state.optString("rate","1") + "×");
+            rate.setEnabled(bound);
+            captions.setVisibility(state.optBoolean("available") ? VISIBLE : GONE);
+            captions.setText(state.optBoolean("captions") ? "Hide text" : "Captions");
+            caption.setText(state.optString("caption"));
+            caption.setVisibility(!compact && caption.length() > 0 ? VISIBLE : GONE);
+            seekable = bound && state.optBoolean("seekable") && state.optInt("duration") > 0;
+            rewind.setEnabled(seekable);
+            forward.setEnabled(seekable);
+            boolean paused = state.optBoolean("paused", true);
+            boolean resume = paused && bound;
+            pause.setText(resume ? "Resume" : paused ? "Paused" : "Pause");
+            pause.setEnabled(!paused || resume);
+            pause.setContentDescription(resume ? "Resume" : paused ? "Use the website player to start." : "Pause");
+            pause.setOnClickListener(v -> app.mediaCommand(resume ? "resume" : "pause"));
+        }
     }
 
     boolean jumpToFragment(String fragment) {
