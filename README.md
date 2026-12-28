@@ -11,7 +11,7 @@ moksha applet build .
 
 Use the default Dev APK. Open the website to sign in. Close the site to return to the reader. Each of the two account slots has its own browser profile. A slot number is a local label. It does not identify the signed-in person. Reading preferences apply to both slots.
 
-The [website guide](docs/site.md) separates observed controls from unverified actions. The [plan](docs/plan.md) describes the remaining work. The [Android log](docs/verification.md) lists device checks and gaps.
+The [website guide](docs/site.md) separates observed controls from unverified actions. See [SPEC.md](SPEC.md) for intent and [TODO.md](TODO.md) for remaining work. The [verification guide](docs/verification.md) lists device checks and gaps.
 
 After sign-in, use Home for Notes and stories, Inbox for subscriptions and saved items, and Search for people, publications, podcasts and posts. Use Aa in the reader to change the text size, line spacing or theme. Comments shows a preview. Start a private reply from a loaded comment. Reopen the same comment to recover it. Use the full thread to send a reply. Playback starts with a tap on the visible website player. When the site reports a seekable episode, the native foreground controls include a position slider, pause and 15-second jumps.
 
@@ -22,3 +22,7 @@ The applet shows a bounded selection of available content. Open Substack for the
 When leaving the app after opening media or a website, or when headphones disconnect, the reader requests a local browser mute and separately tries to pause visible media. Use Menu → Restore browser sound to unmute. This may reveal audio still playing in an embedded player. A mute does not verify that playback stopped.
 
 Lists show up to 24 items at first. Show more requests another 24 from the same document after checking the account again, up to 120 items or the document size limit. Use the site for rows it has not loaded. Search history stays in the current activity and is excluded from Android saved state.
+
+## Source map
+
+[The manifest](moksha.json) identifies the browser context. [The adapter](page.ts) publishes bounded reader data to [Java Views](src/main/java/applet/). Keep drafts in the proven owner's local storage. See the [contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md).

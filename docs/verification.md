@@ -1,40 +1,8 @@
-# Android verification log
+# Android verification
 
-Problem ID: substack-android
+These results apply to the named builds and environments. A website visit establishes only what was visible on the site. Check [site behavior](site.md) for integration details and [open work](../TODO.md) before relying on a result.
 
-Problem: Build a Substack Android client on Moksha
-
-Spirit animal: 🐦 Bird
-
-This log covers the earlier T3 browser and emulator checks. See [Android coverage](coverage.md) for subsequent Samsung phone verification.
-
-## Initial checks on the earlier emulator
-
-The signed-in results below supersede these early observations.
-
-| Journey | Evidence | Remaining check |
-| --- | --- | --- |
-| Build and upgrade | Both generated starters built. Java Dev installed over the original prototype with the same package ID. | The replacement Android 17 emulator installed and launched Java revision 8cead4b. Repeat the signed-in journey once Android responds. |
-| Sign in | Account 1 opened the official site. The password form accepted input and responded with an email link prompt. Returning showed the reader. | Complete sign-in and confirm private rows appear only after proof. |
-| Switch profiles | The Android menu exposed Switch to account 2. The tap was dispatched. Device snapshots timed out. | Verify both directions, relaunch, expired proof and late article and image delivery. |
-| Home and search | Browser showed distinct post and Note keys. | Check Android row selection, loading, empty, recovery and scroll position. |
-| Long reads | One free article matched on its publication host and both main-site reader routes. | Check Java spans, embeds, lists, links, partial access, long articles and orientation. |
-| Library and media | Browser exposed the podcast card route, saved and activity empty states. | Check Android audio focus, interruption, fullscreen, resume, seeking and queue. |
-| Writing and social | Browser exposed composers and menus. No public content was sent. | Verify drafts, reactions, replies, messaging and publishing roles. |
-| Appearance | Java implements three palettes and adjustable text. | Review all three on Android with large fonts, screen reader and keyboard. |
-| Performance | No frame or live-content timings recorded. | Measure a reproducible feed to article to Back journey. |
-
-The applet uses website handoffs for account settings, messages, publishing, interactions, unsupported media and access checks. A website handoff does not establish native coverage or successful completion.
-
-## Clean emulator follow-up
-
-The replacement AVD used two virtual cores and 2 GiB of RAM. T3 listed four distinct booted Android emulators at once. The assigned device installed the Java Dev APK and displayed the native Substack header, navigation and website retry prompt. Android recorded a Pixel Launcher timeout before the app process started. A System UI timeout dialog later blocked interaction. The T3 snapshot helper timed out again after a retry. No shared ADB restart was attempted.
-
-The current reader reassembles ordered records from one revision. TypeScript, applet checks and the Dev build passed. An authenticated article spanning multiple records still needs a device check. The earlier password prompt and switch attempt occurred on the previous AVD.
-
-## Signed-in Android follow-up
-
-The assigned Android 17 emulator responded to input. The activity, window, input, phone, connectivity and Wi-Fi services responded. Android had a default network and reached Substack. The thread reused its assigned emulator. Shared ADB stayed up.
+## Android 17 emulator
 
 * Account 1 completed the website email challenge. The session survived several matching-signature Dev APK upgrades. Account 2 showed the signed-out prompt with no private feed. Returning to account 1 restored the feed. This is one verified account and one empty slot. Two authenticated accounts, forced expiration and delayed updates during a switch remain unverified.
 * On the old build, closing the site sometimes left the reader asking for sign-in. On 74cd9ce, opening a Note showed its native detail. Opening the interaction sheet and returning restored the detail. Rechecking the existing document avoids repeated reloads during proof changes. The site still handles replies, likes and restacks.
@@ -47,23 +15,40 @@ The default Dev build ran on the assigned emulator with no additional profiling 
 
 For scrolling, reset the applet graphics counters and swipe up and down 890 pixels each over 520 ms, with one second after each swipe. One run on 74cd9ce had 8 janky frames out of 46 and a 95th percentile of 57 ms. The first run on d537c3a had 10 of 17 and 600 ms. Two warm repeats had 2 of 71 and 5 of 71, each at 44 ms. The worse first result and variable emulator load prevent a speedup claim. Repeat with equal cold and warm samples before drawing a conclusion.
 
+Inbox opened a publication card. Paid, Saved and podcast lists showed empty states. These checks did not cover a populated paid library. On 497fa33 the author's Reads links indicated a separate session.
 
-## Follow-up through ce8d121
+## Samsung account and draft checks
 
-The assigned emulator ran Android 17. Boot, foreground activity, window, input, telephony, connectivity and Wi-Fi checks succeeded. The default network reached Substack. TypeScript strict checking, prepare, check and the default Java Dev build passed. The installed and incoming signer digests matched before each upgrade.
+On 679b855 a local article draft survived an in-place upgrade. On bc4280e cancelling Chat and Activity returned to the reader. On 5643f6d a synthetic private reply showed local saved status and reopened. On 0694ba7 the second article slot restored both fields independently of the first. No submission was necessary.
 
-* Inbox opened an article from a publication card. Paid, Saved, podcast Latest and podcast Saved displayed their respective empty states. A populated paid library was unavailable.
-* In the foreground video player two forward taps moved 1 minute 9 seconds to 1 minute 39 seconds. Two backward taps restored the original position. Pause and seek controls stayed above system navigation. After Home, Android reported no active playback for the applet. Returning restored the article. Audio-only controls, calls, Bluetooth, fullscreen, lock screen and automatic advance remain open.
-* Chat exposed All, Direct, Subscriber Chats and Unread on the website. The new message recipient dialog opened and closed without sending. Activity exposed All, Replies and Restacks. These are website journeys. Delivery, live events and unread synchronization remain unverified.
-* The native Note editor stores one local draft up to 3,000 UTF-16 units per verified scope. The empty account slot had no editor or draft. Returning to the first account restored the working copy. Single-line and multiline review opened the populated website composer. The multiline sample retained a blank paragraph and a dash. Cancel and Save left two test drafts on the website. The local Review button stayed disabled until editing. No Note was published.
-* The reader opened 27 visible article comments and replies. View all or reply opened the website. Closing it restored the article. The same discussion displayed 27 entries after the cancellation and recovery changes. No reply was submitted.
-* People, Publications and Podcasts each showed native results for the same query. People opened a profile with Activity, Posts, Replies and Likes. Posts opened an article. Back returned to Posts, then to the People results. Replies and Likes were explored in the browser. Their native contents still need comparison.
-* Browser Save changed to Unsave. The reverse action restored Save. This check only covers the website. Reactions, restacks, follow changes, publication subscriptions, editor attachments, scheduled publishing and account settings changes remain unverified.
+## Reader and podcast follow-up
 
-Opus confirmed the earlier paragraph, repeated review and repeat transfer fixes through 6206eaa. The follow-up preserves hard breaks within a paragraph, checks for a receipt before reviewing a cancellation, serializes two pending recoveries and distinguishes an empty discussion. No forced pre-grant cancellation, simultaneous pending receipts or process death during review was reproduced. Proof loss in a second signed-in account remains untested.
+With 3cdd7e5 on the Samsung, native Home scrolling down and up by 36% over 560 ms after one excluded warmup pair took 308 frames across three pairs, with 76 janky frames and 11 missed deadlines. The earlier 0694ba7 sample had 72 janky frames and 12 misses in 306. The intermediate bae4c36 sample had 115 and 14 in 307, followed by 76 and 10 in 306. Live feed content varies. Removed the extra card reuse because it showed no consistent improvement and could leave stale dimensions after a redraw. The continuation button now restores pending and retry labels when rebuilt.
 
-## Profile and article follow-up
+Menu → Podcasts opened Latest, Saved and History and several shows. The first show had multiple Open episode rows. The first opened a native article. Open video required Restore and open, then showed the official player at 0:00 of 34:28 with Done, 15-second jumps and Paused. Done returned to the article. The initial check did not start playback.
 
-On 497fa33, an author's Reads tab showed publication links marked as separate sessions. Replies and Likes each showed discussion links. Exact result order and completeness were not compared. Repeating the agreed account check showed a sign-in prompt without private rows in slot 2. Returning to slot 1 restored the feed and the local four-line Note with its empty line. Review stayed disabled. The developer chose this check because only one account was available.
+On b56d1e6 the first episode had changed to a 26:34 video. Website Play led to 0:14 on both clocks. A website Pause tap did not produce an observed pause. The clocks reached 0:37. Native Pause showed Resume and both clocks stopped at 0:49. Native +15s moved both to 1:04. Native −15s returned both to 0:49. The position slider appeared after playback began. No acoustic or background claim.
 
-On 7b719d8, Menu and Jump to section opened the picker. End of available text reached Continue on Substack. Beginning restored the article header. A jump to a named heading still needs a sample with section headings. Share link opened the Android chooser. Back restored the article. No destination was selected. The default Dev build, strict adapter check, applet prepare and check passed before the matching-signature upgrade.
+## Media and presentation
+
+On 7e915a9 the first Open video showed only native controls in the Device panel. Done and reopening exposed website Play. Native Pause stopped at 0:16 of 13:27, then +15s and −15s moved to 0:31 and 0:16. Tapping the middle of Episode position showed 6:44. Resume advanced to 7:02 and Pause stopped at 7:14. Done returned to the article. Both clocks matched. The later 4a2e09c fixed a configuration-change cast and fractional end seek found in review. Recheck those separately.
+
+Compared 1080 × 2257 Samsung renders of fictional content with the same Java view components. The baseline clipped a second item. After 929dbc1 the reader put the title before access information, showed an author action and returned to the same Posts search results. On c394996 the separate search window accepted “weekly roundup” and opened Posts directly. The top result opened a reader and Back restored the term, category and visible matches. A short synthetic story hid progress. The updated feed fit four examples. A dark sample at 145% text on 99e1d5b exposed tight spacing between the timestamp and discussion cue. These examples do not verify every live photo, theme, system font scale or screen reader.
+
+## Reader follow-up
+
+bd0df95 separated the timestamp and discussion marks and scaled paragraph spacing. An independent visual review passed both enlarged dark views. ab6b8a5 rendered the light feed and story at normal size. The missing source on the last fictional item is intentional. The adapter requires an unambiguous profile for bylines. The temporary layout export was removed in 906a5ae.
+
+On 906a5ae the phone loaded Home, Inbox and the selected story. The Back button returned to Inbox with the same article still visible. Listen, Saved and History appeared again. This checks a visible row, not a pixel offset. No messages, subscriptions or posts were sent.
+
+On bd0df95 six 36% feed gestures at 560 ms after a warmup pair produced 76 janky frames and five missed deadlines in 210. On 906a5ae they produced 48 and eight in 210. The live lists change. The earlier 3cdd7e5 sample had 308 frames with the same requested duration. Do not infer that the redesign reduced scrolling cost.
+
+Native reading covers the loaded body, section links, find, type settings, reading position and comment previews. Chat and activity need deliberate website visits because reading can change status. Posting, reactions, restacks, follows, subscriptions, settings changes, full discussions, external publications, additional rows and embedded playback still depend on the site. A reply may be stranded when its original comment is unavailable. Check disk failure and recovery before relying on a local copy.
+
+## Final reader follow-up
+
+a47f073 restored the Note action from Inbox, made player placement failure a native retry, and limited downloads to one per active source and size. 728162d checks Note saves before transfer and lets the writer copy local text during a pending transfer. ec31054 covers malformed and failed lookups, keeps the compose request through discussion recovery and delivers the first eligible article figure as a lead image. An eligible source needs to be a public CDN image in the visible article body before the paywall boundary. The image opens the original on the site when tapped.
+
+On ec31054 the Inbox Note action opened the private editor. Close returned to Home. No text was edited, transferred or posted. A lead image in a real article, a pending receipt and a storage failure were not independently reproduced.
+
+Reader ec31054 used the same Samsung Home journey after closing the private Note editor. The six gestures after warmup produced 55 janky frames out of 210 (26.2%, +7 frames or +14.6% from 906a5ae) and six deadline misses (2.9%, −2 or −25%). Two slow UI frames, no slow uploads. Jank by gesture was 5, 5, 2, 6, 4, 33. One miss per gesture. Decoding scaled images and sharing active requests are resource bounds. The samples do not establish a scrolling win. The last upward movement on each of these two runs caused the largest jank count.

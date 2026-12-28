@@ -191,3 +191,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Preserve unsent work and check for an existing reply before any retry.
 - [ ] Resolve subscription versus follow buttons, local versus site saves, quote-image feedback, subscriber destinations, older message ownership and populated blocked lists.
 - [ ] Define schedule cancellation, article settings return, consistent draft counts, backup restoration, automatic reply checks and reorder handles.
+
+## Remaining verification
+
+- [ ] Exercise two signed-in owners, lost proof and interrupted profile deletion. Confirm no stale private rows or draft text cross the account boundary.
+- [ ] Check partial lists, filters, repeated queries, paging and a populated paid library where authorized. Verify external publication exits and consent before opening unread conversations.
+- [ ] Reorder the feed and recreate a long article with missing blocks. Compare exact reading offsets, an article with a lead image and Back to the original Inbox row.
+- [ ] On synthetic drafts, simulate a save failure, an occupied website editor and a lost transfer reply. Preserve the local text and require manual confirmation before publication.
+- [ ] Check foreground video placement, seeking, focus loss and headphone removal. Verify actual silence and pause independently of the browser mute indicator.
+- [ ] Repeat the [reader frame measurements](docs/verification.md#final-reader-follow-up) with comparable content. Report deadline misses separately from time to first text.
