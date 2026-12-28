@@ -182,12 +182,17 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 ## 12. Settings
 
-- [x] ✅ Find a setting.
-- [ ] Change how you get in, or delete the account.
-- [ ] Set quiet hours.
-- [ ] Free up space.
-- [ ] Check whether the site has changed.
-- [ ] Sign out.
+- [x] ✅ Search setting names and keywords on the phone without loading Substack. Match words in any order and ignore case.
+- [x] ✅ Match "Settings on Substack" for account, content and privacy keywords. Filter the site list to recognized, visible headings after account verification.
+- [ ] On Android, check that the keyboard leaves matching settings reachable. Try an unmatched query, clear it and open a result.
+- [ ] Verify that a signed-in reader can open the intended section on Substack and that losing account proof hides its headings.
+- [ ] Keep sign-in, device management, account and Note deletion, cookies, payments, publication administration and connected apps on Substack.
+- [x] ✅ Show the size of the in-memory image cache and offer "Clear cache" when it contains images.
+- [ ] On Android, clear the cache while images are loading. Check that visible images stay in place, requests can finish and drafts, saves and exported files remain intact.
+- [ ] Detect changes that break the reader. The "Check site" button currently reloads the page.
+- [ ] Check that private podcast feed URLs stay hidden.
+- [ ] Verify the app description, version and Terms link. Make licenses available.
+- [ ] Verify sign-out on Substack and the return to the signed-out reader.
 
 ## Interaction and library details
 
@@ -210,8 +215,12 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Set post alerts by publication, replies, mentions, likes, restacks, followers, messages, subscriber chats, quiet hours and independent email controls including digest and opt-out.
 - [ ] Choose interests, explicit content filtering, Home formats and video network policy.
 - [ ] Manage read and like visibility, AI training preference and permitted message senders.
-- [ ] Set text size, screen wake, hidden counts, playback speed, captions and automatic Wi-Fi downloads.
-- [ ] Separate downloaded audio, offline reading, saves and temporary data.
+- [x] ✅ Remember text size, line spacing and the choice to keep the screen awake on this phone.
+- [x] ✅ Offer a local switch to hide totals for grouped like notifications and loaded comments and replies. Substack privacy settings stay unchanged.
+- [ ] On Android, toggle counts, reopen Activity and a comment thread, then check the preference after restarting.
+- [ ] Check playback speed and captions across episodes.
+- [ ] Offer automatic downloads over Wi-Fi.
+- [ ] Manage downloaded audio, offline reading files and phone saves separately from temporary images.
 - [x] ✅ Configure category prompts and defaults.
 
 ## Recovery and decisions
