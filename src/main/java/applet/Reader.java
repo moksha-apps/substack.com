@@ -57,6 +57,79 @@ final class Reader {
     int paper;
     private boolean article, note, confirmed;
     private JSONObject page;
+    private JSONArray visibleRows;
+    private final java.util.ArrayDeque<String> recent = new java.util.ArrayDeque<>();
+    private String localQuery = "", category = "All";
+    private boolean newest;
+    private JSONObject pendingHome;
+    private LinearLayout noticeLine;
+    private final Runnable removeNotice = () -> hideNotice();
+
+    private void hideNotice() {
+        if (noticeLine == null) return;
+        noticeLine.removeCallbacks(removeNotice);
+        content.removeView(noticeLine);
+        noticeLine = null;
+    }
+
+    private void filterRows() {
+        JSONArray source = rows();
+        if (source == null || article || localQuery.isEmpty() && "All".equals(category) && !newest) {
+            visibleRows = source;
+            return;
+        }
+        java.util.ArrayList<JSONObject> matches = new java.util.ArrayList<>();
+        for (int i=0; i<source.length(); i++) {
+            JSONObject row = source.optJSONObject(i);
+            String value = row.optString("author") + " " + row.optString("title") + " " + row.optString("text");
+            if (!value.toLowerCase(java.util.Locale.ROOT).contains(localQuery.toLowerCase(java.util.Locale.ROOT))) continue;
+            boolean include = switch (category) {
+                case "All" -> true;
+                case "Notes" -> row.optString("kind").equals("note");
+                case "Posts" -> row.optString("kind").equals("post");
+                case "Unread" -> row.optBoolean("unread");
+                default -> row.optString("category").equals(category);
+            };
+            if (include) matches.add(row);
+        }
+        if (newest) matches.sort((a,b) -> Long.compare(b.optLong("stamp"),a.optLong("stamp")));
+        visibleRows = new JSONArray(matches);
+    }
+
+    private void refreshFilter() {
+        if (page == null || adapter == null) return;
+        if (pendingHome != null) {
+            page = pendingHome;
+            pendingHome = null;
+            hideNotice();
+        }
+        filterRows();
+        adapter.notifyDataSetChanged();
+        list.setSelection(0);
+        filterBar();
+        more.setText(visibleRows.length() == 0 ? "No matches here · Check on Substack" : continuation(page));
+    }
+
+    private void filterLoaded() {
+        EditText query = ArticleDraft.draftField(app, "Search loaded items", 120);
+        query.setSingleLine();
+        query.setText(localQuery);
+        query.setSelectAllOnFocus(true);
+        contents = readerDialog().setTitle("Search " + sectionName()).setView(query)
+            .setPositiveButton("Apply",(d,i) -> {
+                localQuery = query.getText().toString().trim();
+                refreshFilter();
+            }).setNeutralButton("Clear",(d,i) -> { localQuery = ""; refreshFilter(); })
+            .setNegativeButton("Cancel",null).show();
+    }
+
+    private void localTabs(LinearLayout strip, String... labels) {
+        for (String label : labels) {
+            Button tab = button(label, () -> { category = label; refreshFilter(); });
+            selection(tab,category.equals(label));
+            strip.addView(tab);
+        }
+    }
     private ListView list;
     private AlertDialog discussion, contents;
     private Runnable flushReply;
@@ -84,6 +157,10 @@ final class Reader {
 
     void verifyOwner(String owner) {
         if (anchorOwner != null && !anchorOwner.equals(owner)) {
+            localQuery = "";
+            newest = false;
+            category = "All";
+            recent.clear();
             anchors.clear();
             position = offset = articlePosition = articleOffset = 0;
             listPath = "";
@@ -92,7 +169,7 @@ final class Reader {
     }
 
     private String targetAt(int row) {
-        JSONObject block = page.optJSONArray("rows").optJSONObject(row);
+        JSONObject block = visibleRows.optJSONObject(row);
         if (block == null) return "";
         String target = block.optString("target");
         if (!target.isEmpty()) return target;
@@ -154,6 +231,9 @@ final class Reader {
 
     void destination(String path) {
         if (!destination.equals(path)) {
+            localQuery = "";
+            category = "All";
+            newest = false;
             articlePosition = articleOffset = 0;
             pendingPosition = -1;
         }
@@ -338,8 +418,28 @@ final class Reader {
         tab.setBackground(background);
     }
 
+    private void addOrder(LinearLayout strip) {
+        Button order = button(newest ? "Newest first" : "Site order",() -> { newest = !newest; refreshFilter(); });
+        selection(order,newest);
+        strip.addView(order);
+    }
+
     private void filterBar() {
         filters.removeAllViews();
+        if (page != null && (MainActivity.sensitive(destination) || destination.equals("/") || MainActivity.isPodcastList(destination))) {
+            filters.setVisibility(View.VISIBLE);
+            LinearLayout strip = bar();
+            filters.addView(strip);
+            if (destination.equals("/chat")) localTabs(strip,"All","Direct","Subscriber","Unread");
+            else if (destination.equals("/activity")) localTabs(strip,"All","Replies","Restacks","Likes","Followers");
+            else if (destination.equals("/")) {
+                strip.addView(button("For you / Following", () -> app.site(null, "Choose For you or Following in the Home feed selector")));
+                localTabs(strip,"All","Notes","Posts");
+            }
+            if (!destination.equals("/chat")) addOrder(strip);
+            if (destination.equals("/chat")) strip.addView(button("Requests & new chat", () -> app.site(null)));
+            return;
+        }
         if (MainActivity.isProfile(destination)) {
             filters.setVisibility(View.VISIBLE);
             LinearLayout tabs = bar();
@@ -364,6 +464,8 @@ final class Reader {
         filters.setVisibility(View.VISIBLE);
         LinearLayout strip = bar();
         filters.addView(strip);
+        if (search && !destination.contains("?")) localTabs(strip,"All","Notes");
+        if (!search && (page != null || confirmed)) strip.addView(button("On phone",() -> { if (app.shelf != null) app.shelf.browse(); }));
         String query = destination.split("[?]", 2)[0];
         String[] labels = search ? new String[]{"Top", "Posts", "Publications", "People", "Podcasts"} : podcasts ? PODCAST_NAMES : INBOX_NAMES;
         String[] routes = search ? new String[]{query, query + "?searching=all_posts", query + "?searching=publication",
@@ -377,6 +479,8 @@ final class Reader {
             selection(tab, destination.equals(route));
             if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
         }
+        if (!search || destination.contains("all_posts")) addOrder(strip);
+        if (search && destination.contains("all_posts")) strip.addView(button("Filter",this::filterLoaded));
     }
 
     private GradientDrawable shape(int color, int radius) {
@@ -401,7 +505,7 @@ final class Reader {
         if (destination.startsWith("/search/")) return "Search";
         if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
         if (destination.startsWith("/inbox")) return "Inbox";
-        if (MainActivity.isProfile(destination)) return destination.split("/")[1];
+        if (MainActivity.isProfile(destination)) return page == null ? "Profile" : destination.split("/")[1];
         for (int i=0; i<PATHS.length; i++) if (PATHS[i].equals(destination)) return SECTIONS[i];
         return "Substack";
     }
@@ -437,7 +541,10 @@ final class Reader {
             type.setTextSize(19);
             type.setMinimumWidth(dp(48));
             header.addView(type);
-        } else header.addView(icon("Search", ink, this::search));
+        } else if (page != null && (MainActivity.sensitive(destination) || destination.startsWith("/inbox")
+                || destination.equals("/settings") || MainActivity.isProfile(destination))) {
+            header.addView(icon("Search", ink, this::filterLoaded));
+        } else if (page != null || confirmed) header.addView(icon("Search", ink, this::search));
         if (page != null && !article) {
             ImageButton create = icon("Note", accent, this::create);
             create.setContentDescription("Create");
@@ -519,12 +626,13 @@ final class Reader {
     JSONArray rows() { return page == null ? null : page.optJSONArray("rows"); }
 
     void notice(String message, String action, Runnable tap) {
-        LinearLayout line = bar();
+        hideNotice();
+        LinearLayout line = noticeLine = bar();
         line.setBackgroundColor(surface);
         line.addView(text(message,15,ink,Typeface.DEFAULT),new LinearLayout.LayoutParams(0,-2,1));
-        line.addView(button(action,() -> { content.removeView(line); tap.run(); }));
+        line.addView(button(action,() -> { hideNotice(); tap.run(); }));
         content.addView(line,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
-        line.postDelayed(() -> content.removeView(line),5000);
+        if (pendingHome == null || !action.equals("Show")) line.postDelayed(removeNotice,5000);
     }
 
     private void saveStory(boolean choose) {
@@ -555,6 +663,7 @@ final class Reader {
         if (discussion != null) discussion.dismiss();
         discussion = null;
         commentAdapter = null;
+        orderedComments.clear();
         commentStatus = null;
         if (list != null) list.setAdapter(null);
         list = null;
@@ -562,6 +671,9 @@ final class Reader {
         adapter = null;
         more = null;
         page = null;
+        pendingHome = null;
+        hideNotice();
+        visibleRows = null;
         confirmed = false;
         content.removeAllViews();
     }
@@ -679,10 +791,29 @@ final class Reader {
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (same && data != page) {
+            if (path.equals("/") && (scrolling || list.canScrollVertically(-1))
+                    && !rows.optJSONObject(0).optString("target").equals(rows().optJSONObject(0).optString("target"))) {
+                pendingHome = data;
+                notice("New items available","Show",() -> {
+                    if (pendingHome == null || list == null) return;
+                    JSONObject replacement = pendingHome;
+                    pendingHome = null;
+                    list.setSelection(0);
+                    scrolling = false;
+                    page = replacement;
+                    filterRows();
+                    adapter.notifyDataSetChanged();
+                    more.setText(continuation(page));
+                });
+                return;
+            }
+            if (pendingHome != null) hideNotice();
+            pendingHome = null;
             if (matchRow >= 0) relocateMatch(page.optJSONArray("rows"), rows);
             boolean restore = !scrolling && list.getChildCount() > 0;
             if (restore) rememberAnchor();
             page = data;
+            filterRows();
             if (restore) resolveAnchor(path);
             more.setEnabled(true);
             more.setText(continuation(data));
@@ -707,6 +838,7 @@ final class Reader {
         lastMessage = null;
         article = MainActivity.isDetail(path);
         note = article && path.contains("/note/");
+        filterRows();
         if (article && !same) { first = articlePosition; top = articleOffset; }
         if (!article && !same && path.equals(listPath)) { first = position; top = offset; }
         if (!article) listPath = path;
@@ -728,7 +860,8 @@ final class Reader {
         }
         more = button(continuation(data), () -> {
             if (page == null) return;
-            if (page.optBoolean("more")) app.showMore();
+            if (visibleRows.length() == 0) app.site(null);
+            else if (page.optBoolean("more")) app.showMore();
             else app.site(null);
         });
         if (article) {
@@ -739,7 +872,7 @@ final class Reader {
         if (!article) more.setPadding(dp(12),dp(10),dp(12),dp(26));
         list.addFooterView(more, null, false);
         adapter = new BaseAdapter() {
-            private JSONArray rows() { return page.optJSONArray("rows"); }
+            private JSONArray rows() { return visibleRows; }
             public int getCount() { return rows().length(); }
             public Object getItem(int index) { return rows().optJSONObject(index); }
             public long getItemId(int index) { return index; }
@@ -786,6 +919,8 @@ final class Reader {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
         box.setAccessibilityDelegate(null);
+        box.setOnLongClickListener(null);
+        box.setLongClickable(false);
         box.setFocusable(true);
         android.util.TypedValue focus = new android.util.TypedValue();
         if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
@@ -795,6 +930,9 @@ final class Reader {
             TextView subject = text(row.optString("title"), 17, ink, Typeface.DEFAULT_BOLD);
             subject.setLineSpacing(0,1.1f);
             subject.setPadding(0, dp(6), 0, dp(6));
+            if (row.optBoolean("unread")) box.addView(text("Unread",13,accent,Typeface.DEFAULT_BOLD));
+            String category = row.optString("category");
+            if (!category.isEmpty()) box.addView(text(category,13,muted,Typeface.DEFAULT));
             box.addView(subject);
             String target = row.optString("target");
             String route = destination;
@@ -904,6 +1042,13 @@ final class Reader {
             box.addView(body);
             addArtwork(box,row);
         }
+        if (!row.optString("article").isEmpty()) {
+            Button attached = button(row.optString("articleTitle","Read article") + " · separate session",
+                () -> app.link(row.optString("article")));
+            attached.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            attached.setBackground(shape(surface,3));
+            box.addView(attached,-1,-2);
+        }
         if (!reply) {
             Button save = button("Save on phone", () -> {
                 if (app.shelf != null) app.shelf.save(Shelf.item(row),false);
@@ -912,7 +1057,13 @@ final class Reader {
                 if (app.shelf != null) app.shelf.save(Shelf.item(row),true);
                 return true;
             });
-            box.addView(save);
+            LinearLayout actions = bar();
+            actions.setPadding(0,0,0,0);
+            actions.addView(save);
+            actions.addView(button("Share", () -> shareUrl(Shelf.item(row).link)));
+            actions.addView(icon("Menu",ink,() -> rowMenu(row)));
+            box.addView(actions);
+            box.setOnLongClickListener(v -> { rowMenu(row); return true; });
         }
         String action = publication ? "Open publication · separate session" : post ? "Read article" :
             episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion";
@@ -1128,7 +1279,22 @@ final class Reader {
 
     private boolean discussionSettled;
 
+    private boolean newestComments;
+    private final java.util.ArrayList<JSONObject> orderedComments = new java.util.ArrayList<>();
+
     private void updateComments() {
+        orderedComments.clear();
+        JSONArray source = page.optJSONArray("comments");
+        if (source != null) {
+            java.util.ArrayList<java.util.ArrayList<JSONObject>> threads = new java.util.ArrayList<>();
+            for (int i=0; i<source.length(); i++) {
+                JSONObject item = source.optJSONObject(i);
+                if (threads.isEmpty() || item.optInt("depth") == 0) threads.add(new java.util.ArrayList<>());
+                threads.get(threads.size()-1).add(item);
+            }
+            if (newestComments) threads.sort((a,b) -> Long.compare(b.get(0).optLong("stamp"), a.get(0).optLong("stamp")));
+            for (var thread : threads) orderedComments.addAll(thread);
+        }
         int count = commentAdapter.getCount();
         if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
         else if (page.has("comments")) commentStatus.setText(discussionSettled ? "No visible comments yet" : "Checking for visible comments…");
@@ -1241,16 +1407,22 @@ final class Reader {
         panel.setBackgroundColor(paper);
         commentStatus = text("Looking for comments…", 15, muted, Typeface.DEFAULT);
         commentStatus.setPadding(dp(16), dp(16), dp(16), dp(16));
-        panel.addView(commentStatus);
+        LinearLayout sort = bar();
+        sort.addView(commentStatus,new LinearLayout.LayoutParams(0,-2,1));
+        Button order = button(newestComments ? "Newest" : "Site order", () -> {});
+        order.setOnClickListener(v -> {
+            newestComments = !newestComments;
+            order.setText(newestComments ? "Newest" : "Site order");
+            updateComments();
+        });
+        sort.addView(order);
+        panel.addView(sort);
         ListView comments = new ListView(app);
         comments.setId(android.R.id.list);
         comments.setItemsCanFocus(true);
         commentAdapter = new BaseAdapter() {
-            public int getCount() {
-                JSONArray rows = page == null ? null : page.optJSONArray("comments");
-                return rows == null ? 0 : rows.length();
-            }
-            public JSONObject getItem(int i) { return page.optJSONArray("comments").optJSONObject(i); }
+            public int getCount() { return orderedComments.size(); }
+            public JSONObject getItem(int i) { return orderedComments.get(i); }
             public long getItemId(int i) { return i; }
             public View getView(int i, View recycled, ViewGroup parent) {
                 JSONObject row = getItem(i);
@@ -1258,6 +1430,7 @@ final class Reader {
                 box.removeAllViews();
                 box.setPadding(dp(16 + row.optInt("depth") * 12), dp(12), dp(16), dp(12));
                 box.addView(identity(row));
+                if (!row.optString("parent").isEmpty()) box.addView(text("Reply to " + row.optString("parent"),13,muted,Typeface.DEFAULT));
                 TextView body = text(row.optString("text"), Math.max(16, size - 2), ink, Typeface.DEFAULT);
                 body.setPadding(0, dp(5), 0, 0);
                 body.setLineSpacing(0, LEADING[spacing]);
@@ -1537,10 +1710,33 @@ final class Reader {
             }).setNegativeButton("Cancel", null).show();
     }
 
+    private void rowMenu(JSONObject row) {
+        String link = Shelf.item(row).link;
+        String[] options = {"Copy link", "Share link", "Open original", "Reactions, restacks and replies on Substack",
+            "Share privately or manage on Substack"};
+        contents = readerDialog().setTitle("Post options").setItems(options, (d,i) -> {
+            if (page == null) return;
+            if (i == 0) copyLink(link);
+            else if (i == 1) shareUrl(link);
+            else if (link.startsWith("https://substack.com/")) app.site(row.optString("target"));
+            else app.link(link);
+        }).show();
+    }
+
+    private void copyLink(String link) {
+        app.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(
+            android.content.ClipData.newPlainText("Substack",link));
+        Toast.makeText(app,"Link copied",Toast.LENGTH_SHORT).show();
+    }
+
     private void share(String route) {
         if (page == null || !route.equals(destination) || !MainActivity.isDetail(route)) return;
+        shareUrl("https://substack.com" + route);
+    }
+
+    private void shareUrl(String link) {
         android.content.Intent send = new android.content.Intent(android.content.Intent.ACTION_SEND)
-            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "https://substack.com" + route);
+            .setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, link);
         app.startActivity(android.content.Intent.createChooser(send, "Share link"));
     }
 
@@ -1571,6 +1767,7 @@ final class Reader {
                 });
             }
             add.accept("Share link", () -> share(route));
+            add.accept("Copy link", () -> copyLink("https://substack.com" + route));
             add.accept(note ? "Reply, like or restack" : "Save or react on Substack", () -> {
                 if (page != null && route.equals(destination)) app.site(null);
             });
@@ -1578,6 +1775,15 @@ final class Reader {
         if (app.shelf != null) add.accept("Saved on this phone", () -> {
             if (app.shelf != null) app.shelf.browse();
         });
+        if (MainActivity.isProfile(destination)) {
+            add.accept("Share profile",() -> shareUrl("https://substack.com/" + destination.split("/")[1]));
+            add.accept("Followers, messages & profile options",() -> app.site(null));
+        }
+        if (destination.startsWith("/inbox")) {
+            add.accept("Manage subscriptions", () -> app.site("/settings"));
+            add.accept("Read or archive on Substack", () -> app.site(null));
+        }
+        if (pendingHome != null) add.accept("Show new items",this::refreshFilter);
         if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
@@ -1594,6 +1800,9 @@ final class Reader {
             String route = PATHS[i];
             add.accept(SECTIONS[i], () -> openSection(route));
         }
+        add.accept("Phone alerts", this::alerts);
+        add.accept("About this app", this::about);
+        if (app.shelf != null) add.accept("Sign out on Substack", () -> app.site("/", "Open your profile menu and choose Sign out"));
         add.accept("Moksha Settings", () -> MokshaSettings.show(app));
         LinearLayout choices = column();
         choices.setBackgroundColor(paper);
@@ -1624,6 +1833,37 @@ final class Reader {
         contents = readerDialog().setView(sheet).show();
         contents.getWindow().setGravity(Gravity.BOTTOM);
         contents.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 3 / 4);
+    }
+
+    private void alerts() {
+        android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.getPackageName());
+        try { app.startActivity(intent); }
+        catch (android.content.ActivityNotFoundException missing) {
+            Toast.makeText(app,"Open Android notification settings for Substack", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void about() {
+        String version = "";
+        try { version = app.getPackageManager().getPackageInfo(app.getPackageName(),0).versionName; }
+        catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+        contents = readerDialog().setTitle("Substack · " + (version == null || version.isBlank() ? "Development build" : version))
+            .setMessage("Read and draft on this device. Substack handles your account, payments and publishing. Browser profiles have separate sign-ins. Uninstalling removes local saves and drafts.")
+            .setPositiveButton("Close",null).setNeutralButton("Terms",(d,i) -> app.site("/tos"))
+            .setNegativeButton("Check site",(d,i) -> app.reload()).show();
+    }
+
+    void firstUse(String owner) {
+        String key = "welcome-" + owner;
+        if (prefs.getBoolean(key,false) || contents != null && contents.isShowing()) return;
+        prefs.edit().putBoolean(key,true).apply();
+        contents = readerDialog().setTitle("Make Substack yours")
+            .setItems(new String[]{"Choose interests on Substack", "Discover publications", "Phone alerts"}, (d,i) -> {
+                if (i == 0) app.site("/settings","Choose Interests in your content preferences");
+                else if (i == 1) app.navigate("/explore");
+                else alerts();
+            }).setNegativeButton("Skip",null).show();
     }
 
     private void appearance() {
@@ -1687,6 +1927,12 @@ final class Reader {
         java.util.function.IntConsumer submit = index -> {
             String value = query.getText().toString().trim();
             if (value.isEmpty()) { query.setError("Enter a search"); return; }
+            if (value.equals(".") || value.equals("..") || value.length() > 180) { query.setError("Try a shorter search"); return; }
+            if (page != null) {
+                recent.remove(value);
+                recent.addFirst(value);
+                if (recent.size() > 8) recent.removeLast();
+            }
             contents.dismiss();
             app.navigate("/search/" + Uri.encode(value) + suffix[index]);
         };
@@ -1706,6 +1952,16 @@ final class Reader {
             tab.setCompoundDrawablePadding(dp(16));
             body.addView(tab,-1,-2);
         }
+        if (page != null && !recent.isEmpty()) {
+            body.addView(button("Clear recent searches", () -> { recent.clear(); contents.dismiss(); search(); }));
+            for (String value : recent) {
+                LinearLayout line = bar();
+                line.addView(button(value, () -> { query.setText(value); submit.accept(0); }),new LinearLayout.LayoutParams(0,-2,1));
+                line.addView(button("Remove", () -> { recent.remove(value); body.removeView(line); }));
+                body.addView(line);
+            }
+        }
+        body.addView(button("Explore topics", () -> { contents.dismiss(); app.navigate("/explore"); }));
         ScrollView scroll = new ScrollView(app);
         scroll.setFillViewport(true);
         scroll.addView(body);

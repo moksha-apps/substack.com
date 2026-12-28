@@ -89,7 +89,10 @@ function articleRows(body: Element, rows: object[]) {
   for (const block of body.children) {
     if (block.matches('script,style,[hidden]')) continue;
     if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
-        block.querySelector('.paywall,.paywall-jump,[data-testid="paywall"]')) break;
+        block.querySelector('.paywall,.paywall-jump,[data-testid="paywall"]')) {
+      rows.push({kind:'embed', text:'Check access on Substack'});
+      break;
+    }
     if (block.matches('hr')) {
       rows.push({ kind: 'hr' });
       continue;
@@ -136,15 +139,20 @@ function byline(card: Element, path: string): Partial<ReturnType<typeof identity
   return link ? identity(link, card) : {};
 }
 
+function timestamp(card: Element) {
+  const times = card.querySelectorAll<HTMLTimeElement>('time[datetime]');
+  if (times.length !== 1 || !times[0].getClientRects().length) return {};
+  const stamp = Date.parse(times[0].dateTime);
+  return {when: times[0].innerText.trim().slice(0, 22), stamp: Number.isFinite(stamp) ? stamp : 0};
+}
+
 function identity(link: HTMLAnchorElement, card: Element) {
   const author = link.textContent!.trim().slice(0, 150);
   const image = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]'))
     .find(a => a.origin === link.origin && a.pathname === link.pathname && a.querySelector('img'))?.querySelector('img');
   const source = image?.currentSrc || image?.src || '';
   const avatar = /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? source : '';
-  const times = card.querySelectorAll<HTMLElement>('time[datetime]');
-  const when = times.length === 1 && times[0].getClientRects().length ? times[0].innerText.trim().slice(0,22) : '';
-  return {author, profile: link.pathname, avatar, when};
+  return {author, profile: link.pathname, avatar, ...timestamp(card)};
 }
 
 function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {
@@ -247,7 +255,9 @@ function readComments(doc: Document) {
     let depth = 0;
     for (let parent = item.parentElement?.closest('.comment'); parent && depth < 3; parent = parent.parentElement?.closest('.comment')) depth++;
     const excerpt = text.length > 1200 ? text.slice(0, 1200) + '…' : text;
-    rows.push({ id: anchor.id, author, text: excerpt, depth });
+    const parent = item.parentElement?.closest('.comment')?.querySelector(':scope > .comment-content .comment-author-name');
+    rows.push({ id: anchor.id, author, text: excerpt, depth, ...timestamp(content),
+      parent: depth === 3 ? parent?.textContent?.trim().slice(0,100) : undefined });
     remaining -= excerpt.length;
     if (rows.length >= 40 || remaining <= 0) break;
   }
@@ -310,7 +320,7 @@ function extract(doc: Document, profile: string, visible: number) {
       const seen = new Set<string>();
       const activity = path === '/activity';
       for (const node of main.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        if (data.rows.length >= visible) break;
+        if (data.rows.length >= limit) break;
         if (!node.getClientRects().length || node.closest('nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) continue;
         if (node.origin !== 'https://substack.com' || node.username || node.password || node.search || node.hash) continue;
         const target = node.pathname;
@@ -323,10 +333,18 @@ function extract(doc: Document, profile: string, visible: number) {
         const key = activity ? target + '\n' + node.innerText : target;
         if (seen.has(key)) continue;
         seen.add(key);
-        data.rows.push({kind: 'accountLink', title, target});
+        const unread = node.matches('[data-unread="true"]') || !!node.querySelector('[aria-label="Unread"]');
+        const category = activity ? (/\brestacked\b/i.test(title) ? 'Restacks' : /\b(?:replied|mentioned)\b/i.test(title) ? 'Replies'
+          : /\bliked\b/i.test(title) ? 'Likes' : /\bfollowed\b/i.test(title) ? 'Followers' : '')
+          : node.dataset.chatType === 'direct' ? 'Direct' : node.dataset.chatType === 'subscriber' ? 'Subscriber' : '';
+        data.rows.push({kind: 'accountLink', title, target, category, unread, ...timestamp(node)});
       }
       if (!data.rows.length && activity && /you don[’']t have any activity yet/i.test((main as HTMLElement).innerText))
         data.empty = 'No activity yet';
+    }
+    if (data.rows.length > visible) {
+      data.rows.length = visible;
+      data.more = visible < 120;
     }
     data.overflow = true;
     return JSON.stringify(data);
@@ -399,7 +417,9 @@ function extract(doc: Document, profile: string, visible: number) {
         if (data.rows.length >= limit) break;
       }
     }
-    for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
+    const column = doc.querySelector('.reader2-page-body') ?? main ?? doc;
+    for (const link of column.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
+      if (link.closest('aside,nav,[hidden],[aria-hidden=true]')) continue;
       const id = link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
       if (!id || link.origin !== 'https://substack.com' || seen.has(id)) continue;
       let card: HTMLElement = link;
@@ -413,7 +433,7 @@ function extract(doc: Document, profile: string, visible: number) {
       seen.add(id);
       const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
       data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500),
-        ...artwork(card), target: '/home/post/p-' + id});
+        ...postIdentity(card), ...timestamp(card), ...artwork(card), target: '/home/post/p-' + id});
       if (data.rows.length >= limit) break;
     }
     if (path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts')) {
@@ -427,7 +447,7 @@ function extract(doc: Document, profile: string, visible: number) {
         if (!text || seen.has(key) || url.length > 2048) continue;
         seen.add(key);
         data.rows.push({kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
-          text: text.slice(0, 500), ...artwork(card), target: target || url});
+          text: text.slice(0, 500), ...timestamp(card), ...artwork(card), target: target || url});
       }
     }
     if (!data.rows.length) {
@@ -442,6 +462,15 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   } else if (person || path === '/' || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
+    if (path === '/explore' && main) {
+      for (const link of main.querySelectorAll<HTMLAnchorElement>('a[href^="/discover/"],a[href^="/leaderboard/"],a[href^="/explore/"]')) {
+        const title = link.innerText.trim().slice(0,100);
+        if (!title || link.origin !== doc.location.origin || seen.has(link.pathname) || !link.getClientRects().length) continue;
+        seen.add(link.pathname);
+        data.rows.push({kind:'directory', category:'topic', title, target:link.origin + link.pathname});
+        if (data.rows.length >= limit) break;
+      }
+    }
     for (const item of (person && main ? main : doc).querySelectorAll<HTMLElement>('[data-entity-key]')) {
       const key = item.dataset.entityKey || '';
       if (!/^[cp]-\d+$/.test(key) || seen.has(key)) continue;
@@ -453,13 +482,16 @@ function extract(doc: Document, profile: string, visible: number) {
       if (!target) continue;
       const attribution = post ? postIdentity(item) : byline(item, target);
       const author = attribution.author;
-      const preview = item.querySelector<HTMLElement>('a[href*="/p/"]');
+      const preview = item.querySelector<HTMLAnchorElement>('a[href*="/p/"]');
       const card = post ? (preview?.textContent?.trim() ? preview : item) : item.querySelector<HTMLElement>('.FeedProseMirror') || item;
       const lines = (card.innerText || card.textContent || '').split('\n').map(s => s.trim())
         .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s)) || [];
       const image = artwork(preview || item);
       if (!lines.length && image.src) lines.push(image.alt || 'View image');
-      if (lines.length) data.rows.push({...image, kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
+      const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
+        /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
+        ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
+      if (lines.length) data.rows.push({...attached, ...image, kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }

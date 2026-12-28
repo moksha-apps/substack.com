@@ -93,6 +93,8 @@ public final class MainActivity extends ComponentActivity {
         if (target != shelf || !owner.equals(observedScope)) return;
         if (pickedFile != null) { finishPicker(target,owner); return; }
         if (!owner.equals(checkedAtLaunch)) {
+            if (path.equals("/") && draft != null && !draft.editing() && !commentsBusy && articleDraft == null)
+                reader.firstUse(owner);
             checkedAtLaunch = owner;
             if (check && path.equals("/")) {
                 reader.notice("Check website saves?", "Check", () -> requestSaves(owner));
@@ -431,6 +433,7 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             lastOwner = scope.get();
+            if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             session.flushProfile();
             observe(ticket, scope.get());
         }, main);
@@ -1033,7 +1036,7 @@ public final class MainActivity extends ComponentActivity {
         site(target, "Close to return to your reader");
     }
 
-    private void site(String target, String detail) {
+    void site(String target, String detail) {
         if (session == null || website) return;
         invalidate();
         long ticket = generation;

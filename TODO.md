@@ -7,7 +7,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Sign in with an email code.
 - [ ] Sign in with a password.
 - [ ] Sign in with the link in the email.
-- [ ] Set up the first time.
+- [x] ✅ Offer optional interests, discovery and phone alerts after proof.
 - [x] ✅ Open Explore on Substack from the signed-out welcome screen.
 - [ ] Check which pages allow guest access without a prompt.
 - [x] ✅ Keep Moksha Settings available during startup and recovery.
@@ -15,10 +15,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 2. Notes and Home
 
-- [ ] Switch feeds.
-- [ ] See new notes.
+- [ ] ⚠️ Home opens the website selector for Following. Confirm the selected feed when returning.
+- [x] ✅ Announce new rows while scrolled and reveal them on request.
 - [ ] Find people to follow.
-- [ ] Read a note and its replies.
+- [x] ✅ Read a note and its replies.
 - [ ] Sort replies.
 - [ ] Look at a photo and save it.
 - [ ] Watch a video note.
@@ -27,7 +27,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Like a note.
 - [ ] Restack a note.
 - [ ] See who reacted.
-- [ ] Share a note.
+- [x] ✅ Share a note.
 - [ ] Send something as a message.
 - [ ] Save a note as an image.
 - [ ] Use the menu on someone's note.
@@ -38,19 +38,21 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 3. Explore and search
 
-- [ ] Browse by topic.
+- [x] ✅ Open recognized topic links in their original order.
+- [ ] Check topic discovery against the current Explore markup.
 - [ ] Browse the lists.
-- [ ] Search Substack.
-- [ ] Filter post results.
-- [ ] Clear recent searches.
+- [x] ✅ Search Substack.
+- [x] ✅ Search loaded posts and sort dated results. Filter Top to show Notes.
+- [ ] Verify filters on a second page and restore separate Notes position.
+- [x] ✅ Clear recent searches.
 
 ## 4. Subscription inbox
 
-- [ ] Read what's new.
+- [x] ✅ Read what's new.
 - [ ] Act on one post.
-- [ ] Change what the inbox shows.
+- [x] ✅ Change what the inbox shows.
 - [ ] Mark everything as read.
-- [ ] Search the inbox.
+- [x] ✅ Search the inbox.
 - [ ] Look after your subscriptions.
 
 ## 5. Publications and reading
@@ -63,24 +65,24 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Manage a subscription.
 - [ ] Unsubscribe.
 - [ ] Use a publication's options.
-- [ ] Read an article.
+- [x] ✅ Read an article.
 - [ ] Listen to an article.
-- [ ] Change how text looks.
-- [ ] Move around inside a post.
+- [x] ✅ Change how text looks.
+- [x] ✅ Move around inside a post.
 - [ ] Keep a post offline.
-- [ ] Open the original page or copy the link.
+- [x] ✅ Open the original page or copy the link.
 - [ ] Quote from a post.
 - [ ] Follow a link and keep the post.
 - [ ] Like, restack and share a post.
 - [ ] See who reacted to a post.
-- [ ] Read and sort comments.
+- [x] ✅ Read and sort comments.
 - [ ] Write a comment.
 - [ ] Act on a comment.
 
 ## 6. Podcasts
 
-- [ ] Find a podcast.
-- [ ] Order a show's episodes.
+- [x] ✅ Find a podcast.
+- [x] ✅ Order a show's episodes.
 - [ ] Play an episode.
 - [ ] Change the speed.
 - [ ] Set a sleep timer.
@@ -120,14 +122,17 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Delete your own message.
 - [ ] Manage a conversation.
 - [ ] Answer a message request.
-- [ ] Search chats.
+- [x] ✅ Search loaded chat titles.
+- [ ] Verify Direct and Subscriber metadata on a populated list.
 - [ ] Take part in a subscriber chat.
 - [ ] Set alerts for a subscriber chat, or leave it.
 
 ## 9. Activity
 
-- [ ] Catch up on activity.
-- [ ] Turn phone alerts back on.
+- [x] ✅ Filter loaded notifications by action and open the original after consent.
+- [ ] Verify populated tabs, unread markers and grouped likes.
+- [x] ✅ Open Android notification settings.
+- [ ] Verify delivery of an alert.
 
 ## 10. Writing and publishing
 
@@ -147,9 +152,9 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 ## 11. People
 
 - [ ] Edit your profile.
-- [ ] Share a profile.
+- [x] ✅ Share a profile.
 - [ ] Use your profile's options.
-- [ ] Search your own posts.
+- [x] ✅ Search your own posts.
 - [ ] See followers and following.
 - [ ] Follow, unfollow or message someone.
 - [ ] Use someone's profile options, or search their posts.
@@ -157,7 +162,7 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 ## 12. Settings
 
-- [ ] Find a setting.
+- [x] ✅ Find a setting.
 - [ ] Change how you get in, or delete the account.
 - [ ] Set quiet hours.
 - [ ] Free up space.
