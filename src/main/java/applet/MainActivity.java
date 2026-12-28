@@ -1081,6 +1081,21 @@ public final class MainActivity extends ComponentActivity {
             android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    void verifiedVisit(String target, String hint) {
+        String owner = observedScope;
+        long ticket = generation;
+        if (owner == null || !current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope,error) -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            site(target,hint);
+        },main);
+    }
+
+    void manageSubscriptions() {
+        verifiedVisit("/settings","Choose Subscriptions, then the publication to review its plan and email settings");
+    }
+
     void createOnSite() {
         site("/", "Choose Create for a Note, article, video or podcast");
     }

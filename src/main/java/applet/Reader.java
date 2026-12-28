@@ -1109,6 +1109,10 @@ final class Reader {
             String label = "Open " + row.optString("category");
             if (row.optBoolean("external")) label += " · separate session";
             box.addView(text(label, 14, accent, Typeface.DEFAULT_BOLD));
+            if ("publication".equals(row.optString("category"))) {
+                Publication pub = Publication.from(row.optString("target"));
+                if (pub != null) box.addView(button("Publication options",() -> publication(pub)));
+            }
             box.setOnClickListener(v -> {
                 String target = row.optString("target");
                 if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
@@ -1954,10 +1958,46 @@ final class Reader {
             }).setNegativeButton("Cancel", null).show();
     }
 
+    private void publication(Publication pub) {
+        if (page == null) return;
+        java.util.List<String> options = new java.util.ArrayList<>();
+        options.add("Publication home");
+        if (pub.hosted) java.util.Collections.addAll(options, "Search archive", "Archive", "About", "Review subscription options");
+        options.add("Share publication");
+        options.add("Manage subscriptions on Substack");
+        contents = readerDialog().setTitle(pub.host + " · separate session")
+            .setItems(options.toArray(new String[0]), (dialog,i) -> {
+                if (page == null) return;
+                switch (options.get(i)) {
+                    case "Search archive" -> {
+                        EditText input = ArticleDraft.draftField(app,"Search this publication",120);
+                        input.setSingleLine();
+                        contents = readerDialog().setTitle("Search " + pub.host).setView(input)
+                            .setMessage("Open the archive in a separate session. The publication receives this search.")
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Search",(d,n) -> {
+                                String url = pub.search(input.getText().toString());
+                                if (url != null && page != null) app.link(url);
+                            }).show();
+                    }
+                    case "Archive" -> app.link(pub.home + "archive");
+                    case "About" -> app.link(pub.home + "about");
+                    case "Review subscription options" -> app.link(pub.home + "subscribe");
+                    case "Share publication" -> shareUrl(pub.home);
+                    case "Manage subscriptions on Substack" -> app.manageSubscriptions();
+                    default -> app.link(pub.home);
+                }
+            }).setNegativeButton("Cancel",null).show();
+    }
+
     private void rowMenu(JSONObject row) {
         String link = Shelf.link(row);
         java.util.List<String> labels = new java.util.ArrayList<>(java.util.Arrays.asList(
             "Copy link","Share link","Open original on Substack"));
+        Publication pub = Publication.from(row.optString("source",row.optString("article")));
+        if (pub == null) pub = Publication.from(row.optString("article"));
+        Publication publication = pub;
+        if (publication != null) labels.add("Publication options");
         if ("note".equals(row.optString("kind"))) labels.add("Save Note excerpt as image");
         if (inbox() && Library.allowed(link)) {
             labels.add(readHere.contains(link) ? "Mark unread here" : "Mark read here");
@@ -1968,6 +2008,7 @@ final class Reader {
             if (page == null) return;
             java.util.Set<String> one = java.util.Collections.singleton(link);
             switch (labels.get(i)) {
+                case "Publication options" -> publication(publication);
                 case "Copy link" -> copyLink(link);
                 case "Share link" -> shareUrl(link);
                 case "Save Note excerpt as image" -> quote(row.optString("text"),row.optString("author") + " · " + link);
@@ -2036,6 +2077,8 @@ final class Reader {
         if (article && page != null) {
             String route = destination;
             if (!note) {
+                Publication pub = Publication.from(page.optString("source"));
+                if (pub != null) add.accept("Publication · " + pub.host,() -> publication(pub));
                 if (!page.optString("offlineText").isBlank() && !page.optBoolean("truncated"))
                     add.accept("Save offline text file",this::offlineFile);
                 add.accept("Jump to section", this::tableOfContents);
@@ -2061,7 +2104,9 @@ final class Reader {
         }
         if (destination.startsWith("/inbox")) {
             if (app.shelf != null) add.accept("Episode queue", () -> { if (app.shelf != null) app.shelf.queue(); });
-            add.accept("Manage subscriptions", () -> app.site("/settings"));
+            if (page != null && MainActivity.isProfile(page.optString("profile")))
+                add.accept("My subscriptions",() -> { if (page != null) app.navigate(page.optString("profile") + "/reads"); });
+            if (page != null) add.accept("Manage subscriptions", app::manageSubscriptions);
             if (inbox() && page != null) add.accept("Mark loaded posts read on phone",this::markLoadedRead);
             add.accept("Read or archive on Substack", () -> app.site(null));
         }

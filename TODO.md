@@ -57,13 +57,14 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Confirm marking the loaded list read on this phone.
 - [ ] Verify bulk read and archive on Substack. Local marks never change the site.
 - [x] ✅ Search the inbox.
-- [ ] Look after your subscriptions.
+- [x] ✅ Open the verified reader’s subscription list and hand plan changes to Substack Settings.
+- [ ] Verify populated subscription controls and current plan details.
 
 ## 5. Publications and reading
 
-- [ ] Browse a publication.
-- [ ] Search inside a publication.
-- [ ] Share a publication or give a subscription.
+- [x] ✅ Open and share a publication by host. Offer archive, search, About and subscription options for hosted publications in a separate session.
+- [ ] Verify hosted archive queries and custom domain options on the website.
+- [ ] Give a subscription.
 - [ ] Subscribe for free.
 - [ ] Go paid.
 - [ ] Manage a subscription.
