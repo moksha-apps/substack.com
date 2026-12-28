@@ -18,6 +18,8 @@ enum ReaderSetting {
         terms = title.toLowerCase(Locale.ROOT) + " " + keywords;
     }
 
+    String terms() { return terms; }
+
     boolean matches(String query) {
         for (String word : query.trim().toLowerCase(Locale.ROOT).split("\\s+")) {
             if (!terms.contains(word)) return false;

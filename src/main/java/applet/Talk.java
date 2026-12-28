@@ -262,6 +262,12 @@ final class Talk {
             : "Kept on this phone. Substack sends it, so you copy it and paste it there.");
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(status);
+        LinearLayout tools = kit.row();
+        tools.addView(kit.icon("smile", "Add an emoji", kit.p.ink, () -> Emoji.pick(reader, face -> {
+            int start = Math.max(0, Math.min(input.getSelectionStart(), input.getSelectionEnd()));
+            input.getText().replace(start, Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd())), face);
+        })));
+        panel.addView(tools);
         Panel[] shown = new Panel[1];
         TextView review = kit.button(chat ? "Copy and open chat" : "Copy and reply", null, Kit.Look.FILLED, true, () -> {
             JSONObject live = selected(id);

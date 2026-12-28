@@ -741,11 +741,15 @@ final class Saved {
 
     // Search
 
-    private void find(String where) {
+    private void find(String where) { find(where, ""); }
+
+    void find(String where, String start) {
         Kit kit = kit();
         String[] in = {where};
         EditText field = reader.field("Search text, people and notes", 160);
         field.setSingleLine();
+        field.setText(start);
+        field.setSelection(field.length());
         field.setPadding(0, kit.dp(10), 0, kit.dp(10));
         LinearLayout bar = kit.row();
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -826,7 +830,7 @@ final class Saved {
 
     // Settings, files and Substack's own list
 
-    private void settings() {
+    void settings() {
         open("Saved settings", page -> {
             Kit kit = kit();
             fill(page.top, kit.header("Saved settings", () -> page.panel.cancel()));

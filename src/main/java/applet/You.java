@@ -22,6 +22,15 @@ final class You {
         this.app = app;
     }
 
+    private void signOut() {
+        boolean[] erase = {false};
+        reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Sign out of Substack?")
+            .setMessage("Drafts on this phone and your saved posts can stay for next time. Substack's page opens to finish.")
+            .line(reader.kit.toggle(null, "Also remove saved posts, drafts and downloads", null, false, on -> erase[0] = on))
+            .setPositiveButton("Sign out", (d, i) -> leave(() -> app.signOut(erase[0])))
+            .setNegativeButton("Stay", null).show();
+    }
+
     private Panel page(String title, View content, View... actions) {
         Panel[] shown = new Panel[1];
         Kit kit = reader.kit;
@@ -62,7 +71,7 @@ final class You {
         box.addView(kit.hairline());
         if (app.shelf != null) {
             box.addView(kit.line("bookmark", "Saved and categories", null, kit.count(app.shelf.size()), app.shelf::browse));
-            box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.chevron(), () -> leave(() -> app.showDrafts(0))));
+            if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(Drafts.count(app, app.owner())), () -> leave(() -> app.showDrafts(0))));
             box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), reader::downloads));
             box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), app.shelf::queue));
         }
@@ -73,108 +82,15 @@ final class You {
         box.addView(kit.line("swap", "Switch to account " + other, "Each account has its own sign-in", kit.chevron(), () -> leave(() -> app.switchAccount(other))));
         box.addView(kit.line("help", "Help from Substack", null, kit.chevron(), () -> leave(() -> app.link("https://support.substack.com/"))));
         if (app.owner() != null) box.addView(kit.line(kit.glyph("logout", kit.p.red, 21), "Sign out",
-            "Saved posts and drafts stay on this phone", null, kit.p.red,
-            () -> leave(() -> app.site("/", "Open your profile menu and choose Sign out"))));
+            null, null, kit.p.red, this::signOut));
         TextView gear = MokshaSettings.gear(app);
         gear.setTextColor(kit.p.ink);
         page("You", box, gear);
     }
 
-    // Settings
+    void settings() { new Settings(reader, app).open(); }
 
-    void settings() {
-        Kit kit = reader.kit;
-        LinearLayout box = kit.column();
-        EditText find = reader.field("Find a setting", 80);
-        find.setSingleLine();
-        kit.box(find);
-        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
-        at.setMargins(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(4));
-        box.addView(find, at);
-        LinearLayout results = kit.column();
-        box.addView(results);
-        Runnable fill = () -> {
-            results.removeAllViews();
-            String words = find.getText().toString();
-            for (ReaderSetting option : ReaderSetting.values()) {
-                if (!option.matches(words)) continue;
-                if (option == ReaderSetting.SITE && words.isBlank()) { site(results); continue; }
-                if (option == ReaderSetting.READING && words.isBlank()) results.addView(heading("On this phone"));
-                results.addView(line(option));
-            }
-            if (results.getChildCount() == 0) results.addView(kit.empty(false, "No setting like that", "Try another word."));
-        };
-        fill.run();
-        find.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) { }
-            public void afterTextChanged(android.text.Editable s) { fill.run(); }
-        });
-        page("Settings", box);
-    }
-
-    private View line(ReaderSetting option) {
-        Kit kit = reader.kit;
-        return switch (option) {
-            case READING -> kit.line("text", "Reading", "Text, spacing, width and theme", kit.chevron(), reader.menus::text);
-            case ALERTS -> kit.line("bell", "Alerts on this phone", "Android's settings for this applet", kit.chevron(), this::alerts);
-            case STORAGE -> kit.line("data", "Storage", Formatter.formatFileSize(app, reader.artwork.cachedBytes()) + " of pictures in memory", kit.chevron(), this::storage);
-            case BROWSER -> kit.line("shield", "Moksha Settings", "Browser and diagnostics", kit.chevron(), () -> MokshaSettings.show(app));
-            case ABOUT -> kit.line("info", "About", null, kit.chevron(), this::about);
-            case SITE -> kit.line("globe", "All settings on Substack", null, kit.chevron(), () -> leave(() -> app.navigate("/settings")));
-        };
-    }
-
-    /** Settings that Substack keeps. Each opens its page at the right place. */
-    private void site(LinearLayout box) {
-        box.addView(heading("Kept by Substack"));
-        String[][] pages = {
-            {"mail", "Email and quiet hours", "Choose Notifications"}, {"spark", "Interests", "Choose Interests in your content preferences"},
-            {"eye", "Content", "Choose Content to change what is shown"}, {"belloff", "Muted and blocked", "Choose Privacy, then Muted or Blocked"},
-            {"lock", "Privacy", "Choose Privacy"}, {"card", "Subscriptions and payments", "Choose Subscriptions"},
-            {"at", "Email address and handle", "Choose Account"}, {"link", "Connected apps", "Choose Connected apps. Private podcast links work like a password."}};
-        for (String[] item : pages) box.addView(reader.kit.line(item[0], item[1], null, reader.kit.chevron(),
-            () -> leave(() -> app.verifiedVisit("/settings", item[2]))));
-        box.addView(line(ReaderSetting.SITE));
-    }
-
-    void alerts() {
-        Intent intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.getPackageName());
-        try { app.startActivity(intent); }
-        catch (android.content.ActivityNotFoundException missing) { reader.notice("Open Android's notification settings for Substack"); }
-    }
-
-    private void storage() {
-        String size = Formatter.formatFileSize(app, reader.artwork.cachedBytes());
-        Panel.Builder ask = reader.readerDialog();
-        if (reader.artwork.cachedBytes() == 0) ask.setTitle("Nothing to clear")
-            .setMessage("Pictures are kept in memory only while you read.").setNegativeButton("Close", null);
-        else ask.setTitle("Clear " + size + "?").setMessage("Saved posts, drafts and files you kept stay. Pictures load again as you read.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Clear", (d, i) -> { reader.artwork.trimCache(); reader.notice("Cleared " + size); });
-        ask.show();
-    }
-
-    private void about() {
-        String version = "";
-        try { version = app.getPackageManager().getPackageInfo(app.getPackageName(), 0).versionName; }
-        catch (android.content.pm.PackageManager.NameNotFoundException ignored) { }
-        Kit kit = reader.kit;
-        LinearLayout box = kit.column();
-        TextView words = kit.body("Read and draft on this phone. Substack handles your account, payments and publishing. Uninstalling removes saved posts and drafts.");
-        words.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), kit.dp(16));
-        box.addView(words);
-        box.addView(kit.line("info", "Version", version == null || version.isBlank() ? "Development build" : version, null, null));
-        box.addView(kit.line("refresh", "Check this page", "See whether the reader still understands it", kit.chevron(), this::check));
-        box.addView(kit.line("text", "Terms", null, kit.chevron(), () -> leave(() -> app.site("/tos"))));
-        page("About", box);
-    }
-
-    private void check() {
-        Panel check = reader.readerDialog().setTitle("Check this page").setMessage("Checking…")
-            .setNegativeButton("Done", null).setPositiveButton("Open Substack", (d, i) -> leave(() -> app.site(null))).show();
-        app.checkSite(message -> { if (check.isShowing()) check.setMessage(message); });
-    }
+    void alerts() { Settings.phoneAlerts(reader, app); }
 
     void firstUse(String owner) {
         String key = "welcome-" + owner;
@@ -278,7 +194,7 @@ final class You {
     private void tapFollow() {
         boolean on = !following();
         if (!on) {
-            reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed.")
+            reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, followKey, false)).show();
         } else if (reader.change(Changes.Kind.FOLLOW, followKey, true)) {
             Motion.commit(follow);

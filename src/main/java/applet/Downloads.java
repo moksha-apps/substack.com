@@ -33,6 +33,7 @@ final class Downloads {
         Job(String id, JSONObject row) { this.id = id; this.row = row; }
     }
 
+    final String owner;
     private final Reader reader;
     private final SharedPreferences index;
     private final File folder;
@@ -46,6 +47,7 @@ final class Downloads {
 
     Downloads(Reader reader, String owner) {
         this.reader = reader;
+        this.owner = owner;
         index = reader.app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE);
         folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
         for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {

@@ -34,7 +34,7 @@ final class Shelf {
         this.owner = owner;
         this.worker = worker;
         pages = new Saved(this);
-        downloads = new Downloads(reader, owner);
+        downloads = app.downloads(owner);
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "shelf-" + owner));
         worker.execute(() -> {
             try {
@@ -61,7 +61,7 @@ final class Shelf {
         closed = true;
         handler.removeCallbacksAndMessages(null);
         pages.close();
-        downloads.close();
+        downloads.watcher = null;
         book = null;
     }
 
@@ -200,7 +200,8 @@ final class Shelf {
 
     void queue() { if (ready()) pages.queue(); }
     void browse() { if (ready()) pages.home(); }
-    /** Opens the list a saved post was opened from, when Back leaves that post. */
+    void settings() { if (ready()) pages.settings(); }
+    void search(String words) { if (ready()) pages.find(null, words); }
     /** The saved list again, after Back from a post that was opened there. */
     void reopen(String tag) { pages.reopen(tag); }
 

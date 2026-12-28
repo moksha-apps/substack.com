@@ -74,7 +74,10 @@ public final class MainActivity extends ComponentActivity {
         });
 
     void pickLibrary(String owner, String type, boolean notes) {
-        if (!current(generation) || !owner.equals(observedScope)) return;
+        if (!current(generation) || !owner.equals(observedScope)) {
+            reader.notice("Files need your account. Sign in or reconnect first.");
+            return;
+        }
         pickerOwner = owner;
         pickerType = type;
         includeNotes = notes;
@@ -311,7 +314,10 @@ public final class MainActivity extends ComponentActivity {
         if (signal instanceof SessionSignal.Website site) {
             website = site.getVisible();
             if (restorePrompt != null) restorePrompt.dismiss();
-            if (website) exposedMedia = true;
+            if (website) {
+                exposedMedia = true;
+                forgetKeeper();
+            }
             visit = null;
             invalidate();
             if (!website) reload();
@@ -502,7 +508,7 @@ public final class MainActivity extends ComponentActivity {
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
             if (error != null || !ok) fail(ticket);
-            else prove(ticket, SystemClock.elapsedRealtime() + 14000);
+            else prove(ticket, SystemClock.elapsedRealtime() + (leaving().isEmpty() ? 14000 : 8000));
         }, main);
     }
 
@@ -523,13 +529,15 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
                 if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-                else if (path.equals("/") && lastOwner == null && !offline()) {
+                else if (error == null && !offline() && !leaving().isEmpty()) signedOut();
+                else if (!openKept() && path.equals("/") && lastOwner == null && !offline()) {
                     if (!reader.showingWelcome()) reader.welcome();
                 }
                 else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
                     : "Sign in again or check the original page", true);
                 return;
             }
+            stayed(scope.get());
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
                 pickerOwner = copyOwner = null;
                 pickedImage = null;
@@ -632,6 +640,8 @@ public final class MainActivity extends ComponentActivity {
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
+                            if (shelf != null) shelf.close();
+                            remember(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             changes = new Changes(this, owner, session, main, worker,
                                 () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
@@ -780,6 +790,16 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private LocalAudio local;
+    private Downloads episodeFiles;
+
+    /** One set of downloads for each account. A download carries on while the pages behind it change. */
+    Downloads downloads(String owner) {
+        if (episodeFiles == null || !episodeFiles.owner.equals(owner)) {
+            if (episodeFiles != null) episodeFiles.close();
+            episodeFiles = new Downloads(reader, owner);
+        }
+        return episodeFiles;
+    }
 
     /** Plays a downloaded episode from the phone. It needs no page, so reading elsewhere doesn't stop it. */
     void playDownload(JSONObject row) {
@@ -1373,6 +1393,77 @@ public final class MainActivity extends ComponentActivity {
         },main);
     }
 
+    // Signing out, and what stays readable without an account
+
+    private SharedPreferences prefs() { return getSharedPreferences("reader", MODE_PRIVATE); }
+
+    /** The account last proved in this slot. It is forgotten as soon as the website is shown, where another could sign in. */
+    private void remember(String owner) { prefs().edit().putString("keeper-" + slot, owner).apply(); }
+
+    private void forgetKeeper() { if (leaving().isEmpty()) prefs().edit().remove("keeper-" + slot).apply(); }
+
+    /** Opens saved posts and downloads of the remembered account when Substack can't answer. */
+    private boolean openKept() {
+        String owner = prefs().getString("keeper-" + slot, "");
+        if (shelf == null && !owner.isEmpty() && observedScope == null) {
+            reader.verifyOwner(owner);
+            shelf = new Shelf(this, reader, owner, worker);
+        }
+        return shelf != null;
+    }
+
+    /** The account that asked to sign out, with what to do about its files. Empty when nobody did. */
+    private String leaving() { return prefs().getString("leaving-" + slot, ""); }
+
+    void signOut(boolean erase) {
+        if (observedScope == null) return;
+        prefs().edit().putString("leaving-" + slot, observedScope + (erase ? "|erase" : "")).apply();
+        verifiedVisit("/", "Open your profile menu and choose Sign out");
+    }
+
+    /** The website still has an account, so the one that asked to leave either stayed or was replaced. */
+    private void stayed(String owner) {
+        String[] left = leaving().split("[|]");
+        if (left[0].isEmpty()) return;
+        prefs().edit().remove("leaving-" + slot).apply();
+        if (left[0].equals(owner)) reader.notice(left.length > 1 ? "You're still signed in. Nothing was removed." : "You're still signed in");
+        else if (left.length > 1) erase(left[0]);
+    }
+
+    private void signedOut() {
+        String[] left = leaving().split("[|]");
+        boolean erase = left.length > 1;
+        prefs().edit().remove("leaving-" + slot).apply();
+        history.clear();
+        path = "/";
+        lastOwner = null;
+        reader.wipe();
+        if (erase) erase(left[0]);
+        else openKept();
+        reader.signedOut(erase);
+    }
+
+    /** Removes everything this account kept on the phone. Queued after any write that is still waiting. */
+    private void erase(String owner) {
+        prefs().edit().remove("keeper-" + slot).remove("welcome-" + owner).remove("ask-" + owner).apply();
+        if (episodeFiles != null && episodeFiles.owner.equals(owner)) {
+            episodeFiles.close();
+            episodeFiles = null;
+        }
+        reader.verifyOwner("nobody");
+        worker.execute(() -> {
+            new android.util.AtomicFile(new java.io.File(getNoBackupFilesDir(), "shelf-" + owner)).delete();
+            java.io.File folder = new java.io.File(getNoBackupFilesDir(), "episodes-" + owner);
+            java.io.File[] files = folder.listFiles();
+            if (files != null) for (java.io.File file : files) file.delete();
+            folder.delete();
+            for (String store : new String[]{"downloads-", "article-", "note-", "replies-", "comments-", "changes-", "reading-marks-", "editor-interruption-"})
+                getSharedPreferences(store + owner, MODE_PRIVATE).edit().clear().commit();
+        });
+    }
+
+    long savedBytes() { return shelf == null ? 0 : new java.io.File(getNoBackupFilesDir(), "shelf-" + shelf.owner).length(); }
+
     void manageSubscriptions() {
         verifiedVisit("/settings","Choose Subscriptions, then the publication to review its plan and email settings");
     }
@@ -1446,6 +1537,7 @@ public final class MainActivity extends ComponentActivity {
 
     void site(String target, String detail) {
         if (session == null || website) return;
+        forgetKeeper();
         invalidate();
         long ticket = generation;
         reader.message("Opening Substack…", false);
@@ -1464,6 +1556,7 @@ public final class MainActivity extends ComponentActivity {
 
     void switchAccount(int slot) {
         invalidate();
+        if (episodeFiles != null) episodeFiles.close();
         switching = true;
         int previous = this.slot;
         CompletableFuture.supplyAsync(() -> {
@@ -1483,6 +1576,7 @@ public final class MainActivity extends ComponentActivity {
         if (!current(ticket)) return;
         rememberEditor();
         invalidate();
+        if (offline()) openKept();
         reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
     }
 
@@ -1499,6 +1593,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void close() {
         invalidate();
+        if (episodeFiles != null) episodeFiles.close();
         try { if (signals != null) signals.close(); } catch (IOException ignored) { }
         signals = null;
         if (session != null) session.close();

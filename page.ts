@@ -685,7 +685,11 @@ function extract(doc: Document, profile: string, visible: number) {
   if (pathname.startsWith('/search/') && filter && !directory && filter !== 'all_posts')
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
-  const path = posts || directory ? pathname + '?searching=' + filter : pathname;
+  // Found posts can be narrowed by who wrote them and when. Other values are Substack's defaults.
+  const query = new URLSearchParams(doc.location.search);
+  const narrowed = posts ? (query.get('filter') === 'subscribed' ? '&filter=subscribed' : '')
+    + (/^(day|week|month|year)$/.test(query.get('dateRange') ?? '') ? '&dateRange=' + query.get('dateRange') : '') : '';
+  const path = posts || directory ? pathname + '?searching=' + filter + narrowed : pathname;
   const activityBadge = !!doc.querySelector('a[href="/activity"][data-unread="true"],a[href="/activity"] [aria-label="Unread"]');
   const data = { path, activityBadge, source: '', offlineText: '', rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);

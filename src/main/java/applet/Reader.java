@@ -735,10 +735,15 @@ final class Reader {
             if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
         });
         TextView site = kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.site(null));
+        noteHealth(status);
         String[] words = words(status, offline);
+        boolean account = !verified && !offline && status.toLowerCase(Locale.ROOT).contains("sign");
+        TextView saved = app.shelf == null ? null : kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); });
+        TextView episodes = app.shelf == null || app.shelf.downloads.list().isEmpty() ? null
+            : kit.button("Open Downloads", "download", Kit.Look.OUTLINED, false, this::downloads);
         View[] actions = verified && !words[2].isEmpty() ? blankActions(words[2]) :
-            !verified && !offline && status.toLowerCase(Locale.ROOT).contains("sign") ?
-                new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")), again} : new View[]{again, site};
+            account ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")), saved, site} :
+            offline ? new View[]{again, saved, episodes} : new View[]{again, site};
         LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
         LinearLayout whole = kit.column();
         if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::reload));
@@ -760,7 +765,7 @@ final class Reader {
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
-        if (offline) return new String[]{"You're offline", "Saved posts and drafts still open from You.", ""};
+        if (offline) return new String[]{"You're offline", app.shelf == null ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
@@ -772,6 +777,8 @@ final class Reader {
             if (MainActivity.isProfile(destination)) return new String[]{"Nothing here yet", "Notes, likes and restacks show here.", own() ? "write" : "site"};
             return new String[]{"Nothing here yet", status, "site"};
         }
+        if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
+            return new String[]{"Sign in again", "Your saved posts and drafts are still on this phone.", ""};
         if (article && !confirmed) return new String[]{note ? "This note didn't open" : "This post didn't open", "Substack didn't answer.", ""};
         if (destination.equals("/chat") && !confirmed) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
         if (status.startsWith("Waiting") || status.startsWith("Still") || status.startsWith("Couldn"))
@@ -808,6 +815,32 @@ final class Reader {
         bars.draw();
         stage.show(new WelcomeView(app, warm, paper, kit.p.card, ink, muted, accent,
             () -> app.startVisit("/sign-in"), () -> app.startVisit("/explore")));
+    }
+
+    void signedOut(boolean erased) {
+        clear();
+        destination("/");
+        lastMessage = "Signed out";
+        bars.draw();
+        boolean kept = app.shelf != null;
+        stage.show(kit.scroll(kit.empty(false, "Signed out", erased ? "Saved posts, drafts and downloads were removed from this phone."
+            : kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.",
+            kit.button("Sign in", Kit.Look.FILLED, () -> app.site("/sign-in")),
+            kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null)));
+    }
+
+    /** How each part of the site read the last time it was opened here. */
+    final java.util.Map<String, String> health = new java.util.HashMap<>();
+
+    static String part(String route) {
+        return route.equals("/") ? "Home" : route.startsWith("/inbox/podcasts") ? "Podcasts" : route.startsWith("/inbox") ? "Inbox"
+            : route.startsWith("/chat") ? "Chat" : "";
+    }
+
+    private void noteHealth(String status) {
+        if (app.offline() || status.toLowerCase(Locale.ROOT).contains("sign")) return;
+        health.put(part(destination), confirmed && !status.startsWith("Open") ? "Working" : status.startsWith("Open")
+            ? "Can't be read here now. Original page for now." : "Substack didn't answer last time");
     }
 
     boolean showingWelcome() { return "Welcome".equals(lastMessage) && page == null; }
@@ -860,6 +893,7 @@ final class Reader {
         }
         learnMe(data);
         keep(data);
+        health.put(part(data.optString("path")), "Working");
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (preview) { preview = false; refreshing(false); }

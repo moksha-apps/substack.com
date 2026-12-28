@@ -108,9 +108,15 @@ final class Search {
 
     private void suggest() {
         matches.removeAllViews();
-        if (reader.page == null || query.length() == 0) return;
+        String words = query.getText().toString().trim();
+        if (words.isEmpty()) return;
+        if (reader.app.shelf != null) matches.addView(kit.line("bookmark", "Search your saved posts for “" + words + "”", null, kit.chevron(),
+            () -> { if (reader.app.shelf != null) reader.app.shelf.search(words); }));
+        if (reader.page == null) return;
+        boolean first = true;
         for (String match : reader.recent.suggestions(query.getText().toString(), labels())) {
-            if (matches.getChildCount() == 0) matches.addView(heading("On this page"));
+            if (first) matches.addView(heading("On this page"));
+            first = false;
             TextView fill = kit.button(match, "search", Kit.Look.QUIET, false, () -> { query.setText(match); submit(0); });
             fill.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             matches.addView(fill, -1, -2);
@@ -146,7 +152,9 @@ final class Search {
         LinearLayout head = kit.row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.addView(heading("Recent"), new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(kit.button("Clear", null, Kit.Look.PLAIN, true, () -> { reader.recent.clear(); history(); }));
+        head.addView(kit.button("Clear", null, Kit.Look.PLAIN, true, () -> reader.readerDialog().setTitle("Clear recent searches?")
+            .setMessage("Only the list on this phone is cleared.").setNegativeButton("Cancel", null)
+            .setPositiveButton("Clear", (d, i) -> { reader.recent.clear(); history(); }).show()));
         past.addView(head);
         for (String value : reader.recent.terms())
             past.addView(kit.line("clock", value, null, kit.icon("x", "Remove " + value, kit.p.muted, () -> {

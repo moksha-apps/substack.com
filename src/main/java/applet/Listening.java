@@ -29,7 +29,7 @@ final class Listening {
         LinearLayout box = kit.column();
         Panel[] page = {null};
         page[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header("Downloads", () -> page[0].dismiss())).setView(kit.scroll(box)).create();
-        
+
         String[] shown = {null};
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {

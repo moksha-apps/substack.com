@@ -480,7 +480,7 @@ final class Menus {
         show(sheet("Text").setView(kit.scroll(sheet)));
     }
 
-    private LinearLayout slider(String name, int most, int now, java.util.function.IntConsumer changed) {
+    LinearLayout slider(String name, int most, int now, java.util.function.IntConsumer changed) {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
         box.addView(kit.text(name, 15, 500, kit.p.ink));
@@ -508,6 +508,31 @@ final class Menus {
         View[] chips = new View[names.length];
         for (int i = 0; i < names.length; i++) { int at = i; chips[i] = reader.kit.chip(names[i], on == i, false, () -> pick.accept(at)); }
         return reader.kit.chips(chips);
+    }
+
+    /** The filters Substack offers on found posts. The address carries them, so Back returns to the earlier results. */
+    void searchFilter() {
+        String route = reader.destination, base = route.split("&", 2)[0];
+        String[] times = {"Any time", "Past day", "Past week", "Past month", "Past year"}, codes = {"", "day", "week", "month", "year"};
+        int[] at = {0, route.contains("&filter=subscribed") ? 1 : 0};
+        for (int i = 1; i < codes.length; i++) if (route.endsWith("&dateRange=" + codes[i])) at[0] = i;
+        LinearLayout box = reader.kit.column();
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            box.removeAllViews();
+            for (int group = 0; group < 2; group++) {
+                int of = group;
+                TextView name = reader.kit.eyebrow(group == 0 ? "When" : "From");
+                name.setPadding(reader.dp(20), reader.dp(10), reader.dp(20), reader.dp(4));
+                box.addView(name);
+                box.addView(chips(group == 0 ? times : new String[]{"Everyone", "Your subscriptions"}, at[group], i -> { at[of] = i; draw[0].run(); }));
+            }
+        };
+        draw[0].run();
+        show(sheet("Filter posts").setView(box).setPositiveButton("Show posts", (d, i) -> {
+            String next = base + (at[1] == 1 ? "&filter=subscribed" : "") + (at[0] > 0 ? "&dateRange=" + codes[at[0]] : "");
+            if (!next.equals(route)) app.navigate(next);
+        }));
     }
 
     void theme() {

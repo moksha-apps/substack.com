@@ -41,6 +41,14 @@ final class Drafts {
         body = new FrameLayout(app);
     }
 
+    /** How many notes and articles wait for this account. */
+    static int count(MainActivity app, String owner) {
+        int all = NoteDraft.kept(NoteDraft.storage(app, owner)).size();
+        SharedPreferences articles = app.getSharedPreferences("article-" + owner, MainActivity.MODE_PRIVATE);
+        for (int i = 0; i < ArticleDraft.COUNT; i++) if (!ArticleDraft.read(articles, ArticleDraft.prefix(i)).empty()) all++;
+        return all;
+    }
+
     Panel open(int start) {
         tab = start;
         panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Drafts").header(top).setView(body)

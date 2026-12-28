@@ -76,7 +76,10 @@ final class Bars {
             bar = kit.header("Substack", null, gear);
         } else if (route.startsWith("/search/")) {
             String query = android.net.Uri.decode(route.split("[?]", 2)[0].substring("/search/".length()));
-            bar = kit.header(query, app::back, kit.icon("search", "Search again", kit.p.ink, reader::search));
+            boolean narrowed = route.contains("&");
+            bar = kit.header(query, app::back, route.contains("?searching=all_posts")
+                ? kit.icon("filter", narrowed ? "Filter posts, on" : "Filter posts", narrowed ? kit.p.accent : kit.p.ink, reader.menus::searchFilter) : null,
+                kit.icon("search", "Search again", kit.p.ink, reader::search));
         } else if (MainActivity.isProfile(route)) {
             boolean own = reader.own();
             bar = kit.header(own ? "" : route.split("/")[1], app::back,
@@ -225,7 +228,7 @@ final class Bars {
             String[] routes = {query, query + "?searching=all_posts", query, query + "?searching=publication",
                 query + "?searching=profile", query + "?searching=podcast"};
             names = new String[]{"Top", "Posts", "Notes", "Publications", "People", "Podcasts"};
-            at = reader.category.equals("Notes") ? 2 : Math.max(0, Arrays.asList(routes).indexOf(route));
+            at = reader.category.equals("Notes") ? 2 : Math.max(0, Arrays.asList(routes).indexOf(route.split("&", 2)[0]));
             choose = i -> {
                 if (routes[i].equals(reader.destination)) reader.pick(i == 2 ? "Notes" : "All");
                 else { reader.nextCategory = i == 2 ? "Notes" : "All"; app.navigate(routes[i]); }
