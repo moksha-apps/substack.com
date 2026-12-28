@@ -36,7 +36,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The app filters Top to Notes and searches or sorts loaded Posts. It keeps separate in-memory positions for Top and Notes.
 - [x] ✅ Android Layoutlib rendered the updated [Search screen](docs/screenshots/search.png) with a sample history in the Moksha theme.
 - [x] ✅ Removing the last term or tapping Clear removes the Recent heading and its controls without resetting the search field. Host tests cover the history limit, duplicates, ordering, removal and clearing.
-- [ ] Add search suggestions.
+- [x] ✅ Search suggests up to five local matches from recent terms and loaded names and titles. Choosing a suggestion fills the field. Only submitting a search sends a query. Host tests cover ordering, case, duplicates, clearing and missing matches.
+- [ ] On Android, check suggestions while typing and after changing accounts. Choose a suggestion, edit it and search in People or Posts.
 - [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check the last removal and Clear with a query still in the field. Check Back and focus at large text sizes in each theme.
 - [ ] Verify all six result views retain position after filtering, paging, opening a result and returning. Check live topic lists and rankings.
 
@@ -57,7 +58,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The reader handles loaded headings, paragraphs, lists, code, recognized images and captions. It links to the site for unsupported embeds and stops at recognized paywalls.
 - [x] ✅ The app offers text and spacing controls, progress, section jumps, find, same-page anchors, the original page, link copy and sharing.
 - [ ] Check footnotes and return links, missing authors, recommendations, lead images, restricted bodies and narration.
-- [ ] Add a collapsible source panel for external links.
+- [x] ✅ The app gives the separate browser sheet a return label for the current section. A public article with an eligible text copy can also supply its title and publication host. The runtime folds the details while scrolling and restores them on a reverse drag.
+- [ ] Check the source panel in WebView with public and restricted articles. Scroll both ways, try Reader view and return to the same paragraph. Check the fallback when a separate session is unavailable.
 - [x] ✅ Host tests allow offline text only with a matching public marker and reject hidden or blocked text. The app offers a text file with the source link and excludes media and comments.
 - [ ] Verify real public markers and the Android file picker. Check that paid, ambiguous and shortened articles stay out of exported files.
 - [x] ✅ Selectable text offers copy, sharing with a source link and a quote image preview with PNG export.
@@ -172,6 +174,7 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 
 ## Remaining verification
 
+- [x] ✅ On a Samsung phone, an in-place Dev v0 check at `25edf24` brought the protected activity to the foreground. One cold Android `am start -W` measured 1,278 ms. Android counted 31 janky frames out of 41 over the first 10 seconds. The build was debuggable and network conditions varied. This check established neither visible content nor audio playback.
 - [x] ✅ Android Layoutlib rendered the [welcome screen](docs/screenshots/welcome.png) and [article](docs/screenshots/reading.png) with sample content in the Moksha theme.
 - [ ] Check welcome artwork, the greeting, large text and screen reader navigation in all themes on Android. Compare Moksha's bundled fonts, the Classic system fonts and the article's serif text.
 - [ ] Reorder a feed and reopen a long article with missing blocks or a lead image. Compare exact reading offsets and Back to the original Inbox row.

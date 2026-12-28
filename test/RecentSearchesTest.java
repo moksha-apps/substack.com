@@ -22,6 +22,20 @@ public final class RecentSearchesTest {
         assert terms.equals(List.of("term 5", "term 8", "term 7", "term 6", "term 4", "term 3", "term 2", "term 1"));
         recent.clear();
         assert !recent.hasTerms();
+        List<String> loaded = List.of("A field guide", "Field notes", "FIELD NOTES", "Fields",
+            "https://example.org/field", "Field\nbody", "Field" + "x".repeat(181));
+        recent.record("Field trips");
+        recent.record("FIELD notes");
+        assert recent.suggestions(" FiELD ", loaded).equals(
+            List.of("FIELD notes", "Field trips", "Fields", "A field guide"));
+        assert recent.suggestions("", loaded).isEmpty();
+        assert recent.suggestions("field notes", loaded).isEmpty();
+        assert recent.suggestions("unseen", loaded).isEmpty();
+        assert recent.suggestions("i", List.of("i1","i2","i3","i4","i5","i6")).size() == 5;
+        recent.remove("FIELD notes");
+        assert recent.suggestions("field", loaded).get(0).equals("Field trips");
+        recent.clear();
+        assert recent.suggestions("field", List.of()).isEmpty();
         System.out.println("Recent search checks passed");
     }
 }

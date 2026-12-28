@@ -24,6 +24,7 @@ import androidx.activity.SystemBarStyle;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import computer.nirvana.moksha.runtime.MokshaSettings;
+import computer.nirvana.moksha.runtime.WebsiteSheet;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -667,6 +668,28 @@ final class Reader {
         if (MainActivity.isProfile(destination)) return page == null ? "Profile" : destination.split("/")[1];
         for (int i=0; i<PATHS.length; i++) if (PATHS[i].equals(destination)) return SECTIONS[i];
         return "Substack";
+    }
+
+    // An outside sheet can outlive the account proof for the page beneath it.
+    // Only a public article can contribute its title and publication.
+    WebsiteSheet outsideSheet() {
+        String section = article ? note ? "Note" : "Article"
+            : MainActivity.isProfile(destination) ? "Profile" : destination.equals("/") ? "Home" : sectionName();
+        String title = "Substack".equals(section) ? section : "Substack · " + section;
+        String detail = "Separate session · Reader in Page options";
+        if (article && !note && page != null) {
+            Publication source = Publication.from(page.optString("source"));
+            if (source != null && !page.optString("offlineText").isBlank()) {
+                detail = source.host + " · Separate session";
+                String headline = "";
+                for (int i = 0; i < rows().length(); i++) {
+                    JSONObject row = rows().optJSONObject(i);
+                    if ("title".equals(row.optString("kind"))) { headline = row.optString("text"); break; }
+                }
+                title = source.returnTitle(headline);
+            }
+        }
+        return new WebsiteSheet(title,detail,paper,accent);
     }
 
     private void bars() {
@@ -2428,6 +2451,23 @@ final class Reader {
         }).show();
     }
 
+    private java.util.List<String> suggestionLabels() {
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        if (page == null || visibleRows == null) return labels;
+        for (int i = 0; i < visibleRows.length() && i < 120; i++) {
+            JSONObject row = visibleRows.optJSONObject(i);
+            switch (row.optString("kind")) {
+                case "directory" -> labels.add(row.optString("title"));
+                case "note", "post", "episode", "byline" -> {
+                    labels.add(row.optString("author"));
+                    labels.add(row.optString("articleTitle"));
+                }
+                case "title" -> labels.add(row.optString("text"));
+            }
+        }
+        return labels;
+    }
+
     private void search() {
         final EditText query = new EditText(app);
         query.setSingleLine();
@@ -2478,11 +2518,35 @@ final class Reader {
         clear.setPadding(dp(4), dp(12), dp(12), dp(12));
         clear.setVisibility(View.GONE);
         field.addView(clear);
+        LinearLayout suggestions = column();
+        Runnable refresh = () -> {
+            suggestions.removeAllViews();
+            if (page == null || query.length() == 0) return;
+            for (String match : recent.suggestions(query.getText().toString(), suggestionLabels())) {
+                if (suggestions.getChildCount() == 0) {
+                    TextView heading = text("SUGGESTIONS",11,accent,Typeface.MONOSPACE);
+                    heading.setPadding(dp(16),dp(14),dp(16),dp(6));
+                    ViewCompat.setAccessibilityHeading(heading,true);
+                    suggestions.addView(heading);
+                }
+                Button suggestion = button(match, () -> {
+                    query.setText(match);
+                    query.setSelection(query.length());
+                    query.requestFocus();
+                });
+                suggestion.setContentDescription("Use search suggestion " + match);
+                suggestion.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                suggestion.setTextColor(ink);
+                suggestion.setPadding(dp(16),dp(8),dp(16),dp(8));
+                suggestions.addView(suggestion, -1, -2);
+            }
+        };
         query.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             public void onTextChanged(CharSequence s, int a, int b, int c) {}
             public void afterTextChanged(android.text.Editable s) {
                 clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+                refresh.run();
             }
         });
         query.setOnEditorActionListener((v,id,event) -> {
@@ -2525,6 +2589,7 @@ final class Reader {
         body.addView(scopeScroll);
         rule(body);
 
+        body.addView(suggestions);
         // Recent searches: left-aligned history rows with accessible remove.
         if (page != null && recent.hasTerms()) {
             LinearLayout historyRows = column();
@@ -2538,6 +2603,7 @@ final class Reader {
             head.addView(button("Clear", () -> {
                 recent.clear();
                 body.removeView(historyRows);
+                refresh.run();
             }));
             historyRows.addView(head);
             for (String value : recent.terms()) {
@@ -2557,6 +2623,7 @@ final class Reader {
                     recent.remove(value);
                     if (recent.hasTerms()) historyRows.removeView(item);
                     else body.removeView(historyRows);
+                    refresh.run();
                 });
                 drop.setContentDescription("Remove " + value);
                 line.addView(drop);

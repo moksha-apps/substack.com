@@ -30,6 +30,13 @@ final class Publication {
         }
     }
 
+    String returnTitle(String headline) {
+        String title = headline.replaceAll("[\\p{Cc}\\p{Cf}\\s]+", " ").trim();
+        if (title.codePointCount(0,title.length()) > 90)
+            title = title.substring(0, title.offsetByCodePoints(0,89)) + "…";
+        return "Back to " + (title.isEmpty() ? host : title);
+    }
+
     String search(String query) {
         if (!hosted || query.isBlank() || query.length() > 120) return null;
         try {

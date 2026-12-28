@@ -12,6 +12,9 @@ public final class PublicationTest {
         assert hosted.search(" ") == null && hosted.search("x".repeat(121)) == null;
         Publication custom = Publication.from("https://example.org/");
         assert !custom.hosted && custom.search("test") == null;
+        assert custom.returnTitle("  ").equals("Back to example.org");
+        assert hosted.returnTitle("An\narticle\u202E title").equals("Back to An article title");
+        assert custom.returnTitle("🌿".repeat(100)).equals("Back to " + "🌿".repeat(89) + "…");
         assert !Publication.from("https://ink.substack.com.example.org/").hosted;
         for (String url : new String[]{"https://substack.com/","https://www.substack.com/",
                 "http://ink.substack.com/","https://user@ink.substack.com/","https://ink.substack.com:8443/",

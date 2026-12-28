@@ -376,7 +376,7 @@ public final class MainActivity extends ComponentActivity {
         } else {
             outsideMedia = true;
             pendingLinks++;
-            session.openLink("main", url, new WebsiteSheet("Substack", "Separate session · Page options for Reader view"))
+            session.openLink("main", url, reader.outsideSheet())
                 .whenCompleteAsync((shown, error) -> {
                     pendingLinks--;
                     if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
