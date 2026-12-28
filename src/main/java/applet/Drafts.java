@@ -114,15 +114,36 @@ final class Drafts {
             rows.removeIf(row -> !row.search().contains(term));
             if (rows.isEmpty()) return kit.scroll(kit.empty(false, "Nothing for “" + query.trim() + "”", "Search looks at the words in your notes and articles."));
         }
+        View damage = query == null && tab == 0 ? damage() : null;
+        if (rows.isEmpty() && damage != null) return kit.scroll(damage);
         if (rows.isEmpty()) return kit.scroll(tab == 1
             ? kit.empty(false, "No articles yet", "Articles you start on this phone wait here.",
                 kit.button("Write an article", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeArticle(); }))
             : kit.empty(false, "No drafts", "Notes you don’t finish wait here.",
                 kit.button("Write a note", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeNote(); })));
         LinearLayout list = kit.column();
+        if (damage != null) list.addView(damage);
         for (Row row : rows) list.addView(kit.line((View) null, row.title(), row.detail(),
             kit.icon("trash", "Delete " + row.title(), kit.p.muted, () -> ask(row)), kit.p.ink, row.open()));
         return kit.scroll(list);
+    }
+
+    /** Notes whose list doesn't read. They are never written over, and the person decides what happens to them. */
+    private View damage() {
+        if (NoteDraft.unreadable(notes)) return kit.banner("warn", "Some drafts on this phone can't be read. Nothing was removed.", "Fix", () ->
+            reader.readerDialog().setTitle("Fix the drafts list?")
+                .setMessage("Drafts that still read come back to the list. What can't be read is kept apart, so you can copy it.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Fix", (d, which) -> write(() -> NoteDraft.repair(notes),
+                    "Drafts can be read again", "Your phone couldn't write that. Nothing was changed.")).show());
+        String kept = NoteDraft.damaged(notes);
+        if (kept.isEmpty()) return null;
+        return kit.banner("info", "Drafts that couldn't be read are kept apart.", "See", () ->
+            reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Unread drafts").setMessage("Copy the text to look through it.")
+                .item("copy", "Copy everything", null, null, false, () -> reader.menus.copy(kept, "Text copied"))
+                .item("trash", "Delete", null, null, true, () -> reader.readerDialog().setTitle("Delete this text?").setMessage("This can’t be undone.").danger()
+                    .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> write(() -> NoteDraft.dropDamaged(notes),
+                        "Deleted", "It couldn't be deleted. Try again.")).show())
+                .show());
     }
 
     private List<Row> noteRows() {
@@ -164,12 +185,14 @@ final class Drafts {
             .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> row.erase().run()).show();
     }
 
-    private void erase(java.util.function.BooleanSupplier write) {
+    private void erase(java.util.function.BooleanSupplier write) { write(write, "Draft deleted", "The draft couldn’t be deleted. Try again."); }
+
+    private void write(java.util.function.BooleanSupplier write, String done, String failed) {
         worker.execute(() -> {
             boolean gone = write.getAsBoolean();
             body.post(() -> {
                 if (!live.getAsBoolean() || !panel.isShowing()) return;
-                reader.notice(gone ? "Draft deleted" : "The draft couldn’t be deleted. Try again.");
+                reader.notice(gone ? done : failed);
                 draw();
             });
         });

@@ -71,10 +71,12 @@ final class NoteDraft {
         List<Kept> notes = new ArrayList<>();
         String body = prefs.getString("body", "");
         if (!body.isBlank() && !prefs.getBoolean("transferred", false)) notes.add(new Kept(body, prefs.getLong("edited", 0)));
-        notes.addAll(aside(prefs));
+        List<Kept> others = aside(prefs);
+        if (others != null) notes.addAll(others);
         return notes;
     }
 
+    /** The notes put aside, or null when the list can't be read. Nothing may write over it then. */
     private static List<Kept> aside(SharedPreferences prefs) {
         List<Kept> notes = new ArrayList<>();
         try {
@@ -83,8 +85,31 @@ final class NoteDraft {
                 JSONObject row = rows.getJSONObject(i);
                 notes.add(new Kept(row.getString("text"), row.getLong("time")));
             }
-        } catch (JSONException broken) { return notes; }
+        } catch (JSONException | ClassCastException broken) { return null; }
         return notes;
+    }
+
+    static boolean unreadable(SharedPreferences prefs) { return aside(prefs) == null; }
+
+    /** What an unreadable list held, set apart by {@link #repair}. Empty when there is nothing. */
+    static String damaged(SharedPreferences prefs) { return prefs.getString("damaged", ""); }
+
+    static boolean dropDamaged(SharedPreferences prefs) { return prefs.edit().remove("damaged").commit(); }
+
+    /** Starts a new list with the notes that still read, and keeps the old one whole beside it. */
+    static boolean repair(SharedPreferences prefs) {
+        if (!unreadable(prefs)) return true;
+        String raw = String.valueOf(prefs.getAll().get("kept"));
+        List<Kept> notes = new ArrayList<>();
+        try {
+            JSONArray rows = new JSONArray(raw);
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row != null && row.opt("text") instanceof String text && !text.isBlank()) notes.add(new Kept(text, row.optLong("time")));
+            }
+        } catch (JSONException broken) { notes.clear(); }
+        String before = damaged(prefs);
+        return prefs.edit().putString("damaged", before.isEmpty() ? raw : before + "\n\n" + raw).putString("kept", pack(notes)).commit();
     }
 
     private static String pack(List<Kept> notes) {
@@ -102,7 +127,7 @@ final class NoteDraft {
         if (body.equals(note.text()) && !sent) return true;
         if (prefs.contains("pending")) return false;
         List<Kept> notes = aside(prefs);
-        if (!notes.remove(note)) return false;
+        if (notes == null || !notes.remove(note)) return false;
         if (!body.isBlank() && !sent) notes.add(0, new Kept(body, prefs.getLong("edited", 0)));
         return prefs.edit().putString("body", note.text()).putLong("edited", note.time())
             .putString("kept", pack(notes)).remove("transferred").commit();
@@ -110,7 +135,7 @@ final class NoteDraft {
 
     static boolean drop(SharedPreferences prefs, Kept note) {
         List<Kept> notes = aside(prefs);
-        if (notes.remove(note)) return prefs.edit().putString("kept", pack(notes)).commit();
+        if (notes != null && notes.remove(note)) return prefs.edit().putString("kept", pack(notes)).commit();
         if (!prefs.getString("body", "").equals(note.text()) || prefs.contains("pending")) return false;
         return prefs.edit().remove("body").remove("edited").remove("transferred").commit();
     }
@@ -344,12 +369,21 @@ final class NoteDraft {
         private void close(boolean keep) {
             if (!active() || !page.isShowing()) return;
             input.removeCallbacks(this);
+            if (keep && unreadable(prefs)) {
+                // It stays the open note, because the list it would join can't be read.
+                dirty = true;
+                run();
+                page.dismiss();
+                reader.notice("Your note is saved. The other drafts can't be read.", "See drafts", () -> app.showDrafts(0));
+                return;
+            }
             String body = input.getText().toString();
             int ticket = ++revision;
             CompletableFuture.supplyAsync(() -> {
                 SharedPreferences.Editor write = prefs.edit().remove("body").remove("edited").remove("transferred");
                 if (keep) {
                     List<Kept> notes = aside(prefs);
+                    if (notes == null) return false;
                     notes.add(0, new Kept(body, System.currentTimeMillis()));
                     write.putString("kept", pack(notes));
                 }
