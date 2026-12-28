@@ -20,6 +20,7 @@ function fixture(path) {
   };
   for (const link of nav) link.parentElement = rail;
   const anchors = [];
+  const timers = [];
   const main = {querySelectorAll: () => anchors, innerText:''};
   const document = {
     location:{pathname:path, origin, search:''},
@@ -34,8 +35,8 @@ function fixture(path) {
   class Media {}
   runInNewContext(source, {
     document, ...page, HTMLMediaElement:Media, crypto:{randomUUID:()=>"synthetic-key"},
-    URLSearchParams, TextEncoder, URL, NodeFilter:{SHOW_TEXT:4},
-    getComputedStyle:element=>({visibility:element.visibility}), window:{setTimeout: fn => fn(),clearTimeout(){}},
+    URLSearchParams, TextEncoder, URL, NodeFilter:{SHOW_TEXT:4}, Node:{TEXT_NODE:3}, HTMLBRElement:class {},
+    getComputedStyle:element=>({visibility:element.visibility}), window:{setTimeout: (fn,ms=0) => { if (ms < 1000) fn(); else timers.push(fn); },clearTimeout(){}},
     MutationObserver:class { constructor(fn) { observer=fn; } observe(){} disconnect(){} }
   });
   function link(target,title,kind='',unread=false) {
@@ -50,7 +51,7 @@ function fixture(path) {
       batches.push(body ? JSON.parse(body) : null);
     }
   });
-  return {module,profile,document,link,load,batches,signal,Media,update:()=>observer([])};
+  return {module,profile,document,link,load,batches,signal,Media,update:()=>observer([]),expire:()=>timers.splice(0).forEach(fn=>fn())};
 }
 
 test('chat keeps valid thread links, drops duplicates and clears rows when proof changes', () => {
@@ -126,7 +127,7 @@ test('pagination reserves the next visible row without exposing it', () => {
   assert.equal(f.batches[0].rows.length,24);
 });
 
-test('settings exposes only visible headings and reveals a uniquely named section on request', () => {
+test('settings deduplicates visible headings and reveals a section only on request', () => {
   const f = fixture('/settings');
   let scrolled = 0;
   const item = (textContent,hidden=false,editor=false) => ({
@@ -194,6 +195,46 @@ test('commands refuse an ambiguous or missing editor and discussion', () => {
   const args={target:'note-editor',submissionId:'test',attemptId:'test',text:'Synthetic'};
   assert.throws(()=>f.module.commands.prepareNote(context,args),/unavailable/);
   assert.throws(()=>f.module.commands.openComments(context,{target:'/'}),/unavailable/);
+});
+
+test('a Note transfer stops at review and guards occupied editors and changed owners', () => {
+  const f = fixture('/');
+  const create = {matches:selector=>selector.includes('Create')};
+  const editor = {
+    matches:selector=>selector.includes('ProseMirror'),
+    textContent:'Existing text', childNodes:[], querySelector:()=>null,
+    closest:()=>({querySelector:()=>({})})
+  };
+  const query = f.document.querySelectorAll;
+  f.document.querySelectorAll = selector => {
+    if (selector.includes('ProseMirror')) return [editor];
+    if (selector.includes('Create')) return [create];
+    return query(selector);
+  };
+  const args = {target:'note-editor',submissionId:'test',attemptId:'test',text:'First\nSecond'};
+  const action = f.module.commands.prepareNote({document:f.document},args);
+  assert.deepEqual(Array.from(action.steps,step=>step.op),['click','click','type']);
+  assert.equal(action.guard(create,0),true);
+  assert.equal(action.guard(editor,2),false);
+  editor.textContent='';
+  assert.equal(action.guard(editor,2),true);
+  editor.querySelector=()=>({});
+  assert.equal(action.guard(editor,2),false);
+  editor.querySelector=()=>null;
+  f.profile.pathname='/@other';
+  assert.equal(action.guard(editor,2),false);
+  editor.childNodes = ['First','Second'].map(textContent=>({childNodes:[{nodeType:3,textContent}]}));
+  assert.equal(f.module.readers.draftEvidence(f.document).accepted,undefined);
+  f.profile.pathname='/@synthetic';
+  assert.equal(action.until(),true);
+  assert.equal(f.module.readers.draftEvidence(f.document).accepted,true);
+  assert.equal(f.module.readers.draftEvidence(f.document).accepted,undefined);
+  assert.equal(action.guard(editor,2),false);
+
+  const delayed = f.module.commands.prepareNote({document:f.document},args);
+  f.expire();
+  assert.equal(delayed.guard(editor,2),false);
+  assert.equal(f.module.readers.draftEvidence(f.document).accepted,undefined);
 });
 
 test('speed and caption controls bind to a previously played source and route', () => {

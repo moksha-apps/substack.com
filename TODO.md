@@ -219,6 +219,7 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Exercise two signed-in owners, lost proof and interrupted profile deletion. Confirm no stale private rows or draft text cross the account boundary.
 - [ ] Check partial lists, filters, repeated queries, paging and a populated paid library where authorized. Verify external publication exits and consent before opening unread conversations.
 - [ ] Reorder the feed and recreate a long article with missing blocks. Compare exact reading offsets, an article with a lead image and Back to the original Inbox row.
-- [ ] On synthetic drafts, simulate a save failure, an occupied website editor and a lost transfer reply. Preserve the local text and require manual confirmation before publication.
+- [x] ✅ Check synthetic Note transfers against an occupied editor, changed owner, expired request and duplicate receipt. Stop at review.
+- [ ] Simulate a save failure and lost transfer reply on a device. Preserve the local text and require manual confirmation before publication.
 - [ ] Check foreground video placement, seeking, focus loss and headphone removal. Verify actual silence and pause independently of the browser mute indicator.
 - [ ] Repeat the [reader frame measurements](docs/verification.md#final-reader-follow-up) with comparable content. Report deadline misses separately from time to first text.
