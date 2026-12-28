@@ -138,8 +138,13 @@ public final class PlaybackService extends Service {
             .putString(MediaMetadata.METADATA_KEY_ARTIST, tape.show());
         if (state.optInt("duration") > 0) about.putLong(MediaMetadata.METADATA_KEY_DURATION, state.optInt("duration") * 1000L);
         session.setMetadata(about.build());
-        getSystemService(NotificationManager.class).notify(NOTICE, notification());
+        refresh();
     }
+
+    // Android 13 and later show the controls of a media session without the notification permission.
+    // https://developer.android.com/develop/ui/compose/notifications/notification-permission#media-sessions
+    @android.annotation.SuppressLint({"NotificationPermission", "MissingPermission"})
+    private void refresh() { getSystemService(NotificationManager.class).notify(NOTICE, notification()); }
 
     private PlaybackState playback(JSONObject state, int at, double rate) {
         boolean loading = state.optBoolean("loading"), seekable = state.optBoolean("seekable");
