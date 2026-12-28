@@ -550,6 +550,8 @@ public final class MainActivity extends ComponentActivity {
         epoch = samePageEpoch;
         long ticket = generation;
         reader.destination(path);
+        // Without a connection nothing else can arrive, so a post kept on this phone opens at once.
+        if (offline() && isDetail(path) && openKept() && reader.openCopy()) return;
         if (path.equals("/") && lastOwner == null) reader.welcome();
         else {
             reader.message("Opening Substack…", false);
@@ -1488,18 +1490,22 @@ public final class MainActivity extends ComponentActivity {
             episodeFiles = null;
         }
         reader.verifyOwner("nobody");
+        Copies.erased = System.nanoTime();
         worker.execute(() -> {
             new android.util.AtomicFile(new java.io.File(getNoBackupFilesDir(), "shelf-" + owner)).delete();
             java.io.File folder = new java.io.File(getNoBackupFilesDir(), "episodes-" + owner);
             java.io.File[] files = folder.listFiles();
             if (files != null) for (java.io.File file : files) file.delete();
             folder.delete();
+            Copies.delete(new java.io.File(getNoBackupFilesDir(), "copies-" + owner));
             for (String store : new String[]{"downloads-", "article-", "note-", "replies-", "comments-", "changes-", "reading-marks-", "editor-interruption-"})
                 getSharedPreferences(store + owner, MODE_PRIVATE).edit().clear().commit();
         });
     }
 
-    long savedBytes() { return shelf == null ? 0 : new java.io.File(getNoBackupFilesDir(), "shelf-" + shelf.owner).length(); }
+    long savedBytes() {
+        return shelf == null ? 0 : new java.io.File(getNoBackupFilesDir(), "shelf-" + shelf.owner).length() + shelf.copies.bytes();
+    }
 
     void manageSubscriptions() {
         verifiedVisit("/settings","Choose Subscriptions, then the publication to review its plan and email settings");

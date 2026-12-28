@@ -351,20 +351,28 @@ final class Menus {
         if (reader.note) { note(row); return; }
         String link = reader.currentLink();
         Publication pub = Publication.from(reader.page.optString("source"));
-        Panel.Builder sheet = sheet("Post options");
+        Panel.Builder sheet = sheet("This post");
         if (app.shelf != null) {
-            sheet.item("bookmark", app.shelf.has(link) ? "Saved. Change category" : "Save to a category", () -> reader.saveStory(true));
+            boolean saved = app.shelf.has(link);
+            sheet.item("bookmark", saved ? "Remove from saved" : "Save", () -> { if (saved) app.shelf.remove(java.util.Set.of(link)); else reader.saveStory(false); })
+                .item("folder", saved ? "Change categories" : "Save to a category", () -> reader.saveStory(true));
         }
-        sheet.item("copy", "Copy link", () -> copy(link, "Link copied"))
+        sheet.item("link", "Copy link", () -> copy(link, "Link copied"))
             .item("search", "Find in post", reader.story::find)
-            .item("list", "Contents", reader.story::contents)
-            .item("text", "Text", this::text);
+            .item("list", "Contents", reader.story::contents);
+        if (app.shelf != null && app.shelf.has(link) && app.shelf.copies.has(link)) {
+            sheet.item("check", "Kept on this phone", "Tap to remove the offline copy", null, false, () -> {
+                if (app.shelf == null) return;
+                app.shelf.copies.remove(link);
+                reader.notice("Offline copy removed");
+            });
+        } else if (app.shelf != null && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
         download(sheet, row);
         if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
-            sheet.item("download", "Keep a text copy", "A file you choose where to put", null, false, this::offlineFile);
+            sheet.item("download", "Save as a file", "A text file you choose where to put", null, false, this::offlineFile);
         if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub, row));
         show(sheet.item("globe", "Open original page", () -> app.site(null))
-            .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report")));
+            .item("flag", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report")));
     }
 
     private void offlineFile() {

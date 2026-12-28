@@ -23,6 +23,7 @@ final class Shelf {
     Library book;
     private boolean closed;
     final Downloads downloads;
+    final Copies copies;
     private int write;
     /** The website copy that is running, or the last one that stopped early. */
     Library.Import batch;
@@ -35,6 +36,7 @@ final class Shelf {
         this.worker = worker;
         pages = new Saved(this);
         downloads = app.downloads(owner);
+        copies = new Copies(app.getNoBackupFilesDir(), owner, worker, handler);
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "shelf-" + owner));
         worker.execute(() -> {
             try {
@@ -48,6 +50,7 @@ final class Shelf {
                 handler.post(() -> {
                     if (closed) return;
                     book = result;
+                    copies.tidy(book.items.keySet());
                     app.libraryReady(this, owner, result.checkAtLaunch);
                 });
             } catch (IOException | SecurityException invalid) {
@@ -122,15 +125,24 @@ final class Shelf {
     void save(Library.Item item, boolean choose) {
         if (!ready()) return;
         if (has(item.link)) { pages.choose(Set.of(item.link), false); return; }
-        if (!book.save(item, book.defaultTag)) {
-            reader.notice(book.items.size() >= Library.LIMIT ? "Saved holds " + Library.LIMIT + " posts. Remove some first." : "This page can't be saved.");
-            return;
-        }
-        changed();
+        if (!hold(item)) return;
         if (choose || asks()) pages.choose(Set.of(item.link), true);
         else reader.notice(book.defaultTag.isEmpty() ? "Saved" : "Saved to " + book.defaultTag,
             book.defaultTag.isEmpty() ? "Add to category" : "Change", () -> { if (ready() && has(item.link)) pages.choose(Set.of(item.link), true); });
     }
+
+    /** Adds a post to Saved without asking anything. */
+    boolean hold(Library.Item item) {
+        if (!book.save(item, book.defaultTag)) {
+            reader.notice(book.items.size() >= Library.LIMIT ? "Saved holds " + Library.LIMIT + " posts. Remove some first." : "This page can't be saved.");
+            return false;
+        }
+        changed();
+        return true;
+    }
+
+    /** The text kept with a save whose original is gone. */
+    void copy(String link) { if (ready() && has(link)) pages.copy(book.items.get(link), true); }
 
     void remove(Collection<String> links) {
         if (!ready()) return;

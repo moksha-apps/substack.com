@@ -414,7 +414,7 @@ final class Saved {
             .item("folder", "Change categories", null, kit.count(item.tags.size()), false, () -> choose(Set.of(item.link), false))
             .item("edit", item.note.isEmpty() ? "Add a note" : "Edit note", () -> note(item, null))
             .item("open", "Open the post", () -> visit(item, view.tag))
-            .item("text", "Read the saved copy", () -> copy(item))
+            .item("text", "Read the saved copy", () -> copy(item, false))
             .item("link", "Copy link", () -> { reader.menus.copy(item.link, "Link copied"); })
             .item("share", "Share", () -> reader.shareUrl(item.link));
         if (view.tag != null && !view.tag.isEmpty()) {
@@ -431,12 +431,13 @@ final class Saved {
     }
 
     /** The words kept with a save, for when the page itself is gone. */
-    private void copy(Library.Item item) {
+    void copy(Library.Item item, boolean gone) {
         open("Saved copy", page -> {
             Kit kit = kit();
-            fill(page.top, kit.header("Saved copy", () -> page.panel.cancel(), kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
+            fill(page.top, kit.header("Saved copy", () -> page.panel.cancel(),
+                gone ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
             LinearLayout box = kit.column();
-            box.addView(kit.banner("info", "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
+            box.addView(kit.banner("info", gone ? "The original is gone from substack.com. This is the text you saved." : "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
             TextView title = kit.text(headline(item), 24, 700, kit.p.heading);
             title.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), kit.dp(6));
             box.addView(title);
@@ -449,8 +450,14 @@ final class Saved {
             TextView text = kit.text(rest.length > 1 ? rest[1].trim() : "", 17, 400, kit.p.ink);
             text.setLineSpacing(0, 1.4f);
             text.setTextIsSelectable(true);
-            text.setPadding(kit.dp(16), kit.dp(6), kit.dp(16), kit.dp(40));
+            text.setPadding(kit.dp(16), kit.dp(6), kit.dp(16), kit.dp(gone ? 20 : 40));
             box.addView(text);
+            if (gone) for (View choice : new View[]{kit.button("Keep the copy", Kit.Look.OUTLINED, page.panel::cancel),
+                    kit.button("Remove", Kit.Look.DANGER, () -> { page.panel.cancel(); shelf.remove(Set.of(item.link)); })}) {
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+                at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(10));
+                box.addView(choice, at);
+            }
             swap(page, box);
         }, null);
     }

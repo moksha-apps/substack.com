@@ -752,6 +752,59 @@ final class Reader {
     boolean waitingForFirstPage() { return LOADING.equals(lastMessage); }
     void message(String status, boolean retry) { message(status, retry, false); }
 
+    /** The address Substack says holds nothing, and the last one asked about. */
+    private String gone = "", asked = "";
+
+    private JSONObject copied() { return page != null && page.has("copied") ? page : null; }
+
+    /** Shows the copy kept on this phone. False when there is none. */
+    boolean openCopy() {
+        Shelf shelf = app.shelf;
+        String link = currentLink();
+        if (shelf == null || !shelf.copies.has(link) || shelf.opened() && !shelf.has(link)) return false;
+        message(LOADING, false);
+        shelf.copies.read(link, copy -> {
+            if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
+            if (copy == null) { message("The copy on this phone can't be read", true); return; }
+            artwork.clear();
+            artwork.from(shelf.copies.pictures(link));
+            show(copy);
+        });
+        return true;
+    }
+
+    /** A page that didn't open may be slow, or it may not exist. Substack's public answer tells which. */
+    private void lookFor(String target) {
+        if (target.equals(asked)) return;
+        asked = target;
+        String last = target.substring(target.lastIndexOf('/') + 1), number = last.replaceFirst("^[pc]-", "");
+        boolean person = MainActivity.isProfile(target);
+        if (person) last = target.split("/")[1].replaceFirst("^@", "");
+        if (person ? !last.matches("[\\w.-]{1,80}") || target.startsWith("/profile/") : !number.matches("[0-9]{1,24}")) return;
+        Wire.read("https://substack.com/api/v1/" + (person ? "user/" + last + "/public_profile"
+            : (target.contains("/note/") ? "reader/comment/" : "posts/by-id/") + number), reply -> {
+            if (reply.data() == null && !reply.gone()) asked = "";
+            if (!reply.gone() || !target.equals(destination) || page != null) return;
+            gone = target;
+            if (lastRetry) message(lastMessage, true, confirmed);
+        });
+    }
+
+    private View missing() {
+        JSONObject row = expected != null && destination.equals(expected.optString("target")) ? expected : new JSONObject();
+        String link = currentLink();
+        TextView saved = app.shelf != null && (app.shelf.has(link) || app.shelf.copies.has(link))
+            ? kit.button("Read your saved copy", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null && !openCopy()) app.shelf.copy(link); }) : null;
+        if (MainActivity.isProfile(destination)) return kit.empty(true, "Nobody here", "The profile was removed, or the handle changed.");
+        if (note) return kit.empty(true, "This note isn't here", "The writer removed it, or it was never public.",
+            kit.button("Back to Home", null, Kit.Look.FILLED, false, () -> app.navigate("/")), saved);
+        Publication pub = Publication.root(row.optString("home"));
+        String name = row.optString("pub");
+        return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.",
+            pub == null ? null : kit.button("Go to " + (name.isEmpty() ? pub.host : name), null, Kit.Look.OUTLINED, false,
+                () -> places.open(pub, name, row.optString("logo"), null)), saved);
+    }
+
     void message(String status, boolean retry, boolean verified) {
         if ("Welcome".equals(status)) { welcome(); return; }
         clear();
@@ -764,6 +817,11 @@ final class Reader {
             return;
         }
         boolean offline = app.offline();
+        if (offline && article && openCopy()) return;
+        if (!offline && (article || MainActivity.isProfile(destination))) {
+            if (destination.equals(gone)) { stage.show(kit.scroll(missing())); return; }
+            lookFor(destination);
+        }
         TextView again = kit.button("Try again", "refresh", Kit.Look.FILLED, false, () -> {
             if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
         });
@@ -926,13 +984,17 @@ final class Reader {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0) {
             String empty = data.optString("empty");
-            if (empty.isEmpty() && !hasRows()) return;
+            if (empty.isEmpty() && !hasRows() || copied() != null) return;
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
-        learnMe(data);
-        keep(data);
-        health.put(part(data.optString("path")), "Working");
+        if (!data.has("copied")) {
+            learnMe(data);
+            keep(data);
+            health.put(part(data.optString("path")), "Working");
+            artwork.from(null);
+            gone = asked = "";
+        }
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (preview) { preview = false; refreshing(false); }
@@ -1087,7 +1149,12 @@ final class Reader {
     private View head(String path) {
         if (MainActivity.isProfile(path)) return you.profile(page);
         LinearLayout box = kit.column();
-        if (app.offline()) box.addView(kit.banner("offline", "You're offline. This is what was loaded last.", "Retry", app::reload));
+        if (copied() != null) {
+            boolean lost = path.equals(gone);
+            String day = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(new java.util.Date(page.optLong("copied")));
+            box.addView(kit.banner(lost ? "info" : "offline", lost ? "The original is gone from substack.com. This is the text you saved."
+                : "Saved copy from " + day + "." + (app.offline() ? " You're offline." : ""), lost ? null : "Retry", app::reload));
+        } else if (app.offline()) box.addView(kit.banner("offline", "You're offline. This is what was loaded last.", "Retry", app::reload));
         if (path.equals("/activity") && !app.getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
             box.addView(kit.banner("belloff", "This phone blocks alerts from the applet.", "Turn on", this::alerts));
         if (path.equals("/inbox/saved") || path.equals("/inbox/podcasts/saved"))
@@ -1214,7 +1281,7 @@ final class Reader {
 
     boolean change(Changes.Kind kind, String key, boolean on, Runnable confirmed) {
         Changes changes = app.changes;
-        if (changes == null) { notice("Still checking your account"); return false; }
+        if (changes == null) { notice(app.offline() ? "You're offline. Try again when you're connected." : "Still checking your account"); return false; }
         if (changes.unsettled()) {
             notice("The last change got no answer. Check it on Substack first.", "Open", () -> { changes.looked(); app.site(null); });
             return false;
@@ -1252,7 +1319,21 @@ final class Reader {
     void appearance() { menus.text(); }
     void shareUrl(String link) { menus.shareUrl(link); }
     void search() { Search.open(this); }
-    void comments() { talk.open(); }
+    void comments() {
+        if (copied() == null) talk.open();
+        else notice("Comments stay on Substack", app.offline() ? null : "Open", () -> app.site(null));
+    }
+
+    /** Keeps the whole post for reading without a connection. It joins the saved posts, so it can be found there. */
+    void keepOffline() {
+        Shelf shelf = app.shelf;
+        JSONObject post = page;
+        if (shelf == null || !shelf.ready() || post == null || !article || note) return;
+        String link = currentLink();
+        if (!shelf.has(link) && !shelf.hold(item())) return;
+        notice("Keeping this post…");
+        shelf.copies.keep(link, post, kept -> notice(kept ? "Kept on this phone" : "Your phone is full, so that wasn't kept."));
+    }
     void alerts() { you.alerts(); }
 
     boolean leaveFind() {
@@ -1322,7 +1403,10 @@ final class Reader {
     }
 
     void saveStory(boolean choose) {
-        if (app.shelf == null || page == null) return;
+        if (app.shelf != null && page != null) app.shelf.save(item(), choose);
+    }
+
+    private Library.Item item() {
         StringBuilder excerpt = new StringBuilder();
         String author = "";
         for (int i = 0; i < rows().length() && excerpt.length() < 4000; i++) {
@@ -1334,7 +1418,6 @@ final class Reader {
                 excerpt.append(row.optString("text")).append('\n');
         }
         String copy = excerpt.toString().trim();
-        app.shelf.save(new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)),
-            System.currentTimeMillis()), choose);
+        return new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)), System.currentTimeMillis());
     }
 }
