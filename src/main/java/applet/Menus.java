@@ -397,8 +397,9 @@ final class Menus {
         if (app.shelf != null && app.shelf.has(link) && app.shelf.copies.has(link)) {
             sheet.item("check", "Kept on this phone", "Tap to remove the offline copy", null, false, () -> {
                 if (app.shelf == null) return;
-                app.shelf.copies.remove(link);
-                reader.notice("Offline copy removed");
+                app.shelf.copies.remove(link, gone -> {
+                    if (!app.isDestroyed()) reader.notice(gone ? "Offline copy removed" : "The offline copy couldn't be removed. Try again.");
+                });
             });
         } else if (app.shelf != null && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
         download(sheet, row);

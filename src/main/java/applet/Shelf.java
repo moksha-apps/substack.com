@@ -51,7 +51,7 @@ final class Shelf {
                 handler.post(() -> {
                     if (closed) return;
                     book = result;
-                    copies.tidy(book.items.keySet());
+                    copies.tidy(book.items.keySet(), null);
                     answer(true);
                     if (closed) return;
                     began();
@@ -100,10 +100,13 @@ final class Shelf {
 
     boolean opened() { return !closed && book != null; }
 
-    private void persist() { persist(null); }
+    private void persist() { persist(null, null); }
 
-    /** Runs what follows on the main thread, only after the list is safely on the phone. */
-    private void persist(Runnable then) {
+    /**
+     * Writes the list. Only when it is safely on the phone does the clean-up run, as part of the same job, and
+     * then what follows on the main thread. That is told if everything the clean-up was for is gone.
+     */
+    private void persist(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
         int ticket = ++write;
         Library snapshot = book.snapshot();
         worker.execute(() -> {
@@ -115,23 +118,27 @@ final class Shelf {
                 file.finishWrite(out);
                 // Finishing reports nothing, so the file is looked at before anything depends on it.
                 File base = file.getBaseFile();
-                if (then != null && base.isFile() && !new File(base.getPath() + ".new").exists() && !new File(base.getPath() + ".bak").exists())
-                    app.main.execute(then);
+                if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
+                    throw new IOException("Not replaced");
+                boolean gone = clean == null || clean.getAsBoolean();
+                if (then != null) app.main.execute(() -> then.accept(gone));
             } catch (IOException failure) {
                 if (out != null) file.failWrite(out);
                 handler.post(() -> {
-                    if (!closed && ticket == write) reader.notice("Your phone is full, so that wasn't saved.", "Try again", this::changed);
+                    if (!closed && (ticket == write || clean != null)) reader.notice("Your phone is full, so that wasn't saved.", "Try again", () -> changed(clean, then));
                 });
             }
         });
     }
 
     /** Writes the library and brings every open page and bookmark up to date. */
-    void changed() { changed(null); }
+    void changed() { changed(null, null); }
 
-    private void changed(Runnable then) {
+    private void changed(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
         if (!ready()) return;
-        persist(then);
+        // A post that is saved again keeps its offline copy, however it came back.
+        copies.returned(book.items.keySet());
+        persist(clean, then);
         tell();
         reader.cards.savesChanged();
         reader.bars.draw();
@@ -187,18 +194,16 @@ final class Shelf {
         if (gone.isEmpty()) return;
         List<String> left = new ArrayList<>();
         for (Library.Item item : gone) left.add(item.link);
-        boolean[] back = {false};
-        changed(() -> { if (!back[0]) copies.removeAfter(left, Snack.time(app, true) + 1000L); });
+        Object leaving = copies.leave(left);
+        changed(null, done -> copies.removeAfter(left, leaving, Snack.time(app, true) + 1000L));
         reader.notice(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", () -> {
             // Another page may have opened its own shelf for this account since.
             Shelf now = app.shelf;
             if (now == null || !now.owner.equals(owner) || !now.ready()) return;
-            back[0] = true;
             for (Library.Item item : gone) {
                 item.tags.retainAll(now.book.categories);
                 now.book.save(item, "");
             }
-            now.copies.restored(left);
             now.changed();
         });
     }
@@ -229,9 +234,20 @@ final class Shelf {
         book.colors.clear();
         book.checkAtLaunch = false;
         book.importTag = book.defaultTag = "";
-        changed(() -> {
-            copies.clear();
-            if (app.shelf != null && app.shelf.owner.equals(owner)) reader.notice("Everything saved on this phone was deleted");
+        int before = copies.now();
+        changed(() -> copies.clear(before), gone -> {
+            if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
+            if (gone) reader.notice("Everything saved on this phone was deleted");
+            else reader.notice("Your saved list is empty, but some offline copies are still on this phone", "Try again", () -> {
+                if (app.shelf != null && app.shelf.owner.equals(owner) && app.shelf.ready()) app.shelf.sweep();
+            });
+        });
+    }
+
+    /** Tries once more to delete the copies of posts that are no longer saved. */
+    private void sweep() {
+        copies.tidy(book.items.keySet(), gone -> {
+            if (!closed) reader.notice(gone ? "The offline copies were deleted" : "Some offline copies still couldn't be deleted", gone ? null : "Try again", gone ? null : this::sweep);
         });
     }
 
@@ -309,7 +325,7 @@ final class Shelf {
     void began() {
         Set<String> started = Set.copyOf(marks().getStringSet("started", Set.of()));
         if (started.isEmpty() || !opened()) return;
-        if (book.queue.removeAll(started)) changed(() -> forgetStarted(started)); else forgetStarted(started);
+        if (book.queue.removeAll(started)) changed(null, done -> forgetStarted(started)); else forgetStarted(started);
     }
 
     private void forgetStarted(Set<String> links) {

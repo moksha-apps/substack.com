@@ -34,6 +34,8 @@ final class Copies {
     /** Copies of posts just taken out of Saved. They go when Undo is no longer offered. */
     private static final Map<String, Object> LEAVING = new HashMap<>();
     private static int writes;
+    /** The last write that began for a post. A clean-up only takes what was there when the person asked for it. */
+    private static final Map<String, Integer> LAST = new HashMap<>();
 
     private final File folder;
     private final Executor worker;
@@ -97,7 +99,10 @@ final class Copies {
         Job job = new Job();
         synchronized (Copies.class) { if (JOBS.putIfAbsent(place.getPath(), job) != null) return; }
         File part;
-        synchronized (Copies.class) { part = new File(place.getPath() + "-" + ++writes + ".part"); }
+        synchronized (Copies.class) {
+            part = new File(place.getPath() + "-" + ++writes + ".part");
+            LAST.put(place.getPath(), writes);
+        }
         byte[] words;
         Set<String> pictures = new LinkedHashSet<>();
         try {
@@ -171,17 +176,33 @@ final class Copies {
 
     File pictures(String link) { return place(link); }
 
-    void remove(String link) {
+    /** Marks this moment. A copy that starts later is a new one. */
+    int now() { synchronized (Copies.class) { return writes; } }
+
+    private static boolean newer(File place, int moment) { return LAST.getOrDefault(place.getPath(), 0) > moment; }
+
+    /** Tells if the copy is gone from the phone. */
+    void remove(String link, Consumer<Boolean> done) {
         File place = place(link);
         if (place == null) return;
+        int moment = now();
         synchronized (Copies.class) { stop(place.getPath()); }
-        worker.execute(() -> { synchronized (Copies.class) { delete(place); } });
+        worker.execute(() -> {
+            boolean gone;
+            synchronized (Copies.class) { gone = newer(place, moment) || Erasure.gone(place); }
+            handler.post(() -> done.accept(gone));
+        });
+    }
+
+    /** These posts were just taken out of Saved. Their copies stay as long as that can be undone. */
+    Object leave(Collection<String> links) {
+        Object ticket = new Object();
+        synchronized (Copies.class) { for (String link : links) if (place(link) != null) LEAVING.put(place(link).getPath(), ticket); }
+        return ticket;
     }
 
     /** Removes the copies after this long, unless their posts come back first. */
-    void removeAfter(Collection<String> links, long wait) {
-        Object ticket = new Object();
-        synchronized (Copies.class) { for (String link : links) if (place(link) != null) LEAVING.put(place(link).getPath(), ticket); }
+    void removeAfter(Collection<String> links, Object ticket, long wait) {
         handler.postDelayed(() -> new Thread(() -> {
             synchronized (Copies.class) {
                 for (String link : links) if (place(link) != null && LEAVING.remove(place(link).getPath(), ticket)) {
@@ -192,15 +213,31 @@ final class Copies {
         }, "offline-copy-removal").start(), wait);
     }
 
-    void restored(Collection<String> links) {
-        synchronized (Copies.class) { for (String link : links) if (place(link) != null) LEAVING.remove(place(link).getPath()); }
+    /** The copies of posts that are saved now stay. */
+    void returned(Set<String> saved) {
+        synchronized (Copies.class) {
+            if (LEAVING.keySet().stream().noneMatch(path -> path.startsWith(folder.getPath() + "/"))) return;
+            for (String link : saved) if (place(link) != null) LEAVING.remove(place(link).getPath());
+        }
     }
 
-    /** Every copy, at once. For a confirmed Delete all. */
-    void clear() {
-        synchronized (Copies.class) { LEAVING.keySet().removeIf(path -> path.startsWith(folder.getPath() + "/")); }
-        tidy(Set.of());
+    /** Every copy that was here at that moment. For a confirmed Delete all, on the worker. True when they are gone. */
+    boolean clear(int moment) {
+        synchronized (Copies.class) {
+            LEAVING.keySet().removeIf(path -> path.startsWith(folder.getPath() + "/"));
+            for (String path : new java.util.ArrayList<>(JOBS.keySet()))
+                if (path.startsWith(folder.getPath() + "/") && !newer(new File(path), moment)) stop(path);
+            if (!folder.exists()) return true;
+            File[] places = folder.listFiles();
+            if (places == null) return false;
+            boolean gone = true;
+            for (File at : places) if (!newer(post(at), moment)) gone &= Erasure.gone(at);
+            return gone;
+        }
     }
+
+    /** The post a file belongs to, also for one that is half written. */
+    private File post(File at) { return new File(folder, at.getName().replaceFirst("(?:-[0-9]+)?\\.(?:part|old)$", "")); }
 
     private static void stop(String path) {
         Job job = JOBS.remove(path);
@@ -208,24 +245,27 @@ final class Copies {
     }
 
     /** Drops copies whose saved post is gone, and what an interrupted write left behind. */
-    void tidy(Set<String> links) {
+    void tidy(Set<String> links, Consumer<Boolean> done) {
         Set<String> names = new LinkedHashSet<>();
         for (String link : links) names.add(id(link));
+        int moment = now();
         worker.execute(() -> {
+            boolean gone = true;
             synchronized (Copies.class) {
                 File[] places = folder.listFiles();
                 if (places != null) for (File at : places) {
-                    String name = at.getName().replaceFirst("(?:-[0-9]+)?\\.(?:part|old)$", "");
-                    File place = new File(folder, name);
-                    if (LEAVING.containsKey(place.getPath())) continue;
+                    File place = post(at);
+                    if (LEAVING.containsKey(place.getPath()) || newer(place, moment)) continue;
                     boolean active = JOBS.containsKey(place.getPath());
-                    if (!names.contains(name)) { stop(place.getPath()); delete(at); }
+                    if (!names.contains(place.getName())) { stop(place.getPath()); gone &= Erasure.gone(at); }
                     else if (active) continue;
                     else if (at.getName().endsWith(".old") && !place.exists()) { if (at.renameTo(place)) narrow(place); }
                     else if (!at.equals(place)) delete(at);
                     else narrow(place);
                 }
             }
+            boolean clean = gone;
+            if (done != null) handler.post(() -> done.accept(clean));
         });
     }
 
