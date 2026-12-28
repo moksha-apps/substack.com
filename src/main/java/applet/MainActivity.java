@@ -256,7 +256,12 @@ public final class MainActivity extends ComponentActivity {
             outsideMedia = true;
             pendingLinks++;
             session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"))
-                .whenCompleteAsync((shown, error) -> pendingLinks--, main);
+                .whenCompleteAsync((shown, error) -> {
+                    pendingLinks--;
+                    if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
+                        android.widget.Toast.makeText(this, "This browser can’t open a separate session. Check Moksha Settings.",
+                            android.widget.Toast.LENGTH_LONG).show();
+                }, main);
         }
     }
 
@@ -332,7 +337,8 @@ public final class MainActivity extends ComponentActivity {
         epoch = samePageEpoch;
         long ticket = generation;
         reader.destination(path);
-        reader.message("Opening Substack…", false);
+        if (path.equals("/") && lastOwner == null) reader.welcome();
+        else reader.message("Opening Substack…", false);
         CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
@@ -347,7 +353,9 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
                 if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-                else reader.message("Couldn’t confirm your account", true);
+                else if (path.equals("/") && lastOwner == null && !offline()) reader.welcome();
+                else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
+                    : "Sign in again or check the original page", true);
                 return;
             }
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
@@ -949,6 +957,13 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    boolean connected() { return session != null && !disconnected; }
+
+    boolean offline() {
+        var network = getSystemService(android.net.ConnectivityManager.class);
+        return network != null && network.getActiveNetwork() == null;
+    }
+
     void site(String target) {
         site(target, "Close to return to your reader");
     }
@@ -992,13 +1007,15 @@ public final class MainActivity extends ComponentActivity {
         if (!current(ticket)) return;
         rememberEditor();
         invalidate();
-        reader.message("Could not read this page", true);
+        reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
     }
 
     private void disconnect() {
         if (isDestroyed() || disconnected || switching) return;
+        rememberEditor();
         disconnected = true;
         close();
+        if (reader.screen.getParent() instanceof android.view.ViewGroup parent) parent.removeView(reader.screen);
         root.removeAllViews();
         root.addView(reader.screen);
         reader.reconnect();

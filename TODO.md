@@ -8,7 +8,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Sign in with a password.
 - [ ] Sign in with the link in the email.
 - [ ] Set up the first time.
-- [ ] Look around without an account.
+- [x] ✅ Open Explore on Substack from the signed-out welcome screen.
+- [ ] Check which pages allow guest access without a prompt.
+- [x] ✅ Keep Moksha Settings available during startup and recovery.
+- [x] ✅ Start with the Moksha theme and remember Classic Light or Classic Dark when selected.
 
 ## 2. Notes and Home
 

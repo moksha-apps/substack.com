@@ -23,12 +23,14 @@ import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import computer.nirvana.moksha.runtime.DebugControls;
+import computer.nirvana.moksha.runtime.MokshaSettings;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class Reader {
-    private static final String[] THEMES = {"Light", "Dark", "moksha-light-theme"};
+    private static final String[] THEMES = {"Moksha theme", "Classic Light", "Classic Dark"};
+    private int theme;
+    private boolean warm;
     private static final String[] SECTIONS = {"Subscriptions", "Saved", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
     private static final String[] PATHS = {"/inbox", "/inbox/saved", "/inbox/podcasts", "/explore", "/chat", "/activity", "/settings"};
     final Artwork artwork = new Artwork();
@@ -171,6 +173,7 @@ final class Reader {
         size = prefs.getInt("size", 19);
         spacing = prefs.getInt("spacing", 1);
         screen = column();
+        screen.setKeepScreenOn(prefs.getBoolean("keepAwake", false));
         header = bar();
         content = new FrameLayout(app);
         footer = bar();
@@ -239,16 +242,23 @@ final class Reader {
     }
 
     private void palette(String name) {
-        boolean dark = name.equals(THEMES[1]), warm = name.equals(THEMES[2]);
-        paper = dark ? 0xff141414 : warm ? 0xfffbf7ef : Color.WHITE;
-        surface = dark ? 0xff2d2927 : warm ? 0xffffe3a3 : 0xfff4f2ef;
-        ink = dark ? 0xfff6f3ed : warm ? 0xff481c15 : 0xff202020;
-        muted = dark ? 0xffc4bdb8 : warm ? 0xff745143 : 0xff645e59;
-        accent = dark ? 0xffff9960 : warm ? 0xffa43a09 : 0xffbc4100;
+        theme = switch (name) {
+            case "Dark", "Classic Dark" -> 2;
+            case "Light", "Classic Light" -> 1;
+            default -> 0;
+        };
+        boolean dark = theme == 2;
+        warm = theme == 0;
+        paper = dark ? 0xff121212 : Color.WHITE;
+        surface = dark ? 0xff202124 : warm ? 0xfffbf7ef : 0xfff5f5f5;
+        ink = dark ? 0xfff5f5f5 : warm ? 0xff22100c : 0xff191c1b;
+        muted = dark ? 0xffc4c7c5 : warm ? 0xff65585e : 0xff454746;
+        accent = dark ? 0xffa8c7fa : warm ? 0xff5e1a14 : 0xff174ea6;
+        header.setBackgroundColor(surface);
         screen.setBackgroundColor(paper);
         int separator = Color.argb(52,Color.red(ink),Color.green(ink),Color.blue(ink));
         android.graphics.drawable.LayerDrawable nav = new android.graphics.drawable.LayerDrawable(
-            new android.graphics.drawable.Drawable[]{shape(paper,0),shape(separator,0)});
+            new android.graphics.drawable.Drawable[]{shape(surface,0),shape(separator,0)});
         nav.setLayerHeight(1,dp(1));
         nav.setLayerGravity(1,Gravity.TOP | Gravity.FILL_HORIZONTAL);
         footer.setBackground(nav);
@@ -275,6 +285,8 @@ final class Reader {
         label.setText(value);
         label.setTextSize(sp);
         label.setTextColor(color);
+        if (warm && (face == Typeface.DEFAULT || face == Typeface.DEFAULT_BOLD))
+            face = Typeface.create("sans-serif-rounded", face.getStyle());
         label.setTypeface(face);
         label.setIncludeFontPadding(false);
         return label;
@@ -320,7 +332,7 @@ final class Reader {
         tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setTextColor(ink);
         GradientDrawable background = new GradientDrawable();
-        background.setCornerRadius(dp(15));
+        background.setCornerRadius(dp(warm ? 3 : 15));
         background.setColor(surface);
         tab.setBackground(background);
     }
@@ -420,23 +432,26 @@ final class Reader {
             type.setMinimumWidth(dp(48));
             header.addView(type);
         } else header.addView(icon("Search", ink, this::search));
+        if (page != null && !article) {
+            ImageButton create = icon("Note", accent, this::create);
+            create.setContentDescription("Create");
+            header.addView(create);
+        }
         header.addView(icon("Menu", ink, this::menu));
-        footer.setVisibility(article ? View.GONE : View.VISIBLE);
+        if (!confirmed && page == null) {
+            Button gear = MokshaSettings.gear(app);
+            gear.setTextColor(ink);
+            header.addView(gear,dp(48),dp(48));
+        }
+        footer.setVisibility(article || (!confirmed && page == null) ? View.GONE : View.VISIBLE);
         progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
         if (article) return;
-        String[] names = {"Home", "Inbox", "Note", "Chat", "Activity"};
-        String[] paths = {"/", "/inbox", "", "/chat", "/activity"};
+        String[] names = {"Home", "Inbox", "Podcasts", "Chat", "Activity"};
+        String[] paths = {"/", "/inbox", "/inbox/podcasts", "/chat", "/activity"};
         for (int i = 0; i < names.length; i++) {
             String route = paths[i];
-            if (route.isEmpty()) {
-                if (page == null) continue;
-                ImageButton write = icon("Note", Color.WHITE, app::writeNote);
-                write.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x33000000), new android.graphics.drawable.InsetDrawable(shape(0xffe95008,24),dp(4)), null));
-                footer.addView(write, dp(48), dp(48));
-                continue;
-            }
-            boolean active = route.equals(destination) || route.equals("/inbox") && destination.startsWith("/inbox/");
+            boolean active = route.equals(destination) || route.equals("/inbox/podcasts") && destination.startsWith("/inbox/podcasts/")
+                || route.equals("/inbox") && destination.startsWith("/inbox/") && !destination.startsWith("/inbox/podcasts");
             Button tab = button(names[i], () -> openSection(route));
             tab.setSelected(active);
             tab.setTextColor(active ? ink : muted);
@@ -451,7 +466,8 @@ final class Reader {
 
     // Dialogs own separate windows, even when the activity already protects its content.
     private AlertDialog.Builder readerDialog() {
-        return new AlertDialog.Builder(app) {
+        return new AlertDialog.Builder(app, theme == 2 ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert) {
             @Override public AlertDialog create() {
                 AlertDialog dialog = super.create();
                 dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
@@ -525,6 +541,7 @@ final class Reader {
     }
 
     void message(String status, boolean retry, boolean verified) {
+        if ("Welcome".equals(status)) { welcome(); return; }
         clear();
         lastMessage = status;
         lastRetry = retry;
@@ -547,7 +564,10 @@ final class Reader {
         shape.setCornerRadius(dp(14));
         login.setBackground(shape);
         login.setTextColor(paper);
-        if (!confirmed && retry) box.addView(login);
+        if (!confirmed && retry) {
+            box.addView(login);
+            box.addView(button("Explore on Substack", () -> app.site("/explore")));
+        }
         if (retry) box.addView(button("Open website", () -> app.site(null)));
         if (retry) box.addView(button("Reload", () -> {
             if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
@@ -558,10 +578,48 @@ final class Reader {
         content.addView(scroll);
     }
 
+    void welcome() {
+        clear();
+        destination("/");
+        lastMessage = "Welcome";
+        bars();
+        LinearLayout page = column();
+        page.addView(new Horizon(app), -1, Math.min(dp(300), app.getResources().getDisplayMetrics().heightPixels / 3));
+        LinearLayout copy = column();
+        copy.setPadding(dp(20), dp(24), dp(20), dp(16));
+        TextView label = text("MOKSHA · SUBSTACK.COM", 12, accent, Typeface.MONOSPACE);
+        label.setLetterSpacing(.08f);
+        copy.addView(label);
+        TextView heading = text("Your letters,\nall in one place.", 32, ink, Typeface.DEFAULT_BOLD);
+        heading.setPadding(0, dp(14), 0, dp(12));
+        ViewCompat.setAccessibilityHeading(heading, true);
+        copy.addView(heading);
+        TextView description = text("Read, listen, reply and write. Sign in on Substack’s own page, or look around first.",
+            16, muted, Typeface.DEFAULT);
+        description.setLineSpacing(0, 1.25f);
+        copy.addView(description);
+        page.addView(copy, new LinearLayout.LayoutParams(-1, -2, 1));
+        LinearLayout actions = column();
+        actions.setBackgroundColor(surface);
+        actions.setPadding(dp(16),dp(12),dp(16),dp(12));
+        Button signIn = button("Sign in on substack.com", () -> app.site("/sign-in"));
+        signIn.setBackground(shape(accent, warm ? 3 : 12));
+        signIn.setTextColor(paper);
+        actions.addView(signIn, -1, -2);
+        actions.addView(button("Look around first", () -> app.site("/explore")), -1, -2);
+        page.addView(actions);
+        ScrollView scroll = new ScrollView(app);
+        scroll.setFillViewport(true);
+        scroll.addView(page);
+        content.addView(scroll);
+    }
+
     void reconnect() {
         clear();
+        destination("/");
+        bars();
         lastMessage = null;
-        content.addView(button("Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        content.addView(button("Reader disconnected · Reconnect", app::recreate), new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     }
 
     void expansion(boolean pending) {
@@ -1442,6 +1500,16 @@ final class Reader {
         app.startActivity(android.content.Intent.createChooser(send, "Share link"));
     }
 
+    private void create() {
+        contents = readerDialog().setTitle("Create").setItems(new String[]{"Write a Note", "Article drafts",
+            "Video, podcast or live studio on Substack", "Start a publication on Substack"}, (dialog, i) -> {
+                if (i == 0) app.writeNote();
+                if (i == 1) app.writeArticle();
+                if (i == 2) app.createOnSite();
+                if (i == 3) app.site("/settings");
+            }).show();
+    }
+
     private void menu() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
@@ -1479,7 +1547,7 @@ final class Reader {
             String route = PATHS[i];
             add.accept(SECTIONS[i], () -> openSection(route));
         }
-        add.accept("Accessibility settings", () -> DebugControls.showSettings(app));
+        add.accept("Moksha Settings", () -> MokshaSettings.show(app));
         LinearLayout choices = column();
         choices.setBackgroundColor(paper);
         for (int i = 0; i < labels.size(); i++) {
@@ -1513,11 +1581,15 @@ final class Reader {
 
     private void appearance() {
         String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
-            "Line spacing · " + SPACING[spacing]};
-        contents = readerDialog().setTitle("Reading · " + size + " sp").setItems(options, (dialog, i) -> {
+            "Line spacing · " + SPACING[spacing], screen.getKeepScreenOn() ? "Allow screen sleep" : "Keep screen awake"};
+        options[theme] += "  ✓";
+        contents = readerDialog().setTitle("Appearance · " + size + " sp").setItems(options, (dialog, i) -> {
             if (i < 3) {
                 prefs.edit().putString("theme", THEMES[i]).apply();
                 palette(THEMES[i]);
+            } else if (i == 6) {
+                screen.setKeepScreenOn(!screen.getKeepScreenOn());
+                prefs.edit().putBoolean("keepAwake", screen.getKeepScreenOn()).apply();
             } else if (i == 5) {
                 contents = readerDialog().setTitle("Line spacing")
                     .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
@@ -1531,7 +1603,9 @@ final class Reader {
                 size = Math.max(15, Math.min(31, size + (i == 3 ? -2 : 2)));
                 prefs.edit().putInt("size", size).apply();
             }
-            if (page != null) show(page); else app.reload();
+            if (page != null) show(page);
+            else if (lastMessage == null) reconnect();
+            else message(lastMessage, lastRetry, confirmed);
         }).show();
     }
 
