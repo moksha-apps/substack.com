@@ -489,10 +489,30 @@ function count(number: unknown) {
   return typeof number === 'number' && Number.isFinite(number) && number >= 0 ? Math.floor(number) : undefined;
 }
 
-/** Keeps known values only, so an incomplete reply never erases a fuller one. */
+/** The reader's own choices, each with the total it moves. */
+const choices: Record<string, string> = {liked: 'likes', restacked: 'restacks', follows: 'followers'};
+/** When the request for the data being learned went out, by the clock. */
+let readAt = 0;
+/** When this page last asked the site to change a choice. What was asked for earlier says nothing about it. */
+const askedAt = new Map<string, number>();
+
+/** Whether something sent at this moment is too old to say what the choice is now. */
+function outdated(fact: Fact, key: string, name: string, sent: number) {
+  return !(sent >= Math.max(Number(fact[name + 'At'] ?? 0), askedAt.get(key + ':' + name) ?? 0));
+}
+
+/** Keeps known values only, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
   const fact = store.get(key) ?? {};
-  for (const [name, item] of Object.entries(next)) if (item !== undefined && item !== '') fact[name] = item;
+  const older = readAt < Number(fact.at ?? 0);
+  const late = Object.keys(choices).filter(name => outdated(fact, key, name, readAt));
+  for (const [name, item] of Object.entries(next)) {
+    if (item === undefined || item === '' || older && name in fact) continue;
+    if (late.some(choice => name === choice || name === choices[choice])) continue;
+    fact[name] = item;
+    if (name in choices) fact[name + 'At'] = readAt;
+  }
+  if (!older) fact.at = readAt;
   // A recording stops being offered as soon as its post is known not to be open to everyone.
   if (fact.open !== true) delete fact.sound;
   store.delete(key);
@@ -572,7 +592,9 @@ function subscription(origin: string, reader: unknown) {
   return {};
 }
 
-function learn(root: unknown) {
+/** Takes over what the site's data says. Sent is when it was asked for. */
+function learn(root: unknown, sent: number) {
+  readAt = Number.isFinite(sent) ? sent : 0;
   let left = 9000;
   const visit = (node: unknown, publication: Json | undefined, depth: number): void => {
     if (!node || typeof node !== 'object' || depth > 10 || left-- <= 0) return;
@@ -601,11 +623,8 @@ function readFacts(doc: Document) {
   try {
     let data = JSON.parse(script.textContent);
     if (typeof data === 'string') data = JSON.parse(data);
-    // Later replies are newer than the data the page arrived with.
-    const stores = [facts, people, publications, memberships];
-    const newer = stores.map(store => new Map(store));
-    learn(data);
-    stores.forEach((store, i) => { for (const [key, fact] of newer[i]) remember(store, key, fact); });
+    // The page was asked for before any reply it fetched, so those stay in force.
+    learn(data, performance.timeOrigin);
   } catch { /* The rows still come from the document. */ }
 }
 
@@ -615,7 +634,7 @@ const entity = (target: unknown) => typeof target === 'string'
 function enrich(row: Json) {
   const fact = facts.get(entity(row.target));
   if (!fact) return;
-  const {body, cover, face, date, by, seconds, paid, open, ...rest} = fact;
+  const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
   if (body && row.kind === 'note' && !row.poll) row.text = body;
   if (cover && !row.src && row.kind !== 'note') row.src = cover;
@@ -723,35 +742,39 @@ function suggested() {
   return [...listing?.people ?? []].map(([key, handle]): Json => {
     const person = people.get(key) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
-      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows};
+      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows, followsAt: person.followsAt};
   });
 }
 
-/** Applies a change the site accepted, whoever asked for it. Returns what was changed. */
-function accept(url: string, method: string, request?: string) {
+/** Applies a change the site accepted, whoever asked for it. Returns what was changed, or nothing for an answer to an earlier request. */
+function accept(url: string, method: string, sent: number, request?: string) {
   const path = new URL(url).pathname;
   const on = method === 'POST';
   const reaction = path.match(/^\/api\/v1\/(comment|post)\/(\d+)\/reaction$/);
-  if (reaction) return toggle((reaction[1] === 'post' ? 'p-' : 'c-') + reaction[2], 'liked', 'likes', on) + (on ? ':like' : ':unlike');
+  if (reaction) return toggle((reaction[1] === 'post' ? 'p-' : 'c-') + reaction[2], 'liked', on, sent, on ? ':like' : ':unlike');
   if (path === '/api/v1/restack/feed' && request) {
     const body = JSON.parse(request);
     const key = body.commentId ? 'c-' + body.commentId : body.postId ? 'p-' + body.postId : '';
-    return key && toggle(key, 'restacked', 'restacks', on) + (on ? ':restack' : ':unrestack');
+    return key && toggle(key, 'restacked', on, sent, on ? ':restack' : ':unrestack');
   }
   const follow = path.match(/^\/api\/v1\/feed\/(\d+)\/follow$/);
   if (follow) for (const [handle, person] of people) if (person.id === Number(follow[1])) {
+    if (outdated(person, handle, 'follows', sent)) return '';
     person.follows = on;
+    person.followsAt = sent;
     return handle + (on ? ':follow' : ':unfollow');
   }
   return '';
 }
 
-function toggle(key: string, name: string, total: string, on: boolean) {
-  const fact = facts.get(key) ?? {};
+function toggle(key: string, name: string, on: boolean, sent: number, done: string) {
+  const fact = facts.get(key) ?? {}, total = choices[name];
+  if (outdated(fact, key, name, sent)) return '';
   if (typeof fact[total] === 'number' && fact[name] !== on) fact[total] = Math.max(0, Number(fact[total]) + (on ? 1 : -1));
   fact[name] = on;
+  fact[name + 'At'] = sent;
   facts.set(key, fact);
-  return key;
+  return key + done;
 }
 
 function actEvidence(doc: Document) {
@@ -1004,7 +1027,10 @@ function extract(doc: Document, profile: string, visible: number) {
   }
   if (person && listing?.path === path && listing.end && !listing.read && !data.rows.length) data.empty = 'There is nothing on this tab.';
   const about = facts.get(entity(path)) ?? (person && people.get(path.split('/')[1].slice(1).toLowerCase()));
-  if (about) Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...about, blocked: true} : about});
+  if (about) {
+    const {at, ...known} = about;
+    Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...known, blocked: true} : known});
+  }
   // Offer continuation only when the signed-in document contains another row.
   if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
     data.rows.length = visible;
@@ -1125,7 +1151,10 @@ startAgent(definePageModule({
             const items = [...menu?.querySelectorAll('[role="menuitem"]:not([disabled],[aria-disabled="true"])') ?? []].filter(item => (item.getAttribute('aria-label') || item.textContent)?.trim() === choice);
             if (items.length !== 1 || items[0] !== element) return false;
           }
-          if (completed === steps.length - 1) request.sent = Date.now();
+          if (completed === steps.length - 1) {
+            request.sent = Date.now();
+            askedAt.set(key + ':' + (op.endsWith('follow') ? 'follows' : restack ? 'restacked' : 'liked'), request.sent);
+          }
           return true;
         },
         until: () => request.done,
@@ -1201,13 +1230,13 @@ startAgent(definePageModule({
         if (response.method === 'GET') {
           if (response.body.length > 2000000 || !/^\s*[{[]/.test(response.body)) return;
           const reply = JSON.parse(response.body);
-          learn(reply);
+          learn(reply, Number(response.sentAt));
           learnList(doc.location.pathname, url, reply);
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
-          const done = accept(response.url, response.method, response.requestBody);
+          const done = accept(response.url, response.method, Number(response.sentAt), response.requestBody);
+          // An answer to an earlier tap can arrive late. It says nothing about this one, and changes nothing.
           if (!done) return;
-          // An answer to an earlier tap can arrive late. It says nothing about this one.
           if (change?.sent && done === change.key + ':' + change.op && Number(response.sentAt) >= change.sent) change.done = true;
         } else return;
         refreshReaders(doc);

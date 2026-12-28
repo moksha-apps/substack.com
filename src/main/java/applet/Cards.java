@@ -597,21 +597,21 @@ final class Cards {
     private final Set<Follow> follows = Collections.newSetFromMap(new WeakHashMap<>());
 
     View followButton(JSONObject row) {
-        return followButton(row.optString("target").replaceFirst("^/@", "").toLowerCase(java.util.Locale.ROOT), row.optBoolean("follows"));
+        return followButton(row.optString("target").replaceFirst("^/@", "").toLowerCase(java.util.Locale.ROOT), row.optBoolean("follows"), row.optLong("followsAt"));
     }
 
     /** Follows at once and puts it back if Substack refuses. Unfollowing asks first. */
-    View followButton(String key, boolean site) { return new Follow(key, site).button; }
+    View followButton(String key, boolean site, long asked) { return new Follow(key, site, asked).button; }
 
     private final class Follow {
         private final String key;
         private final boolean site;
         private final TextView button;
 
-        Follow(String key, boolean site) {
+        Follow(String key, boolean site, long asked) {
             this.key = key;
             this.site = site;
-            if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, key, site);
+            if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, key, site, asked);
             button = reader.kit.button("", null, Kit.Look.FILLED, true, this::tap);
             // The set forgets a button once its page is gone.
             button.setTag(this);
@@ -646,7 +646,7 @@ final class Cards {
     Boolean state(Changes.Kind kind, String key, JSONObject row) {
         Boolean page = page(kind, row);
         if (app.changes == null || key == null) return page;
-        app.changes.seen(kind, key, page);
+        app.changes.seen(kind, key, page, row.optLong(kind.field + "At"));
         return app.changes.on(kind, key, page);
     }
 

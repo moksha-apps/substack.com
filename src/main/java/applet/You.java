@@ -166,8 +166,7 @@ final class You {
         } else {
             followKey = handle.substring(1).toLowerCase(java.util.Locale.ROOT);
             if (about.has("follows")) {
-                if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, followKey, about.optBoolean("follows"));
-                actions.addView(reader.cards.followButton(followKey, about.optBoolean("follows")), wide(0));
+                actions.addView(reader.cards.followButton(followKey, about.optBoolean("follows"), about.optLong("followsAt")), wide(0));
             }
             String home = about.optString("home");
             if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,

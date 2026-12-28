@@ -752,6 +752,13 @@ public final class MainActivity extends ComponentActivity {
                         if (dirty) playback.pageReplaced();
                         dirty = false;
                         reader.verifyOwner(owner);
+                        boolean shut = Erasure.closed(prefs(), owner);
+                        // Ready before the page is drawn, so what it says can settle an unanswered change.
+                        if (firstProof && !shut) changes = new Changes(this, owner, session, main, worker,
+                            () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
+                                public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
+                                public void refused(Changes.Kind kind, String key, String where, boolean unsure) { reader.refused(kind, where, unsure); }
+                            });
                         if (reader.hasRows() && page.optJSONArray("rows") != null &&
                                 page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
                             // Ignore a brief empty DOM while this same signed-in route is rendering.
@@ -760,7 +767,6 @@ public final class MainActivity extends ComponentActivity {
                                     reader.show(page);
                             }, 450);
                         } else reader.show(page);
-                        boolean shut = Erasure.closed(prefs(), owner);
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, session, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
@@ -774,11 +780,6 @@ public final class MainActivity extends ComponentActivity {
                         else if (firstProof) {
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
-                            changes = new Changes(this, owner, session, main, worker,
-                                () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
-                                    public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
-                                    public void refused(Changes.Kind kind, String key, String where, boolean unsure) { reader.refused(kind, where, unsure); }
-                                });
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");
@@ -786,6 +787,7 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                         }
+                        if (firstProof) looked();
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {
@@ -1096,17 +1098,39 @@ public final class MainActivity extends ComponentActivity {
 
     void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null, null); }
 
-    /** Shows the item an unanswered change was for. Only seeing that page lets the next change go. */
-    void check(Changes changes) { verifiedVisit(changes.where(), "See if your change is there, then close", changes.look(), null); }
+    /** Shows the item an unanswered change was for. */
+    void check(Changes changes) {
+        looking = new String[]{observedScope, changes.unanswered(), changes.where(), ""};
+        verifiedVisit(changes.where(), "See if your change is there, then close", looking, null);
+    }
 
-    private void verifiedVisit(String target, String hint, Runnable shown, Leaving leave) {
+    /** The account, its unanswered change, the page of that item, and if that very page was opened. */
+    private String[] looking;
+
+    /** Back from that page. Only the person can say what it showed, unless Substack has just said so itself. */
+    private void looked() {
+        String[] asked = looking;
+        looking = null;
+        if (asked == null || changes == null || !asked[0].equals(observedScope) || asked[1].isEmpty() || !asked[1].equals(changes.unanswered())) return;
+        if (asked[3].isEmpty()) {
+            reader.notice("Substack opened another page, so the last change is still unchecked");
+            return;
+        }
+        String word = changes.word();
+        reader.readerDialog().setTitle("Did you check it?")
+            .setMessage("Substack never answered your last " + word + ". If you saw the item on its page, you know if the " + word + " is there, and you can go on.")
+            .setNegativeButton("Not yet", null)
+            .setPositiveButton("I checked", (d, i) -> { if (changes != null && asked[0].equals(observedScope)) changes.reviewed(asked[1]); }).show();
+    }
+
+    private void verifiedVisit(String target, String hint, String[] look, Leaving leave) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope,error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            site(target, hint, shown, leave);
+            site(target, hint, look, leave);
         },main);
     }
 
@@ -1384,9 +1408,10 @@ public final class MainActivity extends ComponentActivity {
 
     void site(String target, String detail) { site(target, detail, null, null); }
 
-    private void site(String target, String detail, Runnable shown, Leaving leave) {
+    private void site(String target, String detail, String[] look, Leaving leave) {
         if (session == null || website) return;
         leaving = leave;
+        looking = look;
         signing = "/sign-in".equals(target);
         playback.stop();
         invalidate();
@@ -1395,6 +1420,18 @@ public final class MainActivity extends ComponentActivity {
         dirty = true;
         CompletableFuture<Boolean> ready = target == null ? CompletableFuture.completedFuture(true)
             : session.loadPath("main", target);
+        // Substack can answer an address with another page. Seeing that one proves nothing.
+        if (look != null) ready = ready.thenComposeAsync(ok -> {
+            if (!ok || !current(ticket)) return CompletableFuture.completedFuture(ok);
+            CompletableFuture<Boolean> asked = new CompletableFuture<>();
+            handler.postDelayed(() -> asked.complete(true), 5000);
+            session.control("main", "checkSite", "{\"route\":" + JSONObject.quote(target) + "}", JSON, raw -> raw)
+                .whenCompleteAsync((raw, failure) -> {
+                    if (failure == null && raw != null && raw.contains("\"status\"") && !raw.contains("\"moved\"")) look[3] = "opened";
+                    asked.complete(true);
+                }, main);
+            return asked;
+        }, main);
         ready.whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
@@ -1407,7 +1444,7 @@ public final class MainActivity extends ComponentActivity {
                     if (current(ticket)) { invalidate(); unsure(); return; }
                     leaving = null;
                 }
-                if (open && shown != null) shown.run();
+                if (!open && look != null) looking = null;
                 if (current(ticket) && (error != null || !opened)) read(true);
             }, main);
         }, main);

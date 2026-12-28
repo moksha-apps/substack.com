@@ -80,12 +80,13 @@ final class Changes {
 
     boolean sending(Kind kind, String key) { return (kind + key).equals(sending); }
 
-    /** The page has caught up, so its own value can be drawn again. */
-    void seen(Kind kind, String key, Boolean page) {
+    /** The page has caught up, so its own value can be drawn again. Asked is when the page requested that value. */
+    void seen(Kind kind, String key, Boolean page, long asked) {
         if (page == null || sending(kind, key)) return;
         if (page.equals(shown.get(kind + key))) shown.remove(kind + key);
-        // Substack now shows what an unanswered change asked for, so that one is settled.
-        Submission waiting = settling || sending != null || !store.contains("pending") ? null : pending();
+        // Only what Substack was asked after the change went unanswered can settle it. A row drawn again can't.
+        long since = store.getLong("unanswered", Long.MAX_VALUE);
+        Submission waiting = settling || sending != null || asked <= since ? null : pending();
         if (waiting != null && waiting.getTarget().equals((page ? kind.on : kind.off) + ":" + key)) {
             settling = true;
             finish(waiting);
@@ -137,7 +138,9 @@ final class Changes {
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!live.getAsBoolean() || error != null) return;
             if (receipt.isEmpty()) forget(action);
-            else if (!"dispatched".equals(receipt.get().getStatus())) finish(action);
+            else if ("dispatched".equals(receipt.get().getStatus())) {
+                if (!store.contains("unanswered")) store.edit().putLong("unanswered", System.currentTimeMillis()).apply();
+            } else if (!"dispatched".equals(receipt.get().getStatus())) finish(action);
         }, main);
     }
 
@@ -154,11 +157,16 @@ final class Changes {
         return kind == Kind.FOLLOW ? "/@" + key : key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
     }
 
-    /** To run once that place is on screen. The person then sees what became of the change, so it no longer blocks the next. */
-    Runnable look() {
-        String asked = store.getString("pending", "");
-        // The account is proved again after a visit. The record is closed then.
-        return () -> { if (asked.equals(store.getString("pending", ""))) store.edit().putBoolean("reviewed", true).apply(); };
+    /** Names the unanswered change, so an answer about it can't settle another one. */
+    String unanswered() { return unsettled() && !settling ? store.getString("pending", "") : ""; }
+
+    /** What the unanswered change was, as a word. */
+    String word() { return store.getString("pending", "").split(":", 2)[0]; }
+
+    /** The person looked at the item on Substack and says so. That closes this change and no other. */
+    void reviewed(String asked) {
+        Submission action = pending();
+        if (action != null && !settling && asked.equals(unanswered())) { settling = true; finish(action); }
     }
 
     private Submission pending() {
@@ -174,6 +182,7 @@ final class Changes {
 
     private void undo(Kind kind, String key, String where, Boolean before, boolean unsure) {
         sending = null;
+        if (unsure) store.edit().putLong("unanswered", System.currentTimeMillis()).apply();
         if (before == null) shown.remove(kind + key); else shown.put(kind + key, before);
         listener.moved(kind, key);
         listener.refused(kind, key, where == null ? place(kind, key) : where, unsure);
@@ -182,15 +191,15 @@ final class Changes {
     private void finish(Submission action) {
         CompletableFuture.supplyAsync(() -> action.equals(pending()) && store.edit().putBoolean("reviewed", true).commit(), worker)
             .whenCompleteAsync((saved, failure) -> {
-                if (!live.getAsBoolean() || failure != null || !saved) return;
+                if (!live.getAsBoolean() || failure != null || !saved) { settling = false; return; }
                 session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
-                    if (error == null && live.getAsBoolean()) forget(action);
+                    if (error == null && live.getAsBoolean()) forget(action); else settling = false;
                 }, main);
             }, main);
     }
 
     private CompletableFuture<Boolean> write(String pending, String where) {
-        return CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", false).putString("pending", pending)
+        return CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", false).remove("unanswered").putString("pending", pending)
             .putString("where", where == null ? "" : where).commit(), worker);
     }
 
