@@ -470,8 +470,11 @@ final class Reader {
         label.setText(value);
         label.setTextSize(sp);
         label.setTextColor(color);
-        if (warm && (face == Typeface.DEFAULT || face == Typeface.DEFAULT_BOLD))
-            face = Typeface.create("sans-serif-rounded", face.getStyle());
+        if (warm) {
+            if (face == Typeface.DEFAULT) face = Fonts.display(app, 400);
+            else if (face == Typeface.DEFAULT_BOLD) face = Fonts.display(app, 700);
+            else if (face == Typeface.MONOSPACE) face = Fonts.mono(app);
+        }
         label.setTypeface(face);
         label.setIncludeFontPadding(false);
         return label;
@@ -503,6 +506,7 @@ final class Reader {
         b.setText(title);
         b.setTextColor(accent);
         b.setTextSize(15);
+        if (warm) b.setTypeface(Fonts.display(app, 500));
         b.setAllCaps(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
@@ -514,7 +518,7 @@ final class Reader {
     private void selection(Button tab, boolean active) {
         tab.setSelected(active);
         if (!active) return;
-        tab.setTypeface(Typeface.DEFAULT_BOLD);
+        tab.setTypeface(warm ? Fonts.display(app, 700) : Typeface.DEFAULT_BOLD);
         tab.setTextColor(ink);
         GradientDrawable background = new GradientDrawable();
         background.setCornerRadius(dp(warm ? 3 : 15));
@@ -730,7 +734,7 @@ final class Reader {
             tab.setSelected(active);
             tab.setTextColor(active ? ink : muted);
             tab.setTextSize(12);
-            tab.setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            tab.setTypeface(warm ? Fonts.display(app, active ? 700 : 400) : active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
             tab.setCompoundDrawablePadding(dp(3));
             tab.setPadding(0,dp(5),0,dp(3));

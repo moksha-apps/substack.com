@@ -18,6 +18,16 @@ final class Horizon extends View {
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
 
+    // The reference frames the art at 390 by 330, so keep that ratio at any
+    // width rather than letting a fixed height flatten the sun and hills. A cap
+    // keeps it from dominating short or landscape screens.
+    @Override protected void onMeasure(int widthSpec, int heightSpec) {
+        int width = MeasureSpec.getSize(widthSpec);
+        int height = Math.round(width * 330f / 390f);
+        int cap = getResources().getDisplayMetrics().heightPixels * 42 / 100;
+        setMeasuredDimension(width, Math.min(height, cap));
+    }
+
     @Override protected void onSizeChanged(int w, int h, int oldWidth, int oldHeight) {
         sky = new LinearGradient(0, 0, 0, h, 0xfff2d6c4, 0xffeba985, Shader.TileMode.CLAMP);
     }
@@ -28,7 +38,7 @@ final class Horizon extends View {
         canvas.drawPaint(paint);
         paint.setShader(null);
         paint.setColor(0xfff6ebe0);
-        canvas.drawCircle(.49f * w, .2f * h, .125f * h, paint);
+        canvas.drawCircle(.5f * w, .19f * h, .115f * h, paint);
         for (int i = 0; i < colors.length; i++) {
             float y = (.51f + i * .13f) * h;
             hills.rewind();

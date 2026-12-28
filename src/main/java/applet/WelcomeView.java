@@ -3,6 +3,9 @@ package applet;
 import android.content.Context;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -20,13 +23,14 @@ final class WelcomeView extends ScrollView {
         setFillViewport(true);
         setBackgroundColor(paper);
         LinearLayout page = column();
-        page.addView(new Horizon(context), -1, Math.min(dp(300), getResources().getDisplayMetrics().heightPixels / 3));
+        page.addView(new Horizon(context), new LinearLayout.LayoutParams(-1, -2));
         LinearLayout copy = column();
         copy.setPadding(dp(20), dp(24), dp(20), dp(16));
         TextView label = label("MOKSHA · SUBSTACK.COM", 12, accent, Typeface.MONOSPACE);
         label.setLetterSpacing(.08f);
         copy.addView(label);
-        TextView heading = label("Your letters,\nall in one place.", 32, ink, Typeface.DEFAULT_BOLD);
+        TextView heading = label(headline(ink, accent), 32, ink, Typeface.DEFAULT_BOLD);
+        heading.setLineSpacing(0, 1.05f);
         heading.setPadding(0, dp(14), 0, dp(12));
         ViewCompat.setAccessibilityHeading(heading, true);
         copy.addView(heading);
@@ -69,12 +73,25 @@ final class WelcomeView extends ScrollView {
         return shape;
     }
 
-    private TextView label(String value, int size, int color, Typeface face) {
+    // The second line carries the brand wine in the Moksha theme, so the greeting
+    // reads as two beats. Classic themes keep one ink colour for a flatter look.
+    private CharSequence headline(int ink, int accent) {
+        String first = "Your letters,\n", second = "all in one place.";
+        SpannableString text = new SpannableString(first + second);
+        text.setSpan(new ForegroundColorSpan(warm ? accent : ink),
+            first.length(), text.length(), Spanned.SPAN_INCLUSIVE_EXCLUSIVE);
+        return text;
+    }
+
+    private TextView label(CharSequence value, int size, int color, Typeface face) {
         TextView label = new TextView(getContext());
         label.setText(value);
         label.setTextSize(size);
         label.setTextColor(color);
-        if (warm && face != Typeface.MONOSPACE) face = Typeface.create("sans-serif-rounded",face.getStyle());
+        if (warm) {
+            if (face == Typeface.MONOSPACE) face = Fonts.mono(getContext());
+            else face = Fonts.display(getContext(), face == Typeface.DEFAULT_BOLD ? 700 : 400);
+        }
         label.setTypeface(face);
         label.setIncludeFontPadding(false);
         return label;
@@ -84,6 +101,7 @@ final class WelcomeView extends ScrollView {
         Button button = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);
         button.setText(title);
         button.setTextSize(15);
+        if (warm) button.setTypeface(Fonts.display(getContext(), 500));
         button.setAllCaps(false);
         button.setMinimumHeight(dp(48));
         button.setPadding(dp(10), dp(8), dp(10), dp(8));
