@@ -17,6 +17,8 @@ final class Shelf {
     final Reader reader;
     final String owner;
     private final Executor worker;
+    /** Whether the last write of the list worked. Only the worker sets and reads it. */
+    private volatile boolean written = true;
     private final AtomicFile file;
     private final Saved pages;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -102,6 +104,15 @@ final class Shelf {
 
     private void persist() { persist(null, null); }
 
+    /** Says what was done once the list that holds it is safely on the phone. A failed write speaks for itself. */
+    void tell(String words, String action, Runnable tap) {
+        if (!opened()) return;
+        worker.execute(() -> {
+            if (!written) return;
+            app.main.execute(() -> { if (!closed && !app.isDestroyed()) reader.notice(words, action, tap); });
+        });
+    }
+
     /**
      * Writes the list. Only when it is safely on the phone does the clean-up run, as part of the same job, and
      * then what follows on the main thread. That is told if everything the clean-up was for is gone.
@@ -120,12 +131,17 @@ final class Shelf {
                 File base = file.getBaseFile();
                 if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
                     throw new IOException("Not replaced");
+                written = true;
                 boolean gone = clean == null || clean.getAsBoolean();
                 if (then != null) app.main.execute(() -> then.accept(gone));
             } catch (IOException failure) {
+                written = false;
                 if (out != null) file.failWrite(out);
                 handler.post(() -> {
-                    if (!closed && (ticket == write || clean != null)) reader.notice("Your phone is full, so that wasn't saved.", "Try again", () -> changed(clean, then));
+                    if (!closed && (ticket == write || clean != null)) reader.notice("Your phone is full, so that wasn't saved.", "Try again", () -> {
+                        changed(clean, then);
+                        if (clean == null) tell("Saved on this phone", null, null);
+                    });
                 });
             }
         });
@@ -167,7 +183,7 @@ final class Shelf {
         if (has(item.link)) { pages.choose(Set.of(item.link), false); return; }
         if (!hold(item)) return;
         if (choose || asks()) pages.choose(Set.of(item.link), true);
-        else reader.notice(book.defaultTag.isEmpty() ? "Saved" : "Saved to " + book.defaultTag,
+        else tell(book.defaultTag.isEmpty() ? "Saved" : "Saved to " + book.defaultTag,
             book.defaultTag.isEmpty() ? "Add to category" : "Change", () -> { if (ready() && has(item.link)) pages.choose(Set.of(item.link), true); });
     }
 
@@ -196,7 +212,7 @@ final class Shelf {
         for (Library.Item item : gone) left.add(item.link);
         Object leaving = copies.leave(left);
         changed(null, done -> copies.removeAfter(left, leaving, Snack.time(app, true) + 1000L));
-        reader.notice(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", () -> {
+        tell(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", () -> {
             // Another page may have opened its own shelf for this account since.
             Shelf now = app.shelf;
             if (now == null || !now.owner.equals(owner) || !now.ready()) return;
@@ -217,7 +233,7 @@ final class Shelf {
         for (Library.Item item : book.items.values()) if (item.tags.contains(name)) members.add(item);
         book.deleteCategory(name);
         changed();
-        reader.notice("“" + name + "” deleted", "Undo", () -> {
+        tell("“" + name + "” deleted", "Undo", () -> {
             if (!ready() || !book.category(null, name, color)) return;
             book.categories.remove(name);
             book.categories.add(Math.min(at, book.categories.size()), name);
@@ -269,7 +285,7 @@ final class Shelf {
         changed();
         if (reader.prefs.getBoolean("autoDownload", false)
             && !app.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()) downloads.start(row, true);
-        reader.notice(first ? "Plays next" : "Added to Up next", "View", this::queue);
+        tell(first ? "Plays next" : "Added to Up next", "View", this::queue);
     }
 
     void queue() { if (ready()) pages.queue(); }
@@ -366,7 +382,7 @@ final class Shelf {
                 if (more) { pages.redraw(); handler.postDelayed(this, 16); return; }
                 copying = false;
                 changed();
-                reader.notice(batch.added + batch.full + batch.skipped == 0 ? "Nothing new to bring over" : batch.summary(),
+                tell(batch.added + batch.full + batch.skipped == 0 ? "Nothing new to bring over" : batch.summary(),
                     "See them", () -> { if (ready()) pages.list(book.importTag.isEmpty() ? null : book.importTag); });
             }
         };
@@ -377,7 +393,7 @@ final class Shelf {
         if (!copying) return;
         copying = false;
         changed();
-        reader.notice("Stopped. " + batch.added + (batch.added == 1 ? " is" : " are") + " saved.", "Carry on", this::carryOn);
+        tell("Stopped. " + batch.added + (batch.added == 1 ? " is" : " are") + " saved.", "Carry on", this::carryOn);
     }
 
     void transfer(Uri uri, String type, boolean notes, Bitmap image, String article) {

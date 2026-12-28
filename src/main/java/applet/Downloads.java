@@ -188,17 +188,28 @@ final class Downloads {
     private void finish(Job job, String problem) {
         running = null;
         if (jobs.get(job.id) == job) jobs.remove(job.id);
-        if (job.stopped || closed) file(job.id).delete();
-        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
-        else try {
-            job.row.put("bytes", job.received);
+        if (job.stopped || closed) {
+            if (index.contains(job.id)) index.edit().remove(job.id).apply();
+            file(job.id).delete();
+        } else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
+        else {
             kept.put(job.id, job.row);
-            index.edit().putString(job.id, job.row.toString()).apply();
             reader.notice("Downloaded", "View", reader::downloads);
-        } catch (JSONException impossible) { file(job.id).delete(); }
+        }
         reader.downloaded();
         next();
         changed();
+    }
+
+    /** Lists a file that arrived, under the lock a removal takes. One that can't be listed is not kept, as nothing could play or remove it. */
+    private boolean list(Job job) {
+        try {
+            job.row = new JSONObject(job.row.toString()).put("bytes", job.received);
+            if (index.edit().putString(job.id, job.row.toString()).commit()) return true;
+        } catch (JSONException impossible) { /* Treated as unlisted. */ }
+        index.edit().remove(job.id).apply();
+        file(job.id).delete();
+        return false;
     }
 
     /** Returns what went wrong in words, or nothing when the whole file arrived. */
@@ -237,7 +248,7 @@ final class Downloads {
                 } finally { connection.disconnect(); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
-                    return part.renameTo(file(job.id)) ? "" : "This phone couldn't keep the episode";
+                    return part.renameTo(file(job.id)) && list(job) ? "" : "This phone couldn't keep the episode";
                 }
             }
         } catch (IOException | RuntimeException failure) {

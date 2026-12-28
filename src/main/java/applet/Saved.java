@@ -244,7 +244,7 @@ final class Saved {
                         for (String link : view.picked) book().items.get(link).tags.add(choose);
                         page.panel.dismiss();
                         shelf.changed();
-                        reader.notice("Added to " + choose);
+                        shelf.tell("Added to " + choose, null, null);
                     });
                     Kit.enable(done, !view.picked.isEmpty());
                     FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-1, -2);
@@ -435,7 +435,7 @@ final class Saved {
             menu.item("minus", "Take out of " + tag, () -> {
                 item.tags.remove(tag);
                 shelf.changed();
-                reader.notice("Taken out of " + tag + ". Still in saved.", "Undo", () -> {
+                shelf.tell("Taken out of " + tag + ". Still in saved.", "Undo", () -> {
                     if (shelf.ready() && book().colors.containsKey(tag)) { item.tags.add(tag); shelf.changed(); }
                 });
             });
@@ -524,7 +524,7 @@ final class Saved {
             String old = item.note;
             item.note = "";
             shelf.changed();
-            reader.notice("Note deleted", "Undo", () -> { if (shelf.has(item.link)) { item.note = old; shelf.changed(); } });
+            shelf.tell("Note deleted", "Undo", () -> { if (shelf.has(item.link)) { item.note = old; shelf.changed(); } });
             if (then != null) then.run();
         });
         sheet(spec);
@@ -636,8 +636,8 @@ final class Saved {
                 }
             }
             shelf.changed();
-            if (fresh) reader.notice(on.isEmpty() ? "Saved" : "Saved to " + String.join(" and ", on), "Change", () -> { if (shelf.ready() && links.stream().allMatch(shelf::has)) choose(links, true); });
-            else if (!one) reader.notice(on.isEmpty() ? "Categories changed" : "Added to " + String.join(" and ", on));
+            if (fresh) shelf.tell(on.isEmpty() ? "Saved" : "Saved to " + String.join(" and ", on), "Change", () -> { if (shelf.ready() && links.stream().allMatch(shelf::has)) choose(links, true); });
+            else if (!one) shelf.tell(on.isEmpty() ? "Categories changed" : "Added to " + String.join(" and ", on), null, null);
         }));
         draw[0].run();
         changed(find, words -> draw[0].run());
@@ -743,7 +743,7 @@ final class Saved {
             Set<Library.Item> moved = new LinkedHashSet<>(), added = new HashSet<>();
             for (Library.Item item : book().items.values()) if (item.tags.remove(from)) { moved.add(item); if (item.tags.add(to)) added.add(item); }
             shelf.changed();
-            reader.notice("Moved " + posts(moved.size()) + " to " + to, "Undo", () -> {
+            shelf.tell("Moved " + posts(moved.size()) + " to " + to, "Undo", () -> {
                 if (!shelf.ready() || !book().colors.containsKey(from)) return;
                 for (Library.Item item : moved) if (shelf.has(item.link)) { item.tags.add(from); if (added.contains(item)) item.tags.remove(to); }
                 shelf.changed();
@@ -942,8 +942,8 @@ final class Saved {
                 if (!now.equals(fit)) { restore(backup, now); return; }
                 int count = book().merge(backup);
                 shelf.changed();
-                reader.notice("Added " + count + "." + (fit.known() == 0 ? "" : " " + fit.known() + (fit.known() == 1 ? " was" : " were") + " already here.")
-                    + (fit.posts() == 0 ? "" : " " + fit.posts() + " didn't fit."));
+                shelf.tell("Added " + count + "." + (fit.known() == 0 ? "" : " " + fit.known() + (fit.known() == 1 ? " was" : " were") + " already here.")
+                    + (fit.posts() == 0 ? "" : " " + fit.posts() + " didn't fit."), null, null);
             }));
     }
 
@@ -1046,7 +1046,7 @@ final class Saved {
                 List<String> old = new ArrayList<>(book().queue);
                 book().queue.clear();
                 shelf.changed();
-                reader.notice("Up next is empty", "Undo", () -> { if (shelf.ready()) { book().queue.addAll(0, old); shelf.changed(); } });
+                shelf.tell("Up next is empty", "Undo", () -> { if (shelf.ready()) { book().queue.addAll(0, old); shelf.changed(); } });
             });
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
@@ -1083,7 +1083,7 @@ final class Saved {
                     if (spot < 0) return;
                     book().queue.remove(spot);
                     shelf.changed();
-                    reader.notice("Removed from Up next", "Undo", () -> { if (shelf.ready() && !book().queue.contains(link)) { book().queue.add(Math.min(spot, book().queue.size()), link); shelf.changed(); } });
+                    shelf.tell("Removed from Up next", "Undo", () -> { if (shelf.ready() && !book().queue.contains(link)) { book().queue.add(Math.min(spot, book().queue.size()), link); shelf.changed(); } });
                 }), kit.p.ink, () -> { Panel.closeAll(); app.link(link); }));
             }
             box.addView(new Order(kit, lines, names, (from, to) -> {
