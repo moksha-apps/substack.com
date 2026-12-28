@@ -659,14 +659,22 @@ final class Saved {
         wrong.setVisibility(View.GONE);
         box.addView(wrong);
         box.addView(label("Colour"));
-        LinearLayout colors = kit.row();
+        LinearLayout colors = kit.column();
+        // Six squares of 48 fit side by side on a wide sheet only. A narrow one gets two rows of three.
+        int across = app.getResources().getConfiguration().screenWidthDp >= 380 ? Shelf.TINTS.length : 3;
         int[] color = {old == null ? book().categories.size() % Shelf.TINTS.length : book().colors.get(old)};
         Runnable[] paint = new Runnable[1];
         paint[0] = () -> {
             colors.removeAllViews();
+            LinearLayout line = null;
             for (int i = 0; i < Shelf.TINTS.length; i++) {
                 int index = i;
                 boolean on = color[0] == i;
+                if (i % across == 0) {
+                    line = kit.row();
+                    if (i > 0) line.setPadding(0, kit.dp(8), 0, 0);
+                    colors.addView(line, -1, -2);
+                }
                 FrameLayout square = new FrameLayout(app);
                 android.graphics.drawable.GradientDrawable fill = kit.shape(Shelf.TINTS[i], 3);
                 if (on) fill.setStroke(kit.dp(2.5), kit.p.ink);
@@ -677,8 +685,8 @@ final class Saved {
                 Kit.role(square, android.widget.RadioButton.class);
                 kit.tap(square, () -> { color[0] = index; paint[0].run(); });
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, kit.dp(48), 1);
-                at.setMarginEnd(i == Shelf.TINTS.length - 1 ? 0 : kit.dp(8));
-                colors.addView(square, at);
+                at.setMarginEnd((i + 1) % across == 0 ? 0 : kit.dp(8));
+                line.addView(square, at);
             }
         };
         paint[0].run();

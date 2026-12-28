@@ -366,8 +366,7 @@ final class Shelf {
                 if (more) { pages.redraw(); handler.postDelayed(this, 16); return; }
                 copying = false;
                 changed();
-                int added = batch.added, known = batch.duplicates;
-                reader.notice(added == 0 ? "Nothing new to bring over" : "Added " + added + "." + (known == 0 ? "" : " " + known + (known == 1 ? " was" : " were") + " already here.") + (batch.full == 0 ? "" : " Your phone's list is full, so " + batch.full + " stayed on Substack."),
+                reader.notice(batch.added + batch.full + batch.skipped == 0 ? "Nothing new to bring over" : batch.summary(),
                     "See them", () -> { if (ready()) pages.list(book.importTag.isEmpty() ? null : book.importTag); });
             }
         };
