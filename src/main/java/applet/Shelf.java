@@ -507,9 +507,9 @@ final class Shelf {
         });
     }
 
-    void transfer(Uri uri, String type, boolean notes) {
+    void transfer(Uri uri, String type, boolean notes, android.graphics.Bitmap image) {
         if (!ready() || !"content".equals(uri.getScheme())) return;
-        Library data = book.snapshot();
+        Library data = type.equals("png") || type.equals("restore") ? null : book.snapshot();
         worker.execute(() -> {
             try {
                 if (type.equals("restore")) {
@@ -532,7 +532,9 @@ final class Shelf {
                 } else {
                     try (OutputStream out = app.getContentResolver().openOutputStream(uri,"wt")) {
                         if (out == null) throw new IOException();
-                        if (type.equals("backup")) data.write(out,notes,false);
+                        if (type.equals("png")) {
+                            if (image == null || !image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)) throw new IOException();
+                        } else if (type.equals("backup")) data.write(out,notes,false);
                         else data.export(out,notes,type.equals("csv"));
                     }
                     handler.post(() -> toast("Copy exported"));

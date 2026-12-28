@@ -1199,8 +1199,39 @@ final class Reader {
         int width = Math.max(dp(160), screen.getWidth() - dp(40));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
         params.bottomMargin = dp(10);
+        view.setOnClickListener(v -> {
+            if (view.getDrawable() instanceof android.graphics.drawable.BitmapDrawable drawable)
+                previewImage(drawable.getBitmap(),"Photo preview");
+            else Toast.makeText(app,"Image unavailable. Check the original on Substack.",Toast.LENGTH_SHORT).show();
+        });
+        if (view.getContentDescription() == null || view.getContentDescription().length() == 0)
+            view.setContentDescription("Open photo");
         box.addView(view, params);
+    }
 
+    private void previewImage(android.graphics.Bitmap image, String title) {
+        if (page == null) return;
+        if (image == null) {
+            Toast.makeText(app,"Select a shorter quote",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ImageView preview = new ImageView(app);
+        preview.setImageBitmap(image);
+        preview.setAdjustViewBounds(true);
+        preview.setMaxHeight(app.getResources().getDisplayMetrics().heightPixels * 2 / 3);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        contents = readerDialog().setTitle(title).setView(preview).setNegativeButton("Close",null)
+            .setPositiveButton("Save PNG",(d,i) -> app.exportImage(image)).show();
+    }
+
+    private void quote(String value,String source) {
+        if (value.length() > 1200 || value.isBlank()) {
+            Toast.makeText(app,"Select up to 1,200 characters",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        app.prepareQuote(value,source,paper,ink,accent,image -> {
+            if (contents == null || !contents.isShowing()) previewImage(image,"Quote preview");
+        });
     }
 
     private View profile(JSONObject row) {
@@ -1293,16 +1324,18 @@ final class Reader {
         label.setCustomSelectionActionModeCallback(new android.view.ActionMode.Callback() {
             public boolean onCreateActionMode(android.view.ActionMode mode, android.view.Menu menu) {
                 menu.add(0, 1001, 0, "Share quote");
+                menu.add(0, 1002, 1, "Save quote image");
                 return true;
             }
             public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
             public boolean onActionItemClicked(android.view.ActionMode mode, android.view.MenuItem item) {
-                if (item.getItemId() != 1001 || page == null || !article) return false;
+                if ((item.getItemId() != 1001 && item.getItemId() != 1002) || page == null || !article) return false;
                 int a = label.getSelectionStart(), b = label.getSelectionEnd();
                 if (a < 0 || b < 0 || a == b) return false;
                 String quote = label.getText().subSequence(Math.min(a,b),Math.max(a,b)).toString();
                 mode.finish();
-                shareUrl("“" + quote + "”\nhttps://substack.com" + destination);
+                if (item.getItemId() == 1002) quote(quote, "substack.com" + destination);
+                else shareUrl("“" + quote + "”\nhttps://substack.com" + destination);
                 return true;
             }
             public void onDestroyActionMode(android.view.ActionMode mode) {}
@@ -1845,11 +1878,14 @@ final class Reader {
 
     private void rowMenu(JSONObject row) {
         String link = Shelf.item(row).link;
-        String[] options = {"Copy link", "Share link", "Open original on Substack"};
+        String[] options = "note".equals(row.optString("kind"))
+            ? new String[]{"Copy link","Share link","Open original on Substack","Save Note excerpt as image"}
+            : new String[]{"Copy link","Share link","Open original on Substack"};
         contents = readerDialog().setTitle("Post options").setItems(options, (d,i) -> {
             if (page == null) return;
             if (i == 0) copyLink(link);
             else if (i == 1) shareUrl(link);
+            else if (i == 3) quote(row.optString("text"),row.optString("author") + " · " + link);
             else if (link.startsWith("https://substack.com/")) app.site(row.optString("target"));
             else app.link(link);
         }).show();

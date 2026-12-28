@@ -42,12 +42,28 @@ public final class MainActivity extends ComponentActivity {
     private String copyOwner, checkedAtLaunch;
     private String pickerOwner, pickerType;
     private boolean includeNotes;
+    private android.graphics.Bitmap pickedImage;
+
+    void prepareQuote(String value, String source, int paper, int ink, int accent, java.util.function.Consumer<android.graphics.Bitmap> result) {
+        long ticket = generation;
+        if (!current(ticket) || observedScope == null) return;
+        CompletableFuture.supplyAsync(() -> QuoteImage.render(value,source,paper,ink,accent),worker)
+            .whenCompleteAsync((image,error) -> {
+                if (current(ticket) && observedScope != null) result.accept(error == null ? image : null);
+            }, main);
+    }
+
+    void exportImage(android.graphics.Bitmap image) {
+        if (observedScope == null || !current(generation)) return;
+        pickedImage = image;
+        pickLibrary(observedScope,"png",false);
+    }
     private android.net.Uri pickedFile;
     private final androidx.activity.result.ActivityResultLauncher<android.content.Intent> picker =
         registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
             if (pickerOwner == null) return;
             pickedFile = result.getResultCode() == RESULT_OK && result.getData() != null ? result.getData().getData() : null;
-            if (pickedFile == null) pickerOwner = null;
+            if (pickedFile == null) { pickerOwner = null; pickedImage = null; }
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
@@ -59,18 +75,20 @@ public final class MainActivity extends ComponentActivity {
         boolean restore = type.equals("restore");
         var intent = new android.content.Intent(restore ? android.content.Intent.ACTION_OPEN_DOCUMENT
             : android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
-            .setType(restore ? "*/*" : type.equals("csv") ? "text/csv" : type.equals("html") ? "text/html" : "application/octet-stream");
+            .setType(restore ? "*/*" : type.equals("png") ? "image/png" : type.equals("csv") ? "text/csv" : type.equals("html") ? "text/html" : "application/octet-stream");
         if (!restore) intent.putExtra(android.content.Intent.EXTRA_TITLE,"Substack." + type);
         try { picker.launch(intent); }
         catch (android.content.ActivityNotFoundException unavailable) {
             pickerOwner = null;
+            pickedImage = null;
             android.widget.Toast.makeText(this,"No file picker available",android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 
     private void finishPicker(Shelf target, String owner) {
         if (pickedFile == null || !target.loaded() || !current(generation)) return;
-        if (owner.equals(pickerOwner)) target.transfer(pickedFile,pickerType,includeNotes);
+        if (owner.equals(pickerOwner)) target.transfer(pickedFile,pickerType,includeNotes,pickedImage);
+        pickedImage = null;
         pickedFile = null;
         pickerOwner = null;
     }
@@ -426,6 +444,7 @@ public final class MainActivity extends ComponentActivity {
             }
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
                 pickerOwner = copyOwner = null;
+                pickedImage = null;
                 pickedFile = null;
                 reader.verifyOwner(scope.get());
                 failedDraft = null;

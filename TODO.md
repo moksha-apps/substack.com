@@ -20,7 +20,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Find people to follow.
 - [x] ✅ Read a note and its replies.
 - [x] ✅ Sort dated Note replies and return to the original order.
-- [ ] Look at a photo and save it.
+- [x] ✅ Preview a loaded public photo and save the displayed resolution as a PNG.
 - [ ] Watch a video note.
 - [ ] Vote in a poll.
 - [x] ✅ Keep a private reply per Note and review the original before pasting.
@@ -30,7 +30,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] See who reacted.
 - [x] ✅ Share a note.
 - [ ] Send something as a message.
-- [ ] Save a note as an image.
+- [x] ✅ Preview a Note excerpt with attribution and export a PNG.
 - [ ] Use the menu on someone's note.
 - [ ] Check a note for AI text.
 - [ ] Block someone.
@@ -74,6 +74,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Keep a post offline.
 - [x] ✅ Open the original page or copy the link.
 - [x] ✅ Share selected text with its source link.
+- [x] ✅ Preview and save selected text as a quote image.
 - [ ] Check image sharing and quote restacks.
 - [ ] Follow a link and keep the post.
 - [ ] Like, restack and share a post.
