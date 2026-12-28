@@ -13,7 +13,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
 /**
- * Likes, restacks and follows sent through Substack's own buttons.
+ * Likes and restacks sent through Substack's own buttons.
  *
  * <p>The new state shows at once and is kept only when Substack answers. One change runs at a time.
  * Its key is written to disk first, so a change cut off by a restart is looked up and never sent twice.
@@ -21,8 +21,7 @@ import java.util.function.BooleanSupplier;
 final class Changes {
     enum Kind {
         LIKE("like", "unlike", "liked", "likes"),
-        RESTACK("restack", "unrestack", "restacked", "restacks"),
-        FOLLOW("follow", "unfollow", "follows", "followers");
+        RESTACK("restack", "unrestack", "restacked", "restacks");
 
         final String on, off, field, count;
 
@@ -38,6 +37,9 @@ final class Changes {
             return LIKE;
         }
     }
+
+    /** Whether the page can prove that its button belongs to this item. */
+    static boolean offered(Kind kind, org.json.JSONObject row) { return java.util.Arrays.asList(row.optString("acts").split(",")).contains(kind.on); }
 
     interface Listener {
         void moved(Kind kind, String key);
@@ -134,7 +136,8 @@ final class Changes {
     void recover() {
         Submission action = pending();
         if (action == null) { store.edit().clear().apply(); return; }
-        if (store.getBoolean("reviewed", false)) { finish(action); return; }
+        // Follows are chosen on Substack's own page now. An old one left here can't be sent again.
+        if (store.getBoolean("reviewed", false) || action.getTarget().contains("follow:")) { finish(action); return; }
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!live.getAsBoolean() || error != null) return;
             if (receipt.isEmpty()) forget(action);
@@ -150,11 +153,11 @@ final class Changes {
     String where() {
         String[] part = store.getString("pending", "").split("[:,]", 3);
         String key = part.length < 2 ? "" : part[1], kept = store.getString("where", "");
-        return !kept.isEmpty() ? kept : place(Kind.of(part[0]), key);
+        return !kept.isEmpty() ? kept : place(key);
     }
 
-    private static String place(Kind kind, String key) {
-        return kind == Kind.FOLLOW ? "/@" + key : key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
+    private static String place(String key) {
+        return key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
     }
 
     /** Names the unanswered change, so an answer about it can't settle another one. */
@@ -185,7 +188,7 @@ final class Changes {
         if (unsure) store.edit().putLong("unanswered", System.currentTimeMillis()).apply();
         if (before == null) shown.remove(kind + key); else shown.put(kind + key, before);
         listener.moved(kind, key);
-        listener.refused(kind, key, where == null ? place(kind, key) : where, unsure);
+        listener.refused(kind, key, where == null ? place(key) : where, unsure);
     }
 
     private void finish(Submission action) {

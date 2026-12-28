@@ -470,10 +470,28 @@ function groupActivity(events: AccountEvent[]) {
 type Json = Record<string, any>;
 type Fact = Record<string, string | number | boolean>;
 const facts = new Map<string, Fact>();
+/** By number. A handle can pass to someone else. */
 const people = new Map<string, Fact>();
+/** The number each handle stood for when the site last said so. */
+const handles = new Map<string, string>();
 const publications = new Map<string, Fact>();
 const memberships = new Map<string, Fact>();
 let factsAt: Document | undefined;
+/** Whose page the facts were learned on, and when another account took it over. */
+let reader = '', readerSince = 0;
+
+/** What one account was told is never shown to the next. */
+function bindReader(account: string | null) {
+  if (!account || account === reader) return;
+  if (reader) {
+    for (const store of [facts, people, handles, publications, memberships, askedAt]) store.clear();
+    blocks = listing = change = undefined;
+    readerSince = Date.now();
+  }
+  reader = account;
+}
+
+const personOf = (handle: string) => people.get(handles.get(handle.toLowerCase()) ?? '');
 
 function asset(url: unknown, width: number) {
   if (typeof url !== 'string' || !url.startsWith('https://') || url.length > 900) return '';
@@ -568,8 +586,19 @@ function learnNote(note: Json) {
   });
 }
 
-function learnPerson(person: Json) {
-  remember(people, person.handle.toLowerCase(), {
+/** A byline only names someone. What the reader does with that person comes from the person's own record. */
+function learnPerson(person: Json, byline: boolean) {
+  const handle = person.handle.toLowerCase(), id = String(person.id), before = handles.get(handle);
+  if (before && before !== id) {
+    // Someone else has this handle now. An answer from before the change doesn't bring the old one back.
+    if (readAt < Number(people.get(before)?.at ?? 0)) return;
+    people.delete(before);
+  }
+  handles.delete(handle);
+  handles.set(handle, id);
+  if (handles.size > 600) handles.delete(handles.keys().next().value!);
+  if (byline) { remember(people, id, {id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320)}); return; }
+  remember(people, id, {
     id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320), bio: words(person.bio, 700),
     followers: count(person.followerCount), subscribers: words(person.subscriberCountString, 60),
     follows: typeof person.isFollowing === 'boolean' ? person.isFollowing : undefined,
@@ -601,22 +630,23 @@ function subscription(origin: string, reader: unknown) {
 
 /** Takes over what the site's data says. Sent is when it was asked for. */
 function learn(root: unknown, sent: number) {
+  if (sent < readerSince) return;
   readAt = Number.isFinite(sent) ? sent : 0;
   let left = 9000;
-  const visit = (node: unknown, publication: Json | undefined, depth: number): void => {
+  const visit = (node: unknown, publication: Json | undefined, depth: number, byline = false): void => {
     if (!node || typeof node !== 'object' || depth > 10 || left-- <= 0) return;
-    if (Array.isArray(node)) { for (const item of node) visit(item, publication, depth + 1); return; }
+    if (Array.isArray(node)) { for (const item of node) visit(item, publication, depth + 1, byline); return; }
     const item = node as Json;
     const near = item.publication ?? item.pub ?? publication;
     if (Number.isInteger(item.id) && item.id > 0) {
       if (typeof item.title === 'string' && typeof item.canonical_url === 'string') learnPost(item, near);
       else if (typeof item.body === 'string' && 'user_id' in item) learnNote(item);
-      else if (/^[\w.-]+$/.test(item.handle ?? '') && 'photo_url' in item) learnPerson(item);
+      else if (/^[\w.-]+$/.test(item.handle ?? '') && 'photo_url' in item) learnPerson(item, byline);
       else if (typeof item.name === 'string' && (item.subdomain || item.custom_domain)) remember(publications, String(item.id), publicationFact(item));
     }
     if (Number.isInteger(item.publication_id) && typeof item.membership_state === 'string') learnPlan(item);
     for (const [name, child] of Object.entries(item))
-      if (child && typeof child === 'object' && name !== 'body_json' && name !== 'theme') visit(child, near, depth + 1);
+      if (child && typeof child === 'object' && name !== 'body_json' && name !== 'theme') visit(child, near, depth + 1, /byline/i.test(name));
   };
   visit(root, undefined, 0);
 }
@@ -638,8 +668,10 @@ function readFacts(doc: Document) {
 const entity = (target: unknown) => typeof target === 'string'
   ? target.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1].replace(/^/, 'p-') ?? target.match(/\/note\/(c-\d+)$/)?.[1] ?? '' : '';
 
-function enrich(row: Json) {
-  const fact = facts.get(entity(row.target));
+function enrich(doc: Document, row: Json) {
+  const key = entity(row.target), offered = key && acts(doc, key);
+  if (offered) row.acts = offered;
+  const fact = facts.get(key);
   if (!fact) return;
   const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
@@ -652,7 +684,7 @@ function enrich(row: Json) {
   if (paid) row.paid = true;
 }
 
-// One confirmed change at a time: like, restack or follow. The site's own reply is
+// One confirmed change at a time: a like or a restack. The site's own reply is
 // the only proof. A changed icon can be a guess that the site later takes back.
 type Change = {op: string; key: string; target: string; submissionId: string; attemptId: string; owner: string;
   /** When the click that asks the site was let through. Zero until then. */
@@ -665,8 +697,7 @@ function pressed(button: Element, op: string, key: string): boolean | undefined 
   const state = button.getAttribute('aria-pressed');
   if (state === 'true' || state === 'false') return state === 'true';
   const label = button.getAttribute('aria-label') || button.textContent?.trim() || '';
-  if (/^(?:Unlike|Undo restack|Following|Unfollow)\b/.test(label) || [...button.classList].some(name => name.startsWith('active-'))) return true;
-  if (op.endsWith('follow')) return /^Follow(?: back)?$/i.test(button.textContent?.trim() ?? '') ? false : undefined;
+  if (/^(?:Unlike|Undo restack)\b/.test(label) || [...button.classList].some(name => name.startsWith('active-'))) return true;
   // A name such as "12 Likes" is the same whether or not this person is one of them.
   const known = facts.get(key)?.[op.endsWith('like') ? 'liked' : 'restacked'];
   return typeof known === 'boolean' ? known : undefined;
@@ -683,41 +714,42 @@ function ownMenu(doc: Document, opener: HTMLElement) {
   return controls || named ? menu : undefined;
 }
 
+/** Boxes that hold another item, or a preview of one. */
+const nested = 'article,[role="article"],blockquote,a,[data-comment-id],[data-post-id],.comment,.comments-page,.available-content,' +
+  ['embed', 'preview', 'quote', 'attachment'].map(name => '[class*="' + name + '" i]').join(',');
+
+/** Whether a box holds only controls and their counts. */
+function bar(box: Element) {
+  const text = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
+  while (text.nextNode()) if (/[^\s\d.,KM]/.test(text.currentNode.nodeValue ?? '') && !text.currentNode.parentElement?.closest('button')) return false;
+  return !box.querySelector('img,video,audio,iframe');
+}
+
+/** Whether this button's bar is the item's own: every box between the two holds the whole item, never a part of it. */
+function belongs(button: Element, item: Element) {
+  let box = button.parentElement;
+  while (box && box !== item && bar(box) && !box.matches(nested)) box = box.parentElement;
+  const whole = item.textContent;
+  while (box && box !== item && box.textContent === whole && !box.matches(nested)) box = box.parentElement;
+  return box === item;
+}
+
 /**
- * The button for this exact item. The item's own container is found by its ID first, and the button must sit in it.
- * Undefined for everything else, so the person is sent to Substack's page before anything is clicked.
+ * The button for this exact item, or nothing. The site's ID has to be on the element whose own bar holds the button.
+ * Without it the person goes to Substack's page before anything is clicked.
  */
 function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
-  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled],[aria-disabled="true"]'));
-  const only = <T>(list: T[]) => list.length === 1 ? list[0] : undefined;
-  if (op.endsWith('follow')) {
-    const label = /^(?:Follow|Follow back|Following|Unfollow)$/i;
-    return only(visible(doc.querySelectorAll<HTMLElement>('main button,[role="main"] button')).filter(button => {
-      if (!label.test(button.textContent?.trim() ?? '') || button.closest('[data-entity-key],aside,nav,[role="dialog"]')) return false;
-      // The closest box with any link in it must link to this person and to nothing else.
-      let card = button.parentElement;
-      while (card && !card.querySelector('a[href]')) card = card.parentElement;
-      if (!card || card.matches('main,[role="main"],body')) return false;
-      return [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].every(link =>
-        link.origin === 'https://substack.com' && link.pathname.split('/')[1]?.toLowerCase() === '@' + key);
-    }));
-  }
+  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length);
+  const cards = visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]'));
+  if (cards.length !== 1) return undefined;
   const label = op.endsWith('like') ? /^(?:Like|Unlike|\d[\d,.KM]* Likes?)\b/ : /^(?:Restack|Undo restack|\d[\d,.KM]* Restacks?)\b/;
-  const within = (area: Element) => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
-    label.test(button.getAttribute('aria-label')!));
-  const card = only(visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]')));
-  if (card) {
-    // What the item quotes, and the replies below it, have buttons of their own.
-    const found = within(card).filter(button => button.closest('[data-entity-key]') === card &&
-      !button.closest('.comments-page,.comment,.available-content,.body.markup,blockquote,article article'));
-    // Substack shows the same bar above and below a post. Any other repeat is unclear.
-    return found.length > 1 && found.every(button => button.closest('.post-ufi') && pressed(button, op, key) === pressed(found[0], op, key))
-      ? found[0] : only(found);
-  }
-  // A comment under a post carries its number on an anchor.
-  const comment = key.startsWith('c-') && doc.getElementById('comment-' + key.slice(2))?.closest('.comment')?.querySelector(':scope > .comment-content');
-  return comment ? only(within(comment)) : undefined;
+  const found = visible(cards[0].querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
+    label.test(button.getAttribute('aria-label')!) && belongs(button, cards[0]));
+  return found.length === 1 && !found[0].matches('[disabled],[aria-disabled="true"]') ? found[0] : undefined;
 }
+
+/** The changes this page can prove it would make to the right item. */
+const acts = (doc: Document, key: string) => ['like', 'restack'].filter(op => changeButton(doc, op, key)).join(',');
 
 // Home's two feeds and the feed of one topic share one layout.
 const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
@@ -737,7 +769,8 @@ function learnList(path: string, url: URL, reply: Json) {
   }
   const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])];
   for (const group of offered) for (const {user} of Array.isArray(group) ? group.filter(item => item?.user) : [])
-    if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && list.people.size < 120) list.people.set(user.handle.toLowerCase(), user.handle);
+    if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && Number.isInteger(user.id) && list.people.size < 120)
+      list.people.set(String(user.id), user.handle);
   if (/^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && Array.isArray(reply.items)) {
     // Only the site's own last page proves that a feed is empty or has ended.
     list.read ||= reply.items.length > 0;
@@ -746,15 +779,16 @@ function learnList(path: string, url: URL, reply: Json) {
 }
 
 function suggested() {
-  return [...listing?.people ?? []].map(([key, handle]): Json => {
-    const person = people.get(key) ?? {};
+  return [...listing?.people ?? []].map(([id, handle]): Json => {
+    const person = people.get(id) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
-      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows, followsAt: person.followsAt};
+      avatar: person.face ?? '', target: '/@' + handle, person: id, follows: person.follows};
   });
 }
 
 /** Applies a change the site accepted, whoever asked for it. Returns what was changed, or nothing for an answer to an earlier request. */
 function accept(url: string, method: string, sent: number, request?: string) {
+  if (sent < readerSince) return '';
   const path = new URL(url).pathname;
   const on = method === 'POST';
   const reaction = path.match(/^\/api\/v1\/(comment|post)\/(\d+)\/reaction$/);
@@ -765,13 +799,11 @@ function accept(url: string, method: string, sent: number, request?: string) {
     return key && toggle(key, 'restacked', on, sent, on ? ':restack' : ':unrestack');
   }
   const follow = path.match(/^\/api\/v1\/feed\/(\d+)\/follow$/);
-  if (follow) for (const [handle, person] of people) if (person.id === Number(follow[1])) {
-    if (outdated(person, handle, 'follows', sent)) return '';
-    person.follows = on;
-    person.followsAt = sent;
-    return handle + (on ? ':follow' : ':unfollow');
-  }
-  return '';
+  const person = follow && people.get(follow[1]);
+  if (!person || outdated(person, follow[1], 'follows', sent)) return '';
+  person.follows = on;
+  person.followsAt = sent;
+  return follow[1] + (on ? ':follow' : ':unfollow');
 }
 
 function toggle(key: string, name: string, on: boolean, sent: number, done: string) {
@@ -798,6 +830,7 @@ function refreshReaders(doc: Document) {
 }
 
 function extract(doc: Document, profile: string, visible: number) {
+  bindReader(profile);
   const limit = visible + 1;
   const pathname = doc.location.pathname;
   const filter = new URLSearchParams(doc.location.search).get('searching');
@@ -877,7 +910,7 @@ function extract(doc: Document, profile: string, visible: number) {
       seen.add(link.origin);
       data.rows.push({kind: 'directory', category: 'publication', title, target: link.origin + '/',
         text: lines.join('\n').slice(0, 450), external: true,
-        ...(mine ? subscription(link.origin, people.get(profile.slice(2).toLowerCase())?.id) : {})});
+        ...(mine ? subscription(link.origin, personOf(profile.slice(2))?.id) : {})});
       if (data.rows.length >= limit) break;
     }
   } else if (person) {
@@ -898,7 +931,7 @@ function extract(doc: Document, profile: string, visible: number) {
   // Only after the selected tab has been recognized. The app rechecks account
   // proof before opening any local draft, including on a profile with no posts.
   if (person && '/' + path.split('/')[1] === profile) Object.assign(data, {ownProfile: true});
-  const self = people.get(profile.slice(2).toLowerCase());
+  const self = personOf(profile.slice(2));
   if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face}});
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
@@ -1025,7 +1058,7 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   }
   readFacts(doc);
-  for (const row of data.rows) enrich(row);
+  for (const row of data.rows) enrich(doc, row);
   if (feedPath.test(path) && listing?.path === path) {
     const near = suggested().filter(person => !person.follows).slice(0, 12);
     if (near.length) Object.assign(data, {people: near});
@@ -1033,9 +1066,10 @@ function extract(doc: Document, profile: string, visible: number) {
     if (listing.end && !listing.read && !data.rows.length) data.empty = 'You have nothing here yet';
   }
   if (person && listing?.path === path && listing.end && !listing.read && !data.rows.length) data.empty = 'There is nothing on this tab.';
-  const about = facts.get(entity(path)) ?? (person && people.get(path.split('/')[1].slice(1).toLowerCase()));
+  const about = facts.get(entity(path)) ?? (person && personOf(path.split('/')[1].slice(1)));
   if (about) {
-    const {at, ...known} = about;
+    const {at, ...known} = about, offered = !person && acts(doc, entity(path));
+    if (offered) known.acts = offered;
     Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...known, blocked: true} : known});
   }
   // Offer continuation only when the signed-in document contains another row.
@@ -1126,10 +1160,10 @@ let watching = false;
 startAgent(definePageModule({
   commands: {
     act({document: doc}, args) {
-      const [, op, key] = args.target.match(/^(like|unlike|restack|unrestack|follow|unfollow):([cp]-\d{1,18}|[\w.-]{1,80})$/) ?? [];
+      const [, op, key] = args.target.match(/^(like|unlike|restack|unrestack):([cp]-\d{1,18})$/) ?? [];
       const account = owner(doc);
       const button = op && changeButton(doc, op, key);
-      const on = op === 'like' || op === 'restack' || op === 'follow';
+      const on = op === 'like' || op === 'restack';
       if (!account || !button || !watching) throw new Error('Control unavailable');
       const state = pressed(button, op, key);
       if (state === undefined) throw new Error('State unknown');
@@ -1160,7 +1194,7 @@ startAgent(definePageModule({
           }
           if (completed === steps.length - 1) {
             request.sent = Date.now();
-            askedAt.set(key + ':' + (op.endsWith('follow') ? 'follows' : restack ? 'restacked' : 'liked'), request.sent);
+            askedAt.set(key + ':' + (restack ? 'restacked' : 'liked'), request.sent);
           }
           return true;
         },
@@ -1234,10 +1268,12 @@ startAgent(definePageModule({
       page.net.tap(['/api/v1/'], response => {
         const url = new URL(response.url);
         if (url.origin !== 'https://substack.com' || response.status < 200 || response.status > 299) return;
+        bindReader(owner(doc));
         if (response.method === 'GET') {
           if (response.body.length > 2000000 || !/^\s*[{[]/.test(response.body)) return;
           const reply = JSON.parse(response.body);
           learn(reply, Number(response.sentAt));
+          if (Number(response.sentAt) < readerSince) return;
           learnList(doc.location.pathname, url, reply);
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {

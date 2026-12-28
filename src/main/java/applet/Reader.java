@@ -285,7 +285,7 @@ final class Reader {
 
     /** People taken out of the suggestions on this phone. */
     boolean dismissed(JSONObject person) {
-        return markStore != null && markStore.getStringSet("people", java.util.Set.of()).contains(person.optString("target").toLowerCase(Locale.ROOT));
+        return markStore != null && markStore.getStringSet("people", java.util.Set.of()).contains(person.optString("person"));
     }
 
     void dismiss(JSONObject person, View card) {
@@ -302,8 +302,8 @@ final class Reader {
 
     private void remove(JSONObject person, boolean gone) {
         java.util.Set<String> all = new java.util.HashSet<>(markStore.getStringSet("people", java.util.Set.of()));
-        String target = person.optString("target").toLowerCase(Locale.ROOT);
-        if (gone) all.add(target); else all.remove(target);
+        String id = person.optString("person");
+        if (gone) all.add(id); else all.remove(id);
         markStore.edit().putStringSet("people", all).apply();
     }
 
@@ -1389,7 +1389,7 @@ final class Reader {
         menus.quoteLook(value, source);
     }
 
-    // Likes, restacks and follows
+    // Likes and restacks
 
     boolean change(Changes.Kind kind, String key, String where, boolean on, Runnable confirmed) {
         Changes changes = app.changes;
@@ -1408,12 +1408,17 @@ final class Reader {
     }
 
     void refused(Changes.Kind kind, String where, boolean unsure) {
-        String word = switch (kind) { case LIKE -> "like"; case RESTACK -> "restack"; case FOLLOW -> "follow"; };
+        String word = switch (kind) { case LIKE -> "like"; case RESTACK -> "restack"; };
         notice(unsure ? "Substack didn't confirm the " + word + ". Check it there." : "The " + word + " wasn't changed here. You can do it on Substack's page.",
             "Open", () -> {
                 if (unsure && app.changes != null && app.changes.unsettled()) app.check(app.changes);
                 else app.verifiedVisit(where, "Choose " + word + " here, then close");
             });
+    }
+
+    /** The page can't prove which item its button belongs to, so the person chooses it on Substack. */
+    void there(Changes.Kind kind, String target) {
+        app.verifiedVisit(target, "Choose " + (kind == Changes.Kind.LIKE ? "Like" : "Restack") + " here, then close");
     }
 
     /** Nothing is sent while it isn't known what a tap would do. */

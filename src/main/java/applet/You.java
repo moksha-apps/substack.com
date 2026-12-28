@@ -14,7 +14,6 @@ import org.json.JSONObject;
 final class You {
     private final Reader reader;
     private final MainActivity app;
-    private String followKey = "";
 
     You(Reader reader, MainActivity app) {
         this.reader = reader;
@@ -164,10 +163,7 @@ final class You {
                 () -> app.verifiedVisit(null, "Choose Edit profile")), wide(0));
             actions.addView(kit.button("Write", "edit", Kit.Look.FILLED, true, () -> app.writeNote()), wide(10));
         } else {
-            followKey = handle.substring(1).toLowerCase(java.util.Locale.ROOT);
-            if (about.has("follows")) {
-                actions.addView(reader.cards.followButton(followKey, about.optBoolean("follows"), about.optLong("followsAt")), wide(0));
-            }
+            if (about.has("follows")) actions.addView(reader.cards.followButton("/" + handle, name, about.optBoolean("follows")), wide(0));
             String home = about.optString("home");
             if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,
                 () -> app.verifiedVisit(null, "Choose Message on this profile")), wide(actions.getChildCount() == 0 ? 0 : 10));

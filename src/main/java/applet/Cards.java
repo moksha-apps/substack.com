@@ -404,7 +404,7 @@ final class Cards {
         String kind = row.optString("category"), title = row.optString("title");
         boolean person = "profile".equals(kind);
         Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
-        View end = row.optBoolean("follow") && row.has("follows") ? followButton(row)
+        View end = row.has("person") && row.has("follows") ? followButton(row)
             : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
@@ -591,53 +591,21 @@ final class Cards {
     /** Redraws the buttons for one note or post wherever it shows. */
     void moved(String key) {
         for (Act act : new ArrayList<>(live)) if (key == null || key.equals(act.key)) act.draw(true);
-        for (Follow button : new ArrayList<>(follows)) if (key == null || key.equals(button.key)) button.draw();
     }
 
-    private final Set<Follow> follows = Collections.newSetFromMap(new WeakHashMap<>());
+    /**
+     * Whether this person is followed, as Substack said it. The page's own buttons don't carry the person's number,
+     * so following happens on Substack's profile, where the person sees whom they follow.
+     */
+    View followButton(JSONObject row) { return followButton(row.optString("target"), row.optString("title"), row.optBoolean("follows")); }
 
-    View followButton(JSONObject row) {
-        return followButton(row.optString("target").replaceFirst("^/@", "").toLowerCase(java.util.Locale.ROOT), row.optBoolean("follows"), row.optLong("followsAt"));
-    }
-
-    /** Follows at once and puts it back if Substack refuses. Unfollowing asks first. */
-    View followButton(String key, boolean site, long asked) { return new Follow(key, site, asked).button; }
-
-    private final class Follow {
-        private final String key;
-        private final boolean site;
-        private final TextView button;
-
-        Follow(String key, boolean site, long asked) {
-            this.key = key;
-            this.site = site;
-            if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, key, site, asked);
-            button = reader.kit.button("", null, Kit.Look.FILLED, true, this::tap);
-            // The set forgets a button once its page is gone.
-            button.setTag(this);
-            follows.add(this);
-            draw();
-        }
-
-        private boolean on() { return app.changes == null ? site : app.changes.on(Changes.Kind.FOLLOW, key, site); }
-
-        private void tap() {
-            if (on()) reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, key, null, false, null)).show();
-            else if (reader.change(Changes.Kind.FOLLOW, key, null, true,
-                    () -> reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, null, false, null)))) {
-                Motion.commit(button);
-                Motion.pop(button);
-            }
-        }
-
-        private void draw() {
-            Kit kit = reader.kit;
-            boolean on = on();
-            button.setText(on ? "Following" : "Follow");
-            button.setTextColor(on ? kit.p.ink : kit.p.onAccent);
-            kit.slim(button, kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
-        }
+    View followButton(String target, String name, boolean on) {
+        Kit kit = reader.kit;
+        TextView button = kit.button(on ? "Following" : "Follow", null, on ? Kit.Look.OUTLINED : Kit.Look.FILLED, true,
+            () -> app.verifiedVisit(target, on ? "Choose Following on this profile to stop" : "Choose Follow on this profile, then close"));
+        button.setContentDescription((on ? "Following " : "Follow ") + name + ". Opens Substack");
+        kit.slim(button, kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
+        return button;
     }
 
     private static Boolean page(Changes.Kind kind, JSONObject row) { return row.has(kind.field) ? row.optBoolean(kind.field) : null; }
@@ -708,6 +676,7 @@ final class Cards {
 
         private void tap() {
             if (kind == Changes.Kind.RESTACK) { reader.restack(row, key, state); return; }
+            if (!Changes.offered(kind, row)) { reader.there(kind, row.optString("target")); return; }
             if (state == null || key == null) { reader.unknown(kind, row.optString("target")); return; }
             if (!reader.change(kind, key, row.optString("target"), !state, null)) return;
             Motion.commit(this);
