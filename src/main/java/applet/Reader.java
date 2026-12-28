@@ -83,7 +83,6 @@ final class Reader {
     private String listPath = "";
 
     private Rect card;
-    private JSONObject expected;
     private final LinkedHashMap<String, Rect> origins = new LinkedHashMap<>();
     private final LinkedHashMap<String, JSONObject> kept = new LinkedHashMap<>();
 
@@ -271,7 +270,6 @@ final class Reader {
         anchors.clear();
         kept.clear();
         origins.clear();
-        expected = null;
         card = null;
         position = offset = articlePosition = articleOffset = 0;
         listPath = gone = asked = unreadable = "";
@@ -711,9 +709,6 @@ final class Reader {
     /** Remembers the card a page is opened from, so the page can grow out of it. */
     void travel(View from) { card = from == null ? null : Motion.bounds(from, stage); }
 
-    /** What is known about a post before its page answers. */
-    void expect(JSONObject row) { expected = row; }
-
     void arrive(Stage.Move move, String target, String leaving) {
         Rect from = null;
         unreadable = "";
@@ -774,11 +769,12 @@ final class Reader {
         dock.removeAllViews();
     }
 
+    /** Ends a move now, so the page that was open is off the screen. */
+    void settle() { stage.finish(); }
+
     /** Takes everything private off the screen at once. */
     void wipe() {
         clear();
-        // The next page may belong to someone else, so its placeholder may not name this one.
-        expected = null;
         Panel.closeAll();
         places.clear();
         Snack.clear(app);
@@ -836,18 +832,13 @@ final class Reader {
     }
 
     private View missing() {
-        JSONObject row = expected != null && destination.equals(expected.optString("target")) ? expected : new JSONObject();
         String link = currentLink();
         TextView saved = app.shelf != null && (app.shelf.has(link) || app.shelf.copies.has(link))
             ? kit.button("Read your saved copy", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null && !openCopy()) app.shelf.copy(link); }) : null;
         if (MainActivity.isProfile(destination)) return kit.empty(true, "Nobody here", "The profile was removed, or the handle changed.");
         if (note) return kit.empty(true, "This note isn't here", "The writer removed it, or it was never public.",
             kit.button("Back to Home", null, Kit.Look.FILLED, false, () -> app.navigate("/")), saved);
-        Publication pub = Publication.root(row.optString("home"));
-        String name = row.optString("pub");
-        return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.",
-            pub == null ? null : kit.button("Go to " + (name.isEmpty() ? pub.host : name), null, Kit.Look.OUTLINED, false,
-                () -> places.open(pub, name, row.optString("logo"), null)), saved);
+        return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.", saved);
     }
 
     void message(String status, boolean retry, boolean verified) {
@@ -931,24 +922,10 @@ final class Reader {
         return new String[]{status, "", ""};
     }
 
-    /** Shapes that match the page about to arrive. */
+    /** Shapes that match the page about to arrive. They name nothing, because nobody is proved yet. */
     private View waiting() {
         LinearLayout box = kit.column();
         box.setBackgroundColor(paper);
-        if (article && !note && expected != null && destination.equals(expected.optString("target"))) {
-            JSONObject row = expected;
-            LinearLayout head = kit.column();
-            head.setPadding(dp(20), dp(24), dp(20), dp(12));
-            String place = row.optString("pub");
-            if (!place.isEmpty()) head.addView(kit.text(place, 14, 700, kit.p.accent));
-            TextView title = kit.text(row.optString("headline", row.optString("articleTitle", row.optString("text").split("\n", 2)[0])),
-                Math.max(24, size + 8), 700, kit.p.heading);
-            title.setPadding(0, dp(12), 0, dp(8));
-            title.setLineSpacing(0, 1.12f);
-            head.addView(title);
-            if (!row.optString("deck").isEmpty()) head.addView(kit.text(row.optString("deck"), Math.max(16, size - 1), 400, kit.p.muted));
-            box.addView(head);
-        }
         box.addView(kit.skeleton(article ? 5 : 7, !article || note, destination.startsWith("/inbox")), -1, -2);
         return kit.scroll(box);
     }
@@ -1490,7 +1467,6 @@ final class Reader {
             playback.playMedia();
             playback.startAt = from;
         } else {
-            expect(row);
             playback.playAll(Collections.singletonList(Shelf.link(row)));
         }
     }

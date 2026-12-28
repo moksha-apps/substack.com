@@ -376,7 +376,9 @@ public final class MainActivity extends ComponentActivity {
                 if (leaving != null) leaving.ticket = generation;
             } else playback.website();
         } else if (signal instanceof SessionSignal.Account account) {
-            if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
+            // The page on its way out was drawn under a proof that has just ended.
+            if (!account.getVerified()) reader.settle();
+            if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null) {
                 rememberEditor();
                 invalidate();
                 // A document transition retires the old proof. Reloading here can

@@ -535,7 +535,6 @@ final class Cards {
         String target = row.optString("target");
         if (MainActivity.isDetail(target)) {
             if (from != null) reader.travel(from);
-            reader.expect(row);
             app.navigate(target);
         } else if (target.startsWith("https://")) app.link(target);
         else app.site(target);

@@ -106,7 +106,7 @@ final class Menus {
             download(sheet, row);
             boolean played = reader.played(row);
             sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
-        } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> { reader.expect(row); app.navigate(row.optString("target")); });
+        } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> app.navigate(row.optString("target")));
         sheet.item("share", "Share", () -> share(row));
         hide(sheet, link, "Hide this post");
         Publication pub = place(row, "article");
