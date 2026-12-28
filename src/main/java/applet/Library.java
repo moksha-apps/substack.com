@@ -113,6 +113,27 @@ final class Library {
         if (old.equals(importTag)) importTag = name;
     }
 
+    /** What bringing in a backup would do. Nothing is written while asking. */
+    record Fit(int known, int added, int posts, int categories, int unfiled) {
+        boolean whole() { return posts == 0 && categories == 0; }
+    }
+
+    Fit fit(Library incoming) {
+        int room = LIMIT - items.size(), places = CATEGORIES - categories.size(), known = 0, added = 0, posts = 0, unfiled = 0;
+        Set<String> lost = new HashSet<>();
+        for (String name : incoming.categories)
+            if (categories.stream().noneMatch(name::equalsIgnoreCase) && places-- <= 0) lost.add(name);
+        for (Item item : incoming.items.values()) {
+            if (items.containsKey(item.link)) known++;
+            else if (room-- <= 0) posts++;
+            else {
+                added++;
+                if (!Collections.disjoint(item.tags, lost)) unfiled++;
+            }
+        }
+        return new Fit(known, added, posts, lost.size(), unfiled);
+    }
+
     int merge(Library incoming) {
         Map<String, String> names = new HashMap<>();
         for (String name : incoming.categories) {

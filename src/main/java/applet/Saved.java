@@ -904,13 +904,30 @@ final class Saved {
     }
 
     void restore(Library backup) {
-        sheet(reader.readerDialog().setTitle("Bring in " + posts(backup.items.size()) + "?")
-            .setMessage("They join what is already here. Posts you have keep their categories and notes.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Bring in", (d, i) -> {
+        restore(backup, book().fit(backup));
+    }
+
+    private void restore(Library backup, Library.Fit fit) {
+        StringBuilder words = new StringBuilder(fit.whole() ? "They join what is already here. Posts you have keep their categories and notes."
+            : "Not all of this backup fits.");
+        if (fit.known() > 0) words.append("\n\n").append(posts(fit.known())).append(fit.known() == 1 ? " is" : " are").append(" already here.");
+        if (fit.posts() > 0) words.append("\n\n").append(posts(fit.posts())).append(" won't fit. Saved holds ").append(Library.LIMIT).append('.');
+        if (fit.categories() > 0) words.append("\n\n").append(fit.categories() == 1 ? "1 category" : fit.categories() + " categories")
+            .append(" won't fit. This phone holds ").append(Library.CATEGORIES).append(". ")
+            .append(fit.unfiled() == 0 ? "No new post is in " + (fit.categories() == 1 ? "it." : "them.")
+                : posts(fit.unfiled()) + (fit.unfiled() == 1 ? " comes" : " come") + " in without a category that is in the backup.");
+        boolean nothing = fit.added() == 0 && fit.posts() > 0;
+        sheet(reader.readerDialog().setTitle(nothing ? "Saved is full" : "Bring in " + posts(fit.whole() ? backup.items.size() : fit.added()) + "?")
+            .setMessage(words.toString())
+            .setNegativeButton(nothing ? "Close" : "Cancel", null).setPositiveButton(nothing ? null : fit.whole() ? "Bring in" : "Bring in what fits", (d, i) -> {
                 if (!shelf.ready()) return;
-                int count = book().merge(backup), known = backup.items.size() - count;
+                // The list may have changed while the question was open. A different answer is asked again.
+                Library.Fit now = book().fit(backup);
+                if (!now.equals(fit)) { restore(backup, now); return; }
+                int count = book().merge(backup);
                 shelf.changed();
-                reader.notice("Added " + count + "." + (known == 0 ? "" : " " + known + (known == 1 ? " was" : " were") + " already here."));
+                reader.notice("Added " + count + "." + (fit.known() == 0 ? "" : " " + fit.known() + (fit.known() == 1 ? " was" : " were") + " already here.")
+                    + (fit.posts() == 0 ? "" : " " + fit.posts() + " didn't fit."));
             }));
     }
 
