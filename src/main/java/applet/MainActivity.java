@@ -304,7 +304,7 @@ public final class MainActivity extends ComponentActivity {
         setContentView(root);
         for (int i = 1; i <= 9; i++) if (prefs.contains("leaving-" + i)) prefs.edit().remove("leaving-" + i).apply();
         worker.execute(() -> dropShares(shared(), 86_400_000L));
-        // A removal that was confirmed but not finished goes on. That account's files stay shut until it is done.
+        // A removal that was confirmed in this build but not finished goes on. That account's files stay shut until it is done.
         for (String owner : Erasure.pending(prefs)) erase(owner, false);
         String handle = profile;
         CompletableFuture.supplyAsync(() -> {
@@ -779,6 +779,7 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                         }
+                        if (firstProof) askAgain();
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {
@@ -1219,8 +1220,25 @@ public final class MainActivity extends ComponentActivity {
         if (remove) erase(left.owner, true);
         else {
             if (left != null) outcome = Reader.Left.KEPT;
-            if (unfinished) { openKept(); reader.message(Reader.UNFINISHED, true); } else drawOut();
+            if (unfinished) { openKept(); reader.message(Reader.UNFINISHED, true); } else { drawOut(); askAgain(); }
         }
+    }
+
+    private boolean askedAgain;
+
+    /** An earlier build left a removal unfinished. What is still here stays until the person says so again. */
+    private void askAgain() {
+        java.util.Iterator<String> owners = Erasure.former(prefs()).iterator();
+        if (askedAgain || !owners.hasNext()) return;
+        askedAgain = true;
+        String owner = Erasure.former(prefs()).contains(observedScope) ? observedScope : owners.next();
+        boolean own = owner.equals(observedScope);
+        long ticket = generation;
+        reader.readerDialog().setTitle("Remove the files now?").danger()
+            .setMessage("An earlier version was asked to remove " + (own ? "your saved posts, drafts and downloads" : "the saved posts, drafts and downloads of an account that isn't signed in now")
+                + " and didn't finish. What is left was kept.")
+            .setNegativeButton("Keep them", (d, i) -> worker.execute(() -> Erasure.keep(prefs(), owner)))
+            .setPositiveButton("Remove", (d, i) -> { if (current(ticket)) erase(owner, true); }).show();
     }
 
     private void drawOut() {
