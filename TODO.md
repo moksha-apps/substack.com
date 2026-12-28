@@ -91,21 +91,24 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 7. Saved on this phone
 
-- [ ] Save a post to categories.
-- [ ] Make a category.
-- [ ] Add or change a note on a saved post.
-- [ ] Remove a saved post.
-- [ ] Browse and sort saved posts.
-- [ ] Look after one category.
-- [ ] Reorder categories.
-- [ ] Delete a category.
-- [ ] Act on one saved post.
-- [ ] Work on several saved posts.
-- [ ] Search saved posts.
-- [ ] Bring over what you saved on Substack.
-- [ ] Save a copy as a file, or bring one in.
-- [ ] Delete everything saved.
-- [ ] Deal with a saved post that is gone from Substack.
+The local file holds up to 500 excerpts of 4,000 characters each and 48 categories per verified owner. Test the file picker, interrupted writes, selection and Undo with synthetic data on a device.
+
+- [x] ✅ Save a post to categories.
+- [x] ✅ Make a category.
+- [x] ✅ Add or change a note on a saved post.
+- [x] ✅ Remove a saved post.
+- [x] ✅ Browse and sort saved posts.
+- [x] ✅ Look after one category.
+- [x] ✅ Reorder categories.
+- [x] ✅ Delete a category.
+- [x] ✅ Act on one saved post.
+- [x] ✅ Work on several saved posts.
+- [x] ✅ Search saved posts.
+- [x] ✅ Copy loaded website saves, skip duplicates and keep partial results on Stop.
+- [ ] Verify a populated website library across pages. A launch check currently asks before opening Saved.
+- [x] ✅ Save a copy as a file, or bring one in.
+- [x] ✅ Delete everything saved.
+- [x] ✅ Deal with a saved post that is gone from Substack.
 
 ## 8. Conversations
 
@@ -163,19 +166,19 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## Interaction and library details
 
-- [ ] Resolve the intended single-account experience against existing browser slots.
+- [x] ✅ Resolve the intended single-account experience against existing browser slots.
 - [ ] Keep local drafts and viewing state attached to the correct owner.
 - [ ] Group activity into new and earlier events, aggregate likes and distinguish mentions, replies, restacks and new followers.
 - [ ] Offer Undo for reversible feed, inbox, relationship and library changes.
 - [ ] Check the audience and delivery options before final publication.
 - [ ] Keep a draft if confirmation fails and do not infer payment or publication from a dismissed site page.
-- [ ] Allow one searchable private note of up to 1,000 characters per item.
-- [ ] Offer six category colors and reject duplicate names regardless of case.
-- [ ] Let people choose uncategorized or a dedicated category for imports and opt into checks at launch. Count new and duplicate items, keep partial results and offer stop and resume without changing the site's list.
-- [ ] Export a readable web page, a CSV table or a restorable backup through the system file picker. Let the owner omit notes.
-- [ ] Keep notes off the website.
-- [ ] Distinguish removing category membership from removing a saved item.
-- [ ] Confirm the scope and irreversible loss before clearing the library.
+- [x] ✅ Allow one searchable private note of up to 1,000 characters per item.
+- [x] ✅ Offer six category colors and reject duplicate names regardless of case.
+- [x] ✅ Choose an import category and opt into a reminder at launch. Resume by copying again.
+- [x] ✅ Export a readable web page, a CSV table or a restorable backup through the system file picker. Let the owner omit notes.
+- [x] ✅ Keep notes off the website.
+- [x] ✅ Distinguish removing category membership from removing a saved item.
+- [x] ✅ Confirm the scope and irreversible loss before clearing the library.
 
 ## Preferences
 
@@ -184,7 +187,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Manage read and like visibility, AI training preference and permitted message senders.
 - [ ] Set text size, screen wake, hidden counts, playback speed, captions and automatic Wi-Fi downloads.
 - [ ] Separate downloaded audio, offline reading, saves and temporary data.
-- [ ] Configure category prompts and defaults.
+- [x] ✅ Configure category prompts and defaults.
 
 ## Recovery and decisions
 

@@ -38,6 +38,68 @@ public final class MainActivity extends ComponentActivity {
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private FrameLayout root;
     private Reader reader;
+    Shelf shelf;
+    private String copyOwner, checkedAtLaunch;
+    private String pickerOwner, pickerType;
+    private boolean includeNotes;
+    private android.net.Uri pickedFile;
+    private final androidx.activity.result.ActivityResultLauncher<android.content.Intent> picker =
+        registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
+            if (pickerOwner == null) return;
+            pickedFile = result.getResultCode() == RESULT_OK && result.getData() != null ? result.getData().getData() : null;
+            if (pickedFile == null) pickerOwner = null;
+            else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
+        });
+
+    void pickLibrary(String owner, String type, boolean notes) {
+        if (!current(generation) || !owner.equals(observedScope)) return;
+        pickerOwner = owner;
+        pickerType = type;
+        includeNotes = notes;
+        boolean restore = type.equals("restore");
+        var intent = new android.content.Intent(restore ? android.content.Intent.ACTION_OPEN_DOCUMENT
+            : android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
+            .setType(restore ? "*/*" : type.equals("csv") ? "text/csv" : type.equals("html") ? "text/html" : "application/octet-stream");
+        if (!restore) intent.putExtra(android.content.Intent.EXTRA_TITLE,"Substack." + type);
+        try { picker.launch(intent); }
+        catch (android.content.ActivityNotFoundException unavailable) {
+            pickerOwner = null;
+            android.widget.Toast.makeText(this,"No file picker available",android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void finishPicker(Shelf target, String owner) {
+        if (pickedFile == null || !target.loaded()) return;
+        if (owner.equals(pickerOwner)) target.transfer(pickedFile,pickerType,includeNotes);
+        pickedFile = null;
+        pickerOwner = null;
+    }
+
+    void requestSaves(String owner) {
+        if (!owner.equals(observedScope)) return;
+        copyOwner = owner;
+        if (!path.equals("/inbox/saved")) navigate("/inbox/saved");
+        else copySaves();
+    }
+
+    private void copySaves() {
+        if (copyOwner == null || !copyOwner.equals(observedScope) || !path.equals("/inbox/saved")
+                || shelf == null || !shelf.loaded() || reader.rows() == null) return;
+        copyOwner = null;
+        shelf.copy(reader.rows());
+    }
+
+    void libraryReady(Shelf target, String owner, boolean check) {
+        if (target != shelf || !owner.equals(observedScope)) return;
+        if (pickedFile != null) { finishPicker(target,owner); return; }
+        if (!owner.equals(checkedAtLaunch)) {
+            checkedAtLaunch = owner;
+            if (check && path.equals("/")) {
+                reader.notice("Check website saves?", "Check", () -> requestSaves(owner));
+            }
+        }
+        copySaves();
+    }
     private NoteDraft draft;
     private ArticleDraft articleDraft;
     private android.app.AlertDialog articlePicker;
@@ -208,6 +270,8 @@ public final class MainActivity extends ComponentActivity {
         if (draft != null) draft.close();
         draft = null;
         commentsBusy = waitingForComments = false;
+        if (shelf != null) shelf.close();
+        shelf = null;
         observedScope = null;
         composeOnHome = null;
         generation++;
@@ -450,6 +514,8 @@ public final class MainActivity extends ComponentActivity {
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
+                            shelf = new Shelf(this,reader,owner,worker);
+                            if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
                                 android.widget.Toast.makeText(this, "Previous draft save failed. Check your local draft.",
@@ -458,6 +524,7 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                         }
+                        copySaves();
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
                             handler.postDelayed(() -> {
@@ -956,8 +1023,6 @@ public final class MainActivity extends ComponentActivity {
                 }, main);
         }, main);
     }
-
-    boolean connected() { return session != null && !disconnected; }
 
     boolean offline() {
         var network = getSystemService(android.net.ConnectivityManager.class);

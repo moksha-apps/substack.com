@@ -31,7 +31,7 @@ final class Reader {
     private static final String[] THEMES = {"Moksha theme", "Classic Light", "Classic Dark"};
     private int theme;
     private boolean warm;
-    private static final String[] SECTIONS = {"Subscriptions", "Saved", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
+    private static final String[] SECTIONS = {"Subscriptions", "Saved on Substack", "Podcasts", "Explore", "Chat", "Activity", "Settings"};
     private static final String[] PATHS = {"/inbox", "/inbox/saved", "/inbox/podcasts", "/explore", "/chat", "/activity", "/settings"};
     final Artwork artwork = new Artwork();
     private final MainActivity app;
@@ -47,7 +47,8 @@ final class Reader {
     private static final String[] INBOX_NAMES = {"All", "Listen", "Paid", "Saved", "History"};
     private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
-    private int ink, muted, surface, size;
+    int ink, muted;
+    private int surface, size;
     private int density, widthDp, heightDp;
     private float fontScale;
     private String lastMessage;
@@ -268,19 +269,19 @@ final class Reader {
         EdgeToEdge.enable(app, bars, bars);
     }
 
-    private int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
-    private LinearLayout column() {
+    int dp(int value) { return Math.round(value * app.getResources().getDisplayMetrics().density); }
+    LinearLayout column() {
         LinearLayout group = new LinearLayout(app);
         group.setOrientation(LinearLayout.VERTICAL);
         return group;
     }
-    private LinearLayout bar() {
+    LinearLayout bar() {
         LinearLayout row = new LinearLayout(app);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(8), dp(4), dp(8), dp(4));
         return row;
     }
-    private TextView text(CharSequence value, int sp, int color, Typeface face) {
+    TextView text(CharSequence value, int sp, int color, Typeface face) {
         TextView label = new TextView(app);
         label.setText(value);
         label.setTextSize(sp);
@@ -313,7 +314,7 @@ final class Reader {
         return scroll;
     }
 
-    private Button button(String title, Runnable action) {
+    Button button(String title, Runnable action) {
         Button b = new Button(app, null, android.R.attr.borderlessButtonStyle);
         b.setText(title);
         b.setTextColor(accent);
@@ -423,6 +424,11 @@ final class Reader {
         title.setEllipsize(android.text.TextUtils.TruncateAt.END);
         title.setPadding(dp(5), 0, 0, 0);
         header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        if (article && page != null) {
+            Button save = button("Save", () -> saveStory(false));
+            save.setOnLongClickListener(v -> { saveStory(true); return true; });
+            header.addView(save);
+        }
         if (article && !note && page != null) header.addView(icon("Comments", ink, this::comments));
         if (article) {
             Button type = button("Aa", this::appearance);
@@ -465,7 +471,7 @@ final class Reader {
     }
 
     // Dialogs own separate windows, even when the activity already protects its content.
-    private AlertDialog.Builder readerDialog() {
+    AlertDialog.Builder readerDialog() {
         return new AlertDialog.Builder(app, theme == 2 ? android.R.style.Theme_Material_Dialog_Alert
                 : android.R.style.Theme_Material_Light_Dialog_Alert) {
             @Override public AlertDialog create() {
@@ -508,6 +514,34 @@ final class Reader {
             position = list.getFirstVisiblePosition();
             offset = list.getChildAt(0).getTop();
         }
+    }
+
+    JSONArray rows() { return page == null ? null : page.optJSONArray("rows"); }
+
+    void notice(String message, String action, Runnable tap) {
+        LinearLayout line = bar();
+        line.setBackgroundColor(surface);
+        line.addView(text(message,15,ink,Typeface.DEFAULT),new LinearLayout.LayoutParams(0,-2,1));
+        line.addView(button(action,() -> { content.removeView(line); tap.run(); }));
+        content.addView(line,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));
+        line.postDelayed(() -> content.removeView(line),5000);
+    }
+
+    private void saveStory(boolean choose) {
+        if (app.shelf == null || page == null) return;
+        StringBuilder excerpt = new StringBuilder();
+        String author = "";
+        for (int i=0;i<rows().length() && excerpt.length()<4000;i++) {
+            JSONObject row = rows().optJSONObject(i);
+            String kind = row.optString("kind");
+            if (kind.equals("byline")) author = row.optString("author");
+            if (kind.equals("actions")) break;
+            if (!kind.equals("player") && !kind.equals("embed") && !row.optString("text").isEmpty())
+                excerpt.append(row.optString("text")).append('\n');
+        }
+        String copy = excerpt.toString().trim();
+        app.shelf.save(new Library.Item("https://substack.com" + destination,author,
+            copy.substring(0, Math.min(copy.length(),4000)), System.currentTimeMillis()),choose);
     }
 
     void clear() {
@@ -869,6 +903,16 @@ final class Reader {
             body.setPadding(0,dp(5),0,dp(12));
             box.addView(body);
             addArtwork(box,row);
+        }
+        if (!reply) {
+            Button save = button("Save on phone", () -> {
+                if (app.shelf != null) app.shelf.save(Shelf.item(row),false);
+            });
+            save.setOnLongClickListener(v -> {
+                if (app.shelf != null) app.shelf.save(Shelf.item(row),true);
+                return true;
+            });
+            box.addView(save);
         }
         String action = publication ? "Open publication · separate session" : post ? "Read article" :
             episode ? "Open episode" : reply ? "View reply on Substack" : "Open discussion";
@@ -1531,6 +1575,9 @@ final class Reader {
                 if (page != null && route.equals(destination)) app.site(null);
             });
         }
+        if (app.shelf != null) add.accept("Saved on this phone", () -> {
+            if (app.shelf != null) app.shelf.browse();
+        });
         if (app.needsSoundRestore()) add.accept("Restore browser sound", app::restoreSound);
         add.accept("Reading & appearance", this::appearance);
         if (page != null) add.accept("Local article draft", app::writeArticle);
