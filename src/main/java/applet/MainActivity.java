@@ -362,7 +362,7 @@ public final class MainActivity extends ComponentActivity {
             website = site.getVisible();
             playback.prompted();
             if (website) {
-                out = false;
+                out = chosen = false;
                 outcome = null;
                 // Another account could sign in there, so what this one kept stays closed until Substack answers again.
                 prefs().edit().putBoolean("suspended-" + slot, true).apply();
@@ -606,7 +606,11 @@ public final class MainActivity extends ComponentActivity {
     private String keptRoute;
 
     /** Opens the copy on this phone, whatever the connection is like. */
-    void readKept(String route) { keptRoute = route; navigate(route); }
+    void readKept(String route) {
+        keptRoute = route;
+        chosen = shelf != null;
+        navigate(route);
+    }
 
     /** Shows the last copy of a page at once, after the same account answers. The live page then replaces it. */
     private void recall(long ticket) {
@@ -628,7 +632,7 @@ public final class MainActivity extends ComponentActivity {
                 else askSignedOut(ticket, deadline);
                 return;
             }
-            signing = out = false;
+            signing = out = chosen = false;
             outSince = 0;
             outcome = null;
             stayed(scope.get());
@@ -671,9 +675,9 @@ public final class MainActivity extends ComponentActivity {
         else if (leaving != null) unsure();
         else if (out && path.equals("/")) return;
         else {
-            boolean kept = openKept();
-            if (!kept) playback.leave();
-            if (!kept && path.equals("/") && lastOwner == null && !offline()) {
+            // Being offline is no answer. Online, the account didn't prove itself, so what it played and named goes.
+            if (!offline() || !openKept()) unprove();
+            if (!offline() && !hasKept() && path.equals("/") && lastOwner == null) {
                 if (!reader.showingWelcome()) reader.welcome();
             } else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
                 : signing ? Reader.UNFINISHED : "Sign in again or check the original page", true);
@@ -1113,16 +1117,39 @@ public final class MainActivity extends ComponentActivity {
     /** The account last proved in this slot. */
     private void remember(String owner) { prefs().edit().putString("keeper-" + slot, owner).remove("suspended-" + slot).apply(); }
 
+    /** The person opened Saved themselves while no account was proved. A visit to the site or an answer from it ends that. */
+    private boolean chosen;
+
+    private String keeper() { return prefs().getString("keeper-" + slot, ""); }
+
+    /** Whether an account that was here before left saved posts that may be opened. */
+    boolean hasKept() { return shelf != null || observedScope == null && !keeper().isEmpty() && !Erasure.closed(prefs(), keeper()); }
+
     /** Opens saved posts and downloads of the remembered account when Substack can't answer. */
     private boolean openKept() {
-        String owner = prefs().getString("keeper-" + slot, "");
-        if (shelf == null && !owner.isEmpty() && observedScope == null && !prefs().getBoolean("suspended-" + slot, false)
-                && !Erasure.closed(prefs(), owner)) {
+        if (shelf == null && hasKept() && (chosen || !prefs().getBoolean("suspended-" + slot, false))) {
+            String owner = keeper();
             reader.verifyOwner(owner);
             playback.attach(owner);
             shelf = new Shelf(this, reader, owner, worker);
         }
         return shelf != null;
+    }
+
+    /** The person asked for what is kept here. It stays the earlier account's and is never handed to another one. */
+    void openSaved() {
+        chosen |= shelf == null;
+        if (!openKept()) return;
+        Shelf open = shelf;
+        open.whenOpen(ready -> { if (ready && shelf == open) open.browse(); });
+    }
+
+    /** Substack was asked and no account was proved. Its sound, controls and titles go. */
+    private void unprove() {
+        chosen = false;
+        playback.leave();
+        if (shelf != null) { shelf.close(); shelf = null; }
+        if (!reader.showingWelcome()) reader.wipe();
     }
 
     /**
@@ -1417,7 +1444,7 @@ public final class MainActivity extends ComponentActivity {
         invalidate();
         // Without a connection the last account is still the one here. Otherwise nothing proves it any more.
         if (leaving != null) { unsure(); return; }
-        if (!offline() || !openKept()) playback.leave();
+        if (!offline() || !openKept()) unprove();
         reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
     }
 
@@ -1425,6 +1452,7 @@ public final class MainActivity extends ComponentActivity {
         if (isDestroyed() || disconnected || switching) return;
         rememberEditor();
         disconnected = true;
+        playback.leave();
         close();
         if (reader.screen.getParent() instanceof android.view.ViewGroup parent) parent.removeView(reader.screen);
         root.removeAllViews();

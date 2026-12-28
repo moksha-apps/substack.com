@@ -874,12 +874,12 @@ final class Reader {
         noteHealth(status);
         String[] words = words(status, offline);
         boolean account = !verified && !offline && status.toLowerCase(Locale.ROOT).contains("sign");
-        TextView saved = app.shelf == null ? null : kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); });
+        TextView saved = app.hasKept() ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, app::openSaved) : null;
         TextView episodes = app.shelf == null || app.shelf.downloads.list().isEmpty() ? null
             : kit.button("Open Downloads", "download", Kit.Look.OUTLINED, false, this::downloads);
         View[] actions = verified && !words[2].isEmpty() ? blankActions(words[2]) :
             account ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")), saved, site} :
-            offline ? new View[]{again, saved, episodes} : new View[]{again, site};
+            offline ? new View[]{again, saved, episodes} : new View[]{again, site, app.owner() == null ? saved : null};
         LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
         LinearLayout whole = kit.column();
         if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::reload));
@@ -902,7 +902,7 @@ final class Reader {
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
-        if (offline) return new String[]{"You're offline", app.shelf == null ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
+        if (offline) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
@@ -972,7 +972,7 @@ final class Reader {
         destination("/");
         lastMessage = "Signed out";
         bars.draw();
-        boolean kept = app.shelf != null;
+        boolean kept = left == Left.KEPT && app.hasKept();
         boolean unfinished = left == Left.PARTLY || left == Left.UNSTARTED;
         int from = app.cameFrom();
         String words = switch (left) {
@@ -985,7 +985,7 @@ final class Reader {
         stage.show(kit.scroll(kit.empty(unfinished, "Signed out", words,
             unfinished ? kit.button("Try again", "refresh", Kit.Look.FILLED, false, again) : null,
             left == Left.REMOVING ? null : kit.button("Sign in", unfinished ? Kit.Look.OUTLINED : Kit.Look.FILLED, () -> app.site("/sign-in")),
-            kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null,
+            kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, app::openSaved) : null,
             from == 0 || left == Left.REMOVING ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
     }
 
@@ -997,7 +997,8 @@ final class Reader {
         stage.show(kit.scroll(kit.empty(true, "Can't tell if you signed out",
             erase ? "Substack didn't say. Nothing was removed from this phone." : "Substack didn't say. Your saved posts and drafts are still on this phone.",
             kit.button("Try again", "refresh", Kit.Look.FILLED, false, app::reload),
-            kit.button("Open Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site("/")))));
+            kit.button("Open Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site("/")),
+            app.hasKept() ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, app::openSaved) : null)));
     }
 
     /** How each part of the site read the last time it was opened here. */
