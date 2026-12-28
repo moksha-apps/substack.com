@@ -36,6 +36,8 @@ final class Playback implements Tape.Screen {
     private final ArrayDeque<String> queuedControls = new ArrayDeque<>();
     private int statusFailures;
     private final Runnable refreshPlayer = () -> mediaCommand("status");
+    /** The Play that a Resume on Substack's own player came from. */
+    private int resumeWish;
     /** The list is on its way to the page of its next episode, so its sleep timer stays. */
     private boolean moving;
     /** Where a page's player should start, or a negative number. */
@@ -244,7 +246,13 @@ final class Playback implements Tape.Screen {
         if (tape.on()) { tape.command(operation); return; }
         if (player == null || !app.current(app.generation)) return;
         if (operation.equals("pause")) tape.callOff();
-        if (operation.equals("resume")) tape.ask();
+        if (operation.equals("resume")) resumeWish = tape.ask();
+        send(operation);
+    }
+
+    /** Sends one command, or lets it wait for the one before it. Waiting does not make it a new Play. */
+    private void send(String operation) {
+        if (player == null || !app.current(app.generation)) return;
         if (controlling) {
             if (operation.equals("resume")) {
                 if (!resumeKey.isEmpty() && !queuedControls.contains("pause") && !queuedControls.contains("resume"))
@@ -272,7 +280,8 @@ final class Playback implements Tape.Screen {
             }
             if (operation.equals("startEpisode") && quiet) { stop(); return; }
             // Called off while the page got ready: its player stays open and paused.
-            boolean held = operation.equals("startEpisode") && (episodes == null || !tape.wants(episodes.wish));
+            boolean held = operation.equals("startEpisode") && (episodes == null || !tape.wants(episodes.wish))
+                || operation.equals("resume") && !tape.wants(resumeWish);
             boolean seek = operation.equals("seek");
             if (seek) queuedControls.remove("seek");
             String action = held || seek && !seekKey.equals(resumeKey) ? "status" : operation;
@@ -342,7 +351,7 @@ final class Playback implements Tape.Screen {
                         if (!strip.compact && reader.hearing()) togglePlayer();
                     }
                 }
-                if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
+                if (!queuedControls.isEmpty()) send(queuedControls.removeFirst());
                 else app.handler.postDelayed(refreshPlayer, 1200);
             }, app.main);
         }, app.main);
