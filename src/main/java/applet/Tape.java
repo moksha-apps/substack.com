@@ -377,8 +377,8 @@ final class Tape {
         else {
             // Sound comes back by itself after a call or a prompt, but not after another player took over.
             if (change == AudioManager.AUDIOFOCUS_LOSS) { callOff(); wanted = held = false; }
-            else if (audio.running()) held = true;
-            audio.pause();
+            else held = wanted;
+            audio.pause(held);
         }
         beat();
     }
@@ -398,7 +398,7 @@ final class Tape {
             case "pause" -> {
                 callOff();
                 wanted = held = false;
-                if (audio != null) audio.pause();
+                if (audio != null) audio.pause(false);
             }
             case "forward" -> skip(15);
             case "rewind" -> skip(-15);
