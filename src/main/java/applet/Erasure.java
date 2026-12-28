@@ -6,28 +6,56 @@ import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 
-/** Removes everything one account kept on this phone. A confirmed request stays written down until every store is checked. */
+/**
+ * Removes everything one account kept on this phone. The request is one record: written, acted on, then cleared.
+ * While it is there or a removal runs, the account's stores stay closed, so nothing newer can be in them.
+ */
 final class Erasure {
     private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-",
         "reading-marks-", "editor-interruption-"};
+    /** Accounts a removal is running for in this process. */
+    private static final Set<String> running = new HashSet<>();
     private Erasure() {}
 
     /** Accounts whose files were asked to go and were not yet all seen gone. */
-    static Set<String> pending(SharedPreferences prefs) { return new HashSet<>(prefs.getStringSet("erasing", Set.of())); }
+    static synchronized Set<String> pending(SharedPreferences prefs) { return new HashSet<>(prefs.getStringSet("erasing", Set.of())); }
 
-    static void ask(SharedPreferences prefs, String owner) { mark(prefs, owner, true); }
+    static synchronized boolean running(String owner) { return running.contains(owner); }
 
-    /** Forgets a request that was tried and could not finish, so files kept later are safe from it. */
-    static void drop(SharedPreferences prefs, String owner) { mark(prefs, owner, false); }
+    /** Whether this account's stores must stay shut. */
+    static synchronized boolean closed(SharedPreferences prefs, String owner) { return running.contains(owner) || pending(prefs).contains(owner); }
 
-    private static synchronized boolean mark(SharedPreferences prefs, String owner, boolean on) {
-        Set<String> all = pending(prefs);
-        if (on) all.add(owner); else all.remove(owner);
-        return prefs.edit().putStringSet("erasing", all).commit();
+    /** False when a removal for this account already runs. */
+    static synchronized boolean begin(String owner) { return running.add(owner); }
+
+    static synchronized void end(String owner) { running.remove(owner); }
+
+    /** Writes the request down and forgets whose files open without an account. False leaves everything as it was. */
+    static synchronized boolean ask(SharedPreferences prefs, String owner) {
+        Set<String> before = pending(prefs), after = new HashSet<>(before);
+        after.add(owner);
+        SharedPreferences.Editor edit = prefs.edit().putStringSet("erasing", after), undo = prefs.edit().putStringSet("erasing", before);
+        for (var kept : prefs.getAll().entrySet()) {
+            if (!kept.getKey().startsWith("keeper-") || !owner.equals(kept.getValue())) continue;
+            edit.remove(kept.getKey());
+            undo.putString(kept.getKey(), owner);
+        }
+        if (edit.commit()) return true;
+        undo.commit();
+        return false;
     }
 
-    /** Runs behind any write still waiting. True only when every store was looked at again and is empty. */
-    static boolean run(Context app, SharedPreferences prefs, String owner) {
+    private static synchronized boolean clear(SharedPreferences prefs, String owner) {
+        Set<String> before = pending(prefs), after = new HashSet<>(before);
+        after.remove(owner);
+        if (prefs.edit().putStringSet("erasing", after).commit()) return true;
+        prefs.edit().putStringSet("erasing", before).commit();
+        return false;
+    }
+
+    /** Runs behind any write still waiting. True only when every store was seen empty and the request was cleared. */
+    static boolean finish(Context app, SharedPreferences prefs, String owner) {
+        if (!pending(prefs).contains(owner)) return true;
         File home = app.getNoBackupFilesDir();
         boolean clean = true;
         try {
@@ -44,7 +72,7 @@ final class Erasure {
             }
             clean &= prefs.edit().remove("welcome-" + owner).remove("ask-" + owner).commit();
         } catch (RuntimeException refused) { clean = false; }
-        return clean && mark(prefs, owner, false);
+        return clean && clear(prefs, owner);
     }
 
     static boolean gone(File at) {

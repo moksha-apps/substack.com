@@ -72,7 +72,7 @@ final class Menus {
         if (link.startsWith("https://substack.com/")) app.site(row.optString("target")); else app.outside(link);
     }
 
-    private void save(JSONObject row) { if (app.shelf != null) app.shelf.save(Shelf.item(row), true); }
+    private void save(JSONObject row) { if (!app.heldBack() && app.shelf != null) app.shelf.save(Shelf.item(row), true); }
 
     private void saveLines(Panel.Builder sheet, JSONObject row, String link) {
         if (app.shelf == null || !Library.allowed(link)) return;

@@ -34,7 +34,8 @@ import org.json.JSONObject;
 public final class MainActivity extends ComponentActivity {
     final Handler handler = new Handler(Looper.getMainLooper());
     final Executor main = handler::post;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    /** One line for every window, so a write or a removal of a closed one ends before the next begins. */
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     FrameLayout root;
     Reader reader;
     Shelf shelf;
@@ -304,7 +305,7 @@ public final class MainActivity extends ComponentActivity {
         setContentView(root);
         for (int i = 1; i <= 9; i++) if (prefs.contains("leaving-" + i)) prefs.edit().remove("leaving-" + i).apply();
         worker.execute(() -> dropShares(shared(), 86_400_000L));
-        // A removal that was confirmed but not finished goes on before anyone's files are opened.
+        // A removal that was confirmed but not finished goes on. That account's files stay shut until it is done.
         for (String owner : Erasure.pending(prefs)) erase(owner, false);
         String handle = profile;
         CompletableFuture.supplyAsync(() -> {
@@ -755,14 +756,18 @@ public final class MainActivity extends ComponentActivity {
                                     reader.show(page);
                             }, 450);
                         } else reader.show(page);
-                        if (path.equals("/") && draft == null) {
+                        boolean shut = Erasure.closed(prefs(), owner);
+                        if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, session, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
                             if (shelf != null) shelf.close();
                             remember(owner);
-                            settle(owner);
+                            if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
+                        }
+                        if (firstProof && shut) heldBack();
+                        else if (firstProof) {
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             changes = new Changes(this, owner, session, main, worker,
@@ -770,7 +775,6 @@ public final class MainActivity extends ComponentActivity {
                                     public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
                                     public void refused(Changes.Kind kind, String key, String where, boolean unsure) { reader.refused(kind, where, unsure); }
                                 });
-                            if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");
@@ -821,7 +825,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void resumeEditor(String owner, long ticket) {
-        if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
+        if (!current(ticket) || owner == null || !owner.equals(observedScope) || Erasure.closed(prefs(), owner)) return;
         if (draft != null && owner.equals(composeOnHome)) {
             composeOnHome = null;
             editNote();
@@ -889,6 +893,7 @@ public final class MainActivity extends ComponentActivity {
 
     void openComments() {
         if (observedScope == null || !current(generation)) return;
+        if (heldBack()) { reader.talk.unavailable(); return; }
         if (commentsBusy) { waitingForComments = true; return; }
         String owner = observedScope, target = path;
         long ticket = generation;
@@ -974,7 +979,7 @@ public final class MainActivity extends ComponentActivity {
             if (editor != null) {
                 if (!editor.isShowing()) return;
                 site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
-            } else {
+            } else if (!heldBack()) {
                 reader.talk.compose(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), replyKey(route, id), worker, () -> failedDraft = owner);
             }
         }, main);
@@ -1000,7 +1005,7 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
+            if (heldBack() || articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
             if (articleDraft != null && articleDraft.needsRecovery()) {
                 reopenArticle();
                 return;
@@ -1027,7 +1032,7 @@ public final class MainActivity extends ComponentActivity {
     void reopenArticle() {
         String owner = observedScope;
         long ticket = generation;
-        if (articleDraft == null || owner == null || !current(ticket)) return;
+        if (articleDraft == null || owner == null || !current(ticket) || heldBack()) return;
         DraftText.Article words = articleDraft.unsaved();
         if (words == null) { writeArticle(articleDraft.index); return; }
         articleDraft = new ArticleDraft(this, reader, articleDraft.index, getSharedPreferences("article-" + owner, MODE_PRIVATE),
@@ -1040,7 +1045,7 @@ public final class MainActivity extends ComponentActivity {
     void showDrafts(int tab) {
         String owner = observedScope;
         long ticket = generation;
-        if (owner == null || !current(ticket) || articlePicker != null) return;
+        if (owner == null || !current(ticket) || articlePicker != null || heldBack()) return;
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope) || articlePicker != null) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
@@ -1072,7 +1077,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void writeNote() {
-        if (commentsBusy) {
+        if (heldBack()) quoted = null;
+        else if (commentsBusy) {
             reader.notice("Checking the previous discussion. Try again shortly.");
         } else if (draft != null) editNote();
         else if (current(generation) && observedScope != null) {
@@ -1110,7 +1116,8 @@ public final class MainActivity extends ComponentActivity {
     /** Opens saved posts and downloads of the remembered account when Substack can't answer. */
     private boolean openKept() {
         String owner = prefs().getString("keeper-" + slot, "");
-        if (shelf == null && !owner.isEmpty() && observedScope == null && !prefs().getBoolean("suspended-" + slot, false)) {
+        if (shelf == null && !owner.isEmpty() && observedScope == null && !prefs().getBoolean("suspended-" + slot, false)
+                && !Erasure.closed(prefs(), owner)) {
             reader.verifyOwner(owner);
             playback.attach(owner);
             shelf = new Shelf(this, reader, owner, worker);
@@ -1159,6 +1166,7 @@ public final class MainActivity extends ComponentActivity {
         if (left.owner.equals(owner)) reader.notice(left.erase ? "You're still signed in. Nothing was removed." : "You're still signed in");
         else {
             worker.execute(() -> dropShares(shared(), 0));
+            remember(owner);
             if (left.erase && left.answers(generation)) erase(left.owner, true);
             else if (left.erase) reader.notice("The other account's saved posts and drafts are still on this phone");
         }
@@ -1189,7 +1197,8 @@ public final class MainActivity extends ComponentActivity {
         forgetPicks();
         reader.forget();
         worker.execute(() -> dropShares(shared(), 0));
-        prefs().edit().remove("suspended-" + slot).apply();
+        // While the files are on their way out, nothing may open them again.
+        if (!remove) prefs().edit().remove("suspended-" + slot).apply();
         if (remove) erase(left.owner, true);
         else {
             if (left != null) outcome = Reader.Left.KEPT;
@@ -1202,51 +1211,69 @@ public final class MainActivity extends ComponentActivity {
             if (openKept() || outcome != null) reader.signedOut(Reader.Left.KEPT, null); else reader.welcome();
         } else {
             String owner = erased;
-            reader.signedOut(outcome, () -> erase(owner, true));
+            boolean again = outcome == Reader.Left.UNSTARTED;
+            reader.signedOut(outcome, () -> erase(owner, again));
         }
     }
 
-    /** Removes everything this account kept on the phone, behind any write that is still waiting, and tells what was checked. */
-    private void erase(String owner, boolean tell) {
+    /**
+     * Removes everything this account kept on the phone and tells what was checked. A new request is written down
+     * first. Only then are the open files closed, and only then does anything go. Without a new request it finishes
+     * the one that is written down.
+     */
+    private void erase(String owner, boolean ask) {
+        if (!Erasure.begin(owner)) return;
         SharedPreferences prefs = prefs();
-        Erasure.ask(prefs, owner);
-        playback.erase(owner);
-        for (var kept : prefs.getAll().entrySet())
-            if (kept.getKey().startsWith("keeper-") && owner.equals(kept.getValue())) prefs.edit().remove(kept.getKey()).apply();
-        if (shelf != null && shelf.owner.equals(owner)) { shelf.close(); shelf = null; }
-        if (episodeFiles != null && episodeFiles.owner.equals(owner)) {
-            episodeFiles.close();
-            episodeFiles = null;
-        }
-        if (tell && out) {
+        if (out) {
             erased = owner;
             outcome = Reader.Left.REMOVING;
             drawOut();
         }
         android.content.Context app = getApplicationContext();
-        CompletableFuture.supplyAsync(() -> Erasure.run(app, prefs, owner), worker).whenCompleteAsync((clean, failure) -> {
-            if (isDestroyed() || !tell) return;
-            boolean gone = failure == null && clean;
-            if (out && outcome == Reader.Left.REMOVING && owner.equals(erased)) {
-                outcome = gone ? Reader.Left.REMOVED : Reader.Left.PARTLY;
-                if (path.equals("/") && !website) drawOut();
-            } else reader.notice(gone ? "The other account's saved posts, drafts and downloads were removed"
-                : "Some files of the other account couldn't be removed. The applet tries again when it next opens.");
+        CompletableFuture.supplyAsync(() -> !ask || Erasure.ask(prefs, owner), worker).whenCompleteAsync((written, failure) -> {
+            if (failure != null || !written) {
+                Erasure.end(owner);
+                prefs.edit().remove("suspended-" + slot).apply();
+                erased(owner, Reader.Left.UNSTARTED);
+                return;
+            }
+            playback.erase(owner);
+            if (shelf != null && shelf.owner.equals(owner)) { shelf.close(); shelf = null; }
+            if (episodeFiles != null && episodeFiles.owner.equals(owner)) {
+                episodeFiles.close();
+                episodeFiles = null;
+            }
+            CompletableFuture.supplyAsync(() -> Erasure.finish(app, prefs, owner), worker).whenCompleteAsync((clean, fault) -> {
+                Erasure.end(owner);
+                erased(owner, fault == null && clean ? Reader.Left.REMOVED : Reader.Left.PARTLY);
+            }, main);
         }, main);
     }
 
-    /** The account is back. What is kept from now on is safe from a removal that never finished. */
-    private void settle(String owner) {
-        SharedPreferences prefs = prefs();
-        if (!Erasure.pending(prefs).contains(owner)) return;
-        CompletableFuture.supplyAsync(() -> {
-            boolean left = Erasure.pending(prefs).contains(owner) && !Erasure.run(getApplicationContext(), prefs, owner);
-            Erasure.drop(prefs, owner);
-            return left;
-        }, worker).whenCompleteAsync((left, failure) -> {
-            if (!isDestroyed() && (failure != null || left)) reader.notice("Some files you asked to remove are still on this phone");
-        }, main);
+    private void erased(String owner, Reader.Left left) {
+        if (isDestroyed()) return;
+        if (left == Reader.Left.REMOVED) reader.forget(owner);
+        if (out && owner.equals(erased)) {
+            outcome = left;
+            if (path.equals("/") && !website) drawOut();
+        } else if (owner.equals(observedScope)) {
+            if (left == Reader.Left.REMOVED) reload(); else heldBack();
+        } else if (left == Reader.Left.REMOVED) reader.notice("The saved posts, drafts and downloads you asked to remove are gone");
+        else reader.notice(left == Reader.Left.UNSTARTED ? "The phone couldn't write that down, so nothing was removed"
+            : "Some files you asked to remove are still on this phone", "Retry", () -> erase(owner, left == Reader.Left.UNSTARTED));
     }
+
+    /** Whether this account's files stay shut because a removal isn't done. Says so, and offers to go on with it. */
+    boolean heldBack() {
+        String owner = observedScope;
+        if (owner == null || !Erasure.closed(prefs(), owner)) return false;
+        if (Erasure.running(owner)) reader.notice("Still removing the files you asked to remove");
+        else reader.notice("Some files you asked to remove are still here. Saved posts and drafts open once they're gone.", "Retry",
+            () -> { if (Erasure.closed(prefs(), owner)) erase(owner, false); else reload(); });
+        return true;
+    }
+
+    boolean shut(String owner) { return Erasure.closed(prefs(), owner); }
 
     /** Looks at the files behind the page, and answers only while the same account's files are open. */
     void savedBytes(java.util.function.Consumer<Long> done) {
@@ -1442,7 +1469,7 @@ public final class MainActivity extends ComponentActivity {
     private void rememberEditor() {
         // A stopped window can lose account proof before the activity receives onStop.
         // Store only the editor kind. The draft itself remains in the owner's existing store.
-        if (!switching && !website && observedScope != null) {
+        if (!switching && !website && observedScope != null && !Erasure.closed(prefs(), observedScope)) {
             boolean article = articleDraft != null && articleDraft.editing();
             boolean note = draft != null && draft.editing();
             boolean reply = reader.talk.editing();
@@ -1477,7 +1504,6 @@ public final class MainActivity extends ComponentActivity {
         playback.close();
         handler.removeCallbacksAndMessages(null);
         reader.artwork.close();
-        worker.shutdown(); // Let queued draft writes finish after the activity closes.
         super.onDestroy();
     }
 }

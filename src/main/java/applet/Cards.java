@@ -729,13 +729,13 @@ final class Cards {
             setBackground(kit.touch(null, 22));
             Kit.role(this, android.widget.Button.class);
             kit.tap(this, () -> {
-                if (app.shelf == null) return;
+                if (app.heldBack() || app.shelf == null) return;
                 app.shelf.save(Shelf.item(row), app.shelf.has(Shelf.link(row)));
                 draw();
                 Motion.pop(icon);
             });
             setOnLongClickListener(v -> {
-                if (app.shelf != null) { Motion.commit(v); app.shelf.save(Shelf.item(row), true); }
+                if (!app.heldBack() && app.shelf != null) { Motion.commit(v); app.shelf.save(Shelf.item(row), true); }
                 return true;
             });
             draw();

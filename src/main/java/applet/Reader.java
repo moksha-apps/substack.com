@@ -253,6 +253,9 @@ final class Reader {
         anchorOwner = owner;
     }
 
+    /** Its files were removed, so what was read from them goes too. */
+    void forget(String owner) { if (owner.equals(anchorOwner)) forget(); }
+
     /** Drops everything remembered about the account that was open. What it saved on the phone is not touched. */
     void forget() {
         saveProgress();
@@ -308,6 +311,14 @@ final class Reader {
     boolean isRead(String link) { return readHere != null && readHere.contains(link); }
 
     private void loadMarks(String owner) {
+        if (app.shut(owner)) {
+            markStore = null;
+            positions = null;
+            readHere = new ReadingMarks("");
+            archived = new ReadingMarks("");
+            hidden = new ReadingMarks("");
+            return;
+        }
         markStore = app.getSharedPreferences("reading-marks-" + owner, android.content.Context.MODE_PRIVATE);
         readHere = new ReadingMarks(markStore.getString("read", ""));
         archived = new ReadingMarks(markStore.getString("archive", ""));
@@ -316,7 +327,7 @@ final class Reader {
     }
 
     void recordProgress(String owner, String route, String previousKey, JSONObject state) {
-        if (page == null || !route.equals(page.optString("path")) || !owner.equals(anchorOwner)) return;
+        if (page == null || !route.equals(page.optString("path")) || !owner.equals(anchorOwner) || positions == null) return;
         positions.observe(route, previousKey, state);
     }
 
@@ -343,7 +354,7 @@ final class Reader {
     }
 
     void updateMarks(ReadingMarks marks, Collection<String> links, boolean add, String feedback) {
-        if (page == null || markStore == null) return;
+        if (page == null || app.heldBack() || markStore == null) return;
         String key = marks == readHere ? "read" : marks == archived ? "archive" : "hidden";
         String before = marks.snapshot();
         marks.change(links, add);
@@ -953,7 +964,7 @@ final class Reader {
             "Back to account " + from, from == 0 ? null : () -> app.switchAccount(from)));
     }
 
-    enum Left { KEPT, REMOVING, REMOVED, PARTLY }
+    enum Left { KEPT, REMOVING, REMOVED, PARTLY, UNSTARTED }
 
     /** Substack said nobody is signed in. Tells what became of the files here, and never more than was checked. */
     void signedOut(Left left, Runnable again) {
@@ -962,16 +973,18 @@ final class Reader {
         lastMessage = "Signed out";
         bars.draw();
         boolean kept = app.shelf != null;
+        boolean unfinished = left == Left.PARTLY || left == Left.UNSTARTED;
         int from = app.cameFrom();
         String words = switch (left) {
             case KEPT -> kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.";
             case REMOVING -> "Removing saved posts, drafts and downloads…";
             case REMOVED -> "Saved posts, drafts and downloads were removed from this phone.";
-            case PARTLY -> "Some saved posts, drafts or downloads couldn't be removed from this phone. The applet tries again when it next opens.";
+            case PARTLY -> "Some saved posts, drafts or downloads couldn't be removed from this phone. They stay closed until they are.";
+            case UNSTARTED -> "The phone couldn't write the request down. Nothing was removed.";
         };
-        stage.show(kit.scroll(kit.empty(left == Left.PARTLY, "Signed out", words,
-            left == Left.PARTLY ? kit.button("Try again", "refresh", Kit.Look.FILLED, false, again) : null,
-            left == Left.REMOVING ? null : kit.button("Sign in", left == Left.PARTLY ? Kit.Look.OUTLINED : Kit.Look.FILLED, () -> app.site("/sign-in")),
+        stage.show(kit.scroll(kit.empty(unfinished, "Signed out", words,
+            unfinished ? kit.button("Try again", "refresh", Kit.Look.FILLED, false, again) : null,
+            left == Left.REMOVING ? null : kit.button("Sign in", unfinished ? Kit.Look.OUTLINED : Kit.Look.FILLED, () -> app.site("/sign-in")),
             kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null,
             from == 0 || left == Left.REMOVING ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
     }
@@ -1320,7 +1333,7 @@ final class Reader {
         if (page == null) return;
         contents = readerDialog().setTitle("Play these in order?")
             .setMessage("Free episodes play here while you read. One for paid readers opens its page, which may mark it as read, and may need a tap on Substack's player.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> app.playback.playAll(links)).show();
+            .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> { if (!app.heldBack()) app.playback.playAll(links); }).show();
     }
 
     /** The bar under an open article or note. */
@@ -1379,6 +1392,7 @@ final class Reader {
 
     boolean change(Changes.Kind kind, String key, String where, boolean on, Runnable confirmed) {
         Changes changes = app.changes;
+        if (changes == null && app.heldBack()) return false;
         if (changes == null) { notice(app.offline() ? "You're offline. Try again when you're connected." : "Still checking your account"); return false; }
         if (changes.unsettled()) {
             notice("The last change got no answer. Check it on Substack first.", "Open", () -> app.check(changes));
@@ -1493,6 +1507,8 @@ final class Reader {
         if (playback.tape.playing(Downloads.id(row))) {
             if (from >= 0) playback.seekMedia(playback.key(), from);
             playback.mediaCommand("resume");
+        } else if (app.heldBack()) {
+            return;
         } else if (app.shelf != null && (app.shelf.downloads.has(row) || app.shelf.downloads.offered(row))) playback.play(row, from);
         else if (article && Downloads.id(row).equals(Downloads.id(original()))) {
             playback.playMedia();
@@ -1514,6 +1530,7 @@ final class Reader {
     }
 
     void saveStory(boolean choose) {
+        if (app.heldBack()) return;
         if (app.shelf != null && page != null) app.shelf.save(item(), choose);
     }
 
