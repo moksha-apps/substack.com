@@ -17,7 +17,7 @@ final class WelcomeView extends ScrollView {
     private final boolean warm;
 
     WelcomeView(Context context, boolean warm, int paper, int surface, int ink, int muted, int accent,
-                Runnable signIn, Runnable explore) {
+                Runnable signIn, Runnable explore, String other, Runnable goBack) {
         super(context);
         this.warm = warm;
         setFillViewport(true);
@@ -54,6 +54,11 @@ final class WelcomeView extends ScrollView {
         LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1,-2);
         bounds.topMargin = dp(10);
         actions.addView(secondary,bounds);
+        if (goBack != null) {
+            Button back = action(other, goBack);
+            back.setTextColor(accent);
+            actions.addView(back, new LinearLayout.LayoutParams(-1, -2));
+        }
         page.addView(actions);
         addView(page);
     }

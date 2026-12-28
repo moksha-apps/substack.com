@@ -434,15 +434,18 @@ final class Menus {
         String name = about == null || about.optString("name").isEmpty() ? target.substring(2) : about.optString("name");
         if (reader.own()) {
             show(sheet("Your profile").item("copy", "Copy link", () -> copy(link, "Link copied"))
+                .item("share", "Share", this::shareProfile)
                 .item("eye", "See it as others do", () -> app.site(null))
                 .item("gear", "Settings", reader.you::settings));
             return;
         }
         Panel.Builder sheet = sheet(name).item("copy", "Copy link", () -> copy(link, "Link copied"))
-            .item("share", "Share", () -> shareUrl(link))
+            .item("share", "Share", this::shareProfile)
             .item("send", "Message", "On Substack", null, false, () -> app.verifiedVisit(null, "Choose Message on this profile"));
+        boolean blocked = about != null && about.optBoolean("blocked");
         show(sheet.item("belloff", "Mute " + name, () -> app.verifiedVisit(null, "Open the profile menu and choose Mute"))
-            .item("block", "Block " + name, null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Block"))
+            .item("block", (blocked ? "Unblock " : "Block ") + name, null, null, !blocked,
+                () -> app.verifiedVisit(null, "Open the profile menu and choose " + (blocked ? "Unblock" : "Block")))
             .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Report")));
     }
 

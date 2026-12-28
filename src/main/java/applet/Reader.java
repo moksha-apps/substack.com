@@ -946,8 +946,10 @@ final class Reader {
         destination("/");
         lastMessage = "Welcome";
         bars.draw();
+        int from = app.cameFrom();
         stage.show(new WelcomeView(app, warm, paper, kit.p.card, ink, muted, accent,
-            () -> app.startVisit("/sign-in"), () -> app.startVisit("/explore")));
+            () -> app.startVisit("/sign-in"), () -> app.startVisit("/explore"),
+            "Back to account " + from, from == 0 ? null : () -> app.switchAccount(from)));
     }
 
     void signedOut(boolean erased) {
@@ -956,10 +958,12 @@ final class Reader {
         lastMessage = "Signed out";
         bars.draw();
         boolean kept = app.shelf != null;
+        int from = app.cameFrom();
         stage.show(kit.scroll(kit.empty(false, "Signed out", erased ? "Saved posts, drafts and downloads were removed from this phone."
             : kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.",
             kit.button("Sign in", Kit.Look.FILLED, () -> app.site("/sign-in")),
-            kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null)));
+            kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null,
+            from == 0 ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
     }
 
     /** How each part of the site read the last time it was opened here. */

@@ -1601,6 +1601,12 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    /** The account the reader came from, or 0 when this one was never switched to. */
+    int cameFrom() {
+        int from = prefs().getInt("from", 0);
+        return from == slot ? 0 : from;
+    }
+
     void switchAccount(int slot) {
         invalidate();
         if (episodeFiles != null) episodeFiles.close();
@@ -1608,7 +1614,7 @@ public final class MainActivity extends ComponentActivity {
         int previous = this.slot;
         CompletableFuture.supplyAsync(() -> {
             SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
-            if (prefs.edit().putInt("slot", slot).commit()) return true;
+            if (prefs.edit().putInt("slot", slot).putInt("from", previous).commit()) return true;
             prefs.edit().putInt("slot", previous).commit();
             return false;
         }, worker)

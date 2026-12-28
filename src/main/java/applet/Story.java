@@ -306,11 +306,12 @@ final class Story {
                 at.topMargin = at.bottomMargin = kit.dp(10);
                 JSONObject episode = reader.original();
                 if (app.shelf == null || !app.shelf.downloads.has(episode) && !app.shelf.downloads.offered(episode)) { box.addView(play, at); break; }
-                LinearLayout pair = kit.row();
-                pair.addView(play, new LinearLayout.LayoutParams(0, -2, 1));
+                boolean stacked = app.getResources().getConfiguration().fontScale > 1.3f;
+                LinearLayout pair = stacked ? kit.column() : kit.row();
+                pair.addView(play, stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1));
                 boolean kept = app.shelf.downloads.has(episode);
-                LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(0, -2, 1);
-                beside.setMarginStart(kit.dp(10));
+                LinearLayout.LayoutParams beside = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
+                if (stacked) beside.topMargin = kit.dp(10); else beside.setMarginStart(kit.dp(10));
                 pair.addView(kit.button(kept ? "Play offline" : "Download", kept ? "check" : "download", Kit.Look.OUTLINED, false,
                     () -> { if (app.shelf != null && app.shelf.downloads.has(episode)) reader.play(episode); else reader.download(episode); }), beside);
                 box.addView(pair, at);

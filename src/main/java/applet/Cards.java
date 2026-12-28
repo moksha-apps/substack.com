@@ -331,7 +331,7 @@ final class Cards {
         int minutes = row.optInt("minutes"), aloud = Math.max(row.optInt("aloud"), row.optInt("seconds"));
         String length = minutes > 0 ? minutes + " min" : row.optString("reading");
         String when = join(episode ? author : "", row.optString("when"), episode ? aloud > 0 ? minutes(Math.max(1, aloud / 60)) : length : length);
-        if (!when.isEmpty()) meta.addView(Kit.clamp(kit.text(when, 13, 400, kit.p.muted), 1));
+        if (!when.isEmpty()) meta.addView(Kit.clamp(kit.text(when, 13, 400, kit.p.muted), episode ? 2 : 1));
         if (row.optBoolean("paid")) meta.addView(fact("lock", "Paid"));
         if (episode && app.shelf != null && app.shelf.downloads.has(row)) meta.addView(fact("download", "Downloaded"));
         if (!episode && aloud > 0) meta.addView(fact("play", Math.max(1, aloud / 60) + " min aloud"));
