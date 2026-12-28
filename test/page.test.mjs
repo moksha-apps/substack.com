@@ -260,16 +260,49 @@ test('speed and caption controls bind to a previously played source and route', 
   assert.equal(control('captions'),null);
 });
 
+test('offline text needs a public article signal and never exports a hidden or blocked body', () => {
+  const {articleSource,publicText} = runInNewContext(source.slice(source.indexOf('function publicationPost('),
+    source.indexOf('function articleRows(')) + '\n({articleSource,publicText})');
+  const canonical = 'https://sample.substack.com/p/synthetic';
+  const links = [new URL(canonical+'?tracking=ignored')];
+  let blocked=false, audience=null, visible=true;
+  const article = {getAttribute:()=>audience,querySelector:selector=>selector.startsWith('header')?
+    {querySelectorAll:()=>links}:blocked};
+  const body = {closest:()=>article,innerText:'A public paragraph',getClientRects:()=>visible?[{}]:[]};
+  const record = {'@type':'BlogPosting',url:canonical,isAccessibleForFree:false};
+  const doc = {querySelectorAll:()=>[{textContent:JSON.stringify(record)}]};
+  const read = ()=>publicText(doc,body,articleSource(body));
+  assert.equal(articleSource(body),canonical);
+  assert.equal(read(),'');
+  record.isAccessibleForFree=true;
+  assert.equal(read(),body.innerText);
+  audience='only_paid';
+  assert.equal(read(),'');
+  audience=null;
+  blocked=true;
+  assert.equal(read(),'');
+  blocked=false;
+  visible=false;
+  assert.equal(read(),'');
+  visible=true;
+  record.url=canonical+'-other';
+  assert.equal(read(),'');
+  audience='everyone';
+  assert.equal(read(),body.innerText);
+  links.push(new URL(canonical+'-different'));
+  assert.equal(read(),'');
+});
+
 test('short and multi-patch documents preserve Unicode and encoded byte bounds', () => {
   const sections = runInNewContext(source.slice(source.indexOf('function sections('),
     source.indexOf('const editorSelector')) + '\nsections');
   for (const token of ['x','中','😀','\\"','\\\\']) {
-    for (const size of [100,7298,7300,7301,22001]) {
+    for (const size of [100,7298,7300,7301,10999,21996,21997,22001]) {
       const raw = JSON.stringify(token.repeat(size));
       const parts = sections(raw);
       assert.equal(parts.join(''),raw);
       for (const part of parts) {
-        assert.ok(Buffer.byteLength(JSON.stringify(part)) <= 22010);
+        assert.ok(Buffer.byteLength(JSON.stringify(part)) <= 22000);
         assert.ok(!/^[\udc00-\udfff]|[\ud800-\udbff]$/.test(part));
       }
     }

@@ -43,6 +43,13 @@ public final class MainActivity extends ComponentActivity {
     private String pickerOwner, pickerType;
     private boolean includeNotes;
     private android.graphics.Bitmap pickedImage;
+    private String pickedArticle;
+
+    void exportArticle(String text) {
+        if (observedScope == null || !current(generation) || text.isBlank()) return;
+        pickedArticle = text;
+        pickLibrary(observedScope,"txt",false);
+    }
 
     void prepareQuote(String value, String source, int paper, int ink, int accent, java.util.function.Consumer<android.graphics.Bitmap> result) {
         long ticket = generation;
@@ -63,7 +70,7 @@ public final class MainActivity extends ComponentActivity {
         registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
             if (pickerOwner == null) return;
             pickedFile = result.getResultCode() == RESULT_OK && result.getData() != null ? result.getData().getData() : null;
-            if (pickedFile == null) { pickerOwner = null; pickedImage = null; }
+            if (pickedFile == null) { pickerOwner = null; pickedImage = null; pickedArticle = null; }
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
@@ -75,22 +82,34 @@ public final class MainActivity extends ComponentActivity {
         boolean restore = type.equals("restore");
         var intent = new android.content.Intent(restore ? android.content.Intent.ACTION_OPEN_DOCUMENT
             : android.content.Intent.ACTION_CREATE_DOCUMENT).addCategory(android.content.Intent.CATEGORY_OPENABLE)
-            .setType(restore ? "*/*" : type.equals("png") ? "image/png" : type.equals("csv") ? "text/csv" : type.equals("html") ? "text/html" : "application/octet-stream");
+            .setType(restore ? "*/*" : type.equals("txt") ? "text/plain" : type.equals("png") ? "image/png" : type.equals("csv") ? "text/csv" : type.equals("html") ? "text/html" : "application/octet-stream");
         if (!restore) intent.putExtra(android.content.Intent.EXTRA_TITLE,"Substack." + type);
         try { picker.launch(intent); }
         catch (android.content.ActivityNotFoundException unavailable) {
             pickerOwner = null;
             pickedImage = null;
+            pickedArticle = null;
             android.widget.Toast.makeText(this,"No file picker available",android.widget.Toast.LENGTH_SHORT).show();
         }
     }
 
     private void finishPicker(Shelf target, String owner) {
         if (pickedFile == null || !target.loaded() || !current(generation)) return;
-        if (owner.equals(pickerOwner)) target.transfer(pickedFile,pickerType,includeNotes,pickedImage);
+        long ticket = generation;
+        android.net.Uri file = pickedFile;
+        String type = pickerType, article = pickedArticle, expected = pickerOwner;
+        android.graphics.Bitmap image = pickedImage;
+        boolean notes = includeNotes;
         pickedImage = null;
+        pickedArticle = null;
         pickedFile = null;
         pickerOwner = null;
+        if (!owner.equals(expected)) return;
+        session.accountScope("main").whenCompleteAsync((proof, error) -> {
+            if (!current(ticket) || shelf != target || !owner.equals(observedScope)) return;
+            if (error != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            target.transfer(file,type,notes,image,article);
+        },main);
     }
 
     void requestSaves(String owner) {
@@ -201,7 +220,7 @@ public final class MainActivity extends ComponentActivity {
             byte[] bytes = new byte[16];
             new SecureRandom().nextBytes(bytes);
             StringBuilder id = new StringBuilder();
-            for (byte b : bytes) id.append(String.format("%02x", b & 255));
+            for (byte b : bytes) id.append(String.format(java.util.Locale.ROOT,"%02x", b & 255));
             profile = id.toString();
         }
         getOnBackPressedDispatcher().addCallback(this, back);
@@ -355,7 +374,7 @@ public final class MainActivity extends ComponentActivity {
         } else {
             outsideMedia = true;
             pendingLinks++;
-            session.openLink("main", url, new WebsiteSheet("Outside link", "Separate from your Substack sign-in"))
+            session.openLink("main", url, new WebsiteSheet("Substack", "Separate session · Page options for Reader view"))
                 .whenCompleteAsync((shown, error) -> {
                     pendingLinks--;
                     if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
@@ -463,6 +482,7 @@ public final class MainActivity extends ComponentActivity {
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
                 pickerOwner = copyOwner = null;
                 pickedImage = null;
+                pickedArticle = null;
                 pickedFile = null;
                 reader.verifyOwner(scope.get());
                 failedDraft = null;

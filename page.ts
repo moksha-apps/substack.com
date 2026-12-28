@@ -76,6 +76,42 @@ function artwork(container: Element) {
   return {};
 }
 
+function publicationPost(link?: HTMLAnchorElement | null) {
+  if (!link || link.protocol !== 'https:' || link.username || link.password || link.port ||
+      !/^\/p\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(link.pathname) || link.href.length > 2048) return '';
+  return link.origin + link.pathname;
+}
+
+function articleSource(body: Element) {
+  const header = body.closest('article')?.querySelector('header,.post-header');
+  const urls = new Set(Array.from(header?.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]') ?? [])
+    .map(publicationPost).filter(Boolean));
+  return urls.size === 1 ? [...urls][0] : '';
+}
+
+// An available paragraph alone says nothing about distribution or paid access.
+function publicText(doc: Document, body: HTMLElement, source: string) {
+  const article = body.closest('article');
+  if (!source || !article || !body.getClientRects().length ||
+      article.querySelector('.paywall,.paywall-jump,[data-testid="paywall"],[data-paywall="true"],[data-is-paid="true"]')) return '';
+  const audience = article.getAttribute('data-audience');
+  if (audience && audience !== 'everyone') return '';
+  let free = audience === 'everyone';
+  for (const tag of Array.from(doc.querySelectorAll('script[type="application/ld+json"]')).slice(0,8)) {
+    const json = tag.textContent;
+    if (!json || json.length > 200000) continue;
+    try {
+      const record = JSON.parse(json);
+      if (!['Article','NewsArticle','BlogPosting'].includes(record?.['@type']) || record.url !== source) continue;
+      if (record.isAccessibleForFree !== true) return '';
+      free = true;
+    } catch { /* Ignore unrelated or incomplete structured data. */ }
+  }
+  if (!free) return '';
+  const text = body.innerText.trim();
+  return text.length <= 40000 ? text : '';
+}
+
 function articleRows(body: Element, rows: object[]) {
   const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
   if (title) rows.push({ kind: 'title', text: title });
@@ -334,7 +370,7 @@ function extract(doc: Document, profile: string, visible: number) {
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
   const activityBadge = !!doc.querySelector('a[href="/activity"][data-unread="true"],a[href="/activity"] [aria-label="Unread"]');
-  const data = { path, activityBadge, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
+  const data = { path, activityBadge, source: '', offlineText: '', rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (path === '/activity' || path === '/chat' || path === '/settings') {
@@ -430,6 +466,8 @@ function extract(doc: Document, profile: string, visible: number) {
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
     articleRows(body, data.rows);
+    data.source = articleSource(body);
+    data.offlineText = publicText(doc,body as HTMLElement,data.source);
     const thread = doc.querySelector(threadSelector);
     data.closed = !!thread?.querySelector('[data-comments-disabled="true"],button[aria-label="Reply"][disabled]');
     // Access and completeness cannot be inferred from the last visible paragraph.
@@ -485,7 +523,7 @@ function extract(doc: Document, profile: string, visible: number) {
         if (!text || seen.has(key) || url.length > 2048) continue;
         seen.add(key);
         data.rows.push({kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
-          text: text.slice(0, 500), ...timestamp(card), ...artwork(card), target: target || url});
+          text: text.slice(0, 500), ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url});
       }
     }
     if (!data.rows.length) {
@@ -529,7 +567,7 @@ function extract(doc: Document, profile: string, visible: number) {
       const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
         /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
         ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
-      if (lines.length) data.rows.push({...attached, ...image, kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
+      if (lines.length) data.rows.push({...attached, ...image, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
@@ -542,7 +580,10 @@ function extract(doc: Document, profile: string, visible: number) {
   // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
   if (body && /^\/(home|inbox)\/post\//.test(path)) {
+    // A file offer must never displace article content or discussion.
     const comments = readComments(doc);
+    if (data.offlineText && encoder.encode(JSON.stringify(JSON.stringify({...data,comments}))).length >= 170000)
+      data.offlineText = '';
     if (comments) {
       // Give comments a separate budget so opening discussion never removes article blocks.
       const enriched = JSON.stringify({...data, comments});
@@ -568,15 +609,16 @@ function sections(raw: string) {
   const parts: string[] = [];
   let start = 0, bytes = 0;
   for (let i = 0; i < raw.length; i++) {
-    const unit = raw.charCodeAt(i);
-    // JSON quotes and backslashes are escaped again in the enclosing record.
-    const cost = unit === 34 || unit === 92 ? 2 : unit < 128 ? 1 : unit < 2048 ? 2 : 3;
-    if (bytes + cost > 22000 && (unit < 0xdc00 || unit > 0xdfff)) {
+    const unit = raw.codePointAt(i)!;
+    // Count a surrogate pair as one code point before deciding where to split.
+    const cost = unit === 34 || unit === 92 ? 2 : unit < 128 ? 1 : unit < 2048 ? 2 : unit <= 65535 ? 3 : 4;
+    if (bytes + cost > 21998) {
       parts.push(raw.slice(start, i));
       start = i;
       bytes = 0;
     }
     bytes += cost;
+    if (unit > 65535) i++;
   }
   parts.push(raw.slice(start));
   return parts;

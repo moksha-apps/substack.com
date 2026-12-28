@@ -73,7 +73,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Listen to an article.
 - [x] ✅ Change how text looks.
 - [x] ✅ Move around inside a post.
-- [ ] Keep a post offline.
+- [x] ✅ Offer an offline text file for visible articles with a matching public access marker. Include the source and omit comments and media.
+- [ ] Verify the public marker and file picker on real articles. Keep paid, ambiguous and truncated content out of offline files.
 - [x] ✅ Open the original page or copy the link.
 - [x] ✅ Share selected text with its source link.
 - [x] ✅ Preview and save selected text as a quote image.

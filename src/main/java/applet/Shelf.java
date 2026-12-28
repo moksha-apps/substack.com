@@ -511,9 +511,9 @@ final class Shelf {
         });
     }
 
-    void transfer(Uri uri, String type, boolean notes, android.graphics.Bitmap image) {
+    void transfer(Uri uri, String type, boolean notes, android.graphics.Bitmap image, String article) {
         if (!ready() || !"content".equals(uri.getScheme())) return;
-        Library data = type.equals("png") || type.equals("restore") ? null : book.snapshot();
+        Library data = type.equals("txt") || type.equals("png") || type.equals("restore") ? null : book.snapshot();
         worker.execute(() -> {
             try {
                 if (type.equals("restore")) {
@@ -536,7 +536,10 @@ final class Shelf {
                 } else {
                     try (OutputStream out = app.getContentResolver().openOutputStream(uri,"wt")) {
                         if (out == null) throw new IOException();
-                        if (type.equals("png")) {
+                        if (type.equals("txt")) {
+                            if (article == null || article.isBlank()) throw new IOException();
+                            out.write(article.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                        } else if (type.equals("png")) {
                             if (image == null || !image.compress(android.graphics.Bitmap.CompressFormat.PNG,100,out)) throw new IOException();
                         } else if (type.equals("backup")) data.write(out,notes,false);
                         else data.export(out,notes,type.equals("csv"));

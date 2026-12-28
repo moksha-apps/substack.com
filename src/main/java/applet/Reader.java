@@ -2012,6 +2012,20 @@ final class Reader {
             }).show();
     }
 
+    private void offlineFile() {
+        JSONObject selected = page;
+        if (selected == null || note || !article || selected.optBoolean("truncated")) return;
+        String source = selected.optString("source"), text = selected.optString("offlineText");
+        if (!Library.allowed(source) || text.isBlank()) return;
+        contents = readerDialog().setTitle("Save public text for offline reading?")
+            .setMessage("This file contains the visible article text and source link. Media and comments stay on Substack. Choose a local folder to read it offline in Files. The copy stays there after sign-out or uninstall.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Choose folder",(dialog,which) -> {
+                if (page == selected) app.exportArticle(text + "\n\n" + source + "\n");
+                else Toast.makeText(app,"The post changed. Open the menu again.",Toast.LENGTH_SHORT).show();
+            }).show();
+    }
+
     private void menu() {
         java.util.ArrayList<String> labels = new java.util.ArrayList<>();
         java.util.ArrayList<Runnable> actions = new java.util.ArrayList<>();
@@ -2022,6 +2036,8 @@ final class Reader {
         if (article && page != null) {
             String route = destination;
             if (!note) {
+                if (!page.optString("offlineText").isBlank() && !page.optBoolean("truncated"))
+                    add.accept("Save offline text file",this::offlineFile);
                 add.accept("Jump to section", this::tableOfContents);
                 add.accept("Find in article", this::findInArticle);
                 if (!searchPhrase.isEmpty()) add.accept("Next match", () -> {
