@@ -81,7 +81,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void exportImage(android.graphics.Bitmap image) {
-        if (observedScope == null || !current(generation)) return;
+        if (observedScope == null || !current(generation)) {
+            reader.notice("Files need your account. Sign in or reconnect first.");
+            return;
+        }
         pickedImage = image;
         pickLibrary(observedScope,"png",false);
     }

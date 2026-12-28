@@ -17,6 +17,8 @@ final class Photo extends FrameLayout {
     private final ScaleGestureDetector pinch;
     private final GestureDetector taps;
     private Panel panel;
+    private final Reader reader;
+    private final android.graphics.drawable.Drawable small;
     private float scale = 1, lastX, lastY, pull;
     private Motion.Spring back;
 
@@ -30,6 +32,7 @@ final class Photo extends FrameLayout {
         Photo photo = new Photo(reader, from, src);
         head.addView(kit.icon("x", "Close picture", kit.p.onNight, () -> photo.panel.dismiss()));
         head.addView(new View(reader.app), new LinearLayout.LayoutParams(0, 1, 1));
+        head.addView(kit.icon("download", "Save picture", kit.p.onNight, photo::save));
         if (row != null) head.addView(kit.icon("share", "Share", kit.p.onNight, () -> reader.shareRow(row)));
         page.addView(head, -1, -2);
         page.addView(photo, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -45,10 +48,12 @@ final class Photo extends FrameLayout {
 
     private Photo(Reader reader, ImageView from, String src) {
         super(reader.app);
+        this.reader = reader;
+        small = from == null ? null : from.getDrawable();
         image = new ImageView(reader.app);
         image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         // The small copy is already loaded, so the page never opens empty.
-        if (from != null) image.setImageDrawable(from.getDrawable());
+        image.setImageDrawable(small);
         addView(image, -1, -1);
         reader.artwork.bind(image, src, getResources().getDisplayMetrics().widthPixels);
         back = new Motion.Spring(420, 0, value -> { pull = (float) value; place(); });
@@ -67,6 +72,13 @@ final class Photo extends FrameLayout {
                 return true;
             }
         });
+    }
+
+    /** The small copy stands in until the picture arrives, so only the loaded one can be saved. */
+    private void save() {
+        if (image.getDrawable() != small && image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable loaded && loaded.getBitmap() != null)
+            reader.app.exportImage(loaded.getBitmap());
+        else reader.notice("The picture is still loading. Try again in a moment.");
     }
 
     private void zoom(float next) {
