@@ -1,0 +1,242 @@
+package applet;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.graphics.drawable.Icon;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
+import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import applet.android.R;
+import org.json.JSONObject;
+
+/**
+ * Keeps the phone's {@link Tape} playing after the window closes and shows its controls in the notification
+ * and on the lock screen. It decides nothing itself: every tap goes to the tape, and the tape says when it is over.
+ */
+public final class PlaybackService extends Service {
+    private static final String CHANNEL = "playback", KEY = "key";
+    private static final int NOTICE = 1, IDLE = 10 * 60_000;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable watch = this::draw, idle = this::idle;
+    private Tape tape;
+    private MediaSession session;
+    private PowerManager.WakeLock awake;
+    private WifiManager.WifiLock connected;
+    private int start;
+    private boolean closing = true, resting;
+    private String drawn = "";
+    private int shownAt = -1;
+    private long shownTime;
+
+    /** Asks for the controls while the applet is on the screen. False when Android refuses. */
+    static boolean start(Context context) {
+        try { return context.startForegroundService(new Intent(context, PlaybackService.class)) != null; }
+        catch (IllegalStateException | SecurityException refused) { return false; }
+    }
+
+    @Override public IBinder onBind(Intent intent) { return null; }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onCreate() {
+        super.onCreate();
+        tape = Tape.of(this);
+        getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL, "Playing now", NotificationManager.IMPORTANCE_LOW));
+        session = new MediaSession(this, "episodes");
+        session.setCallback(new Taps(), handler);
+        session.setSessionActivity(window());
+        awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "substack:episode");
+        awake.setReferenceCounted(false);
+        connected = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "substack:episode");
+        connected.setReferenceCounted(false);
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int id) {
+        start = id;
+        // Android expects the notification after every start, also when the episode ended before this ran.
+        boolean shown = foreground();
+        if (!shown || !tape.on()) { if (!shown) tape.unbacked(); close(); return START_NOT_STICKY; }
+        closing = false;
+        tape.backed = true;
+        tape.watch = watch;
+        session.setActive(true);
+        drawn = "";
+        draw();
+        // A button of an earlier episode does nothing to this one.
+        if (intent != null && intent.getAction() != null && tape.key().equals(intent.getStringExtra(KEY))) act(intent.getAction());
+        return START_NOT_STICKY;
+    }
+
+    private boolean foreground() {
+        try {
+            if (Build.VERSION.SDK_INT >= 29) startForeground(NOTICE, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            else startForeground(NOTICE, notification());
+            return true;
+        } catch (IllegalStateException | SecurityException refused) { return false; }
+    }
+
+    private void act(String operation) {
+        if (closing || !tape.on()) return;
+        switch (operation) {
+            case "next" -> { if (tape.hasNext()) tape.skip(); }
+            case "stop" -> tape.end();
+            case "dismiss" -> { if (!tape.wanted()) tape.end(); }
+            default -> tape.command(operation);
+        }
+    }
+
+    private final class Taps extends MediaSession.Callback {
+        @Override public void onPlay() { act("resume"); }
+        @Override public void onPause() { act("pause"); }
+        @Override public void onRewind() { act("rewind"); }
+        @Override public void onFastForward() { act("forward"); }
+        @Override public void onSkipToNext() { act("next"); }
+        @Override public void onStop() { act("stop"); }
+        @Override public void onSeekTo(long at) { if (!closing && tape.on()) tape.seek(tape.key(), (int) (at / 1000)); }
+        @Override public void onCustomAction(String action, Bundle extras) { act(action); }
+    }
+
+    // What the notification and the lock screen say
+
+    private JSONObject state() { return tape.state(); }
+    private boolean playing() { return !state().optBoolean("paused", true); }
+
+    private void draw() {
+        if (closing) return;
+        if (!tape.on()) { close(); return; }
+        stayAwake();
+        JSONObject state = state();
+        int at = state.optInt("elapsed");
+        double rate = state.optDouble("rate", 1);
+        boolean moves = playing() && !state.optBoolean("loading");
+        long now = SystemClock.elapsedRealtime();
+        String next = tape.key() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
+            + state.optBoolean("seekable") + state.optInt("duration") + rate + tape.hasNext();
+        boolean changed = !next.equals(drawn);
+        double expected = shownAt + (moves ? (now - shownTime) / 1000d * rate : 0);
+        if (!changed && Math.abs(at - expected) < 2) return;
+        drawn = next;
+        shownAt = at;
+        shownTime = now;
+        session.setPlaybackState(playback(state, at, rate));
+        if (!changed) return;
+        MediaMetadata.Builder about = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, tape.title())
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, tape.show());
+        if (state.optInt("duration") > 0) about.putLong(MediaMetadata.METADATA_KEY_DURATION, state.optInt("duration") * 1000L);
+        session.setMetadata(about.build());
+        getSystemService(NotificationManager.class).notify(NOTICE, notification());
+    }
+
+    private PlaybackState playback(JSONObject state, int at, double rate) {
+        boolean loading = state.optBoolean("loading"), seekable = state.optBoolean("seekable");
+        long can = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+        if (seekable) can |= PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD;
+        if (tape.hasNext()) can |= PlaybackState.ACTION_SKIP_TO_NEXT;
+        PlaybackState.Builder now = new PlaybackState.Builder().setActions(can)
+            .setState(loading ? PlaybackState.STATE_BUFFERING : playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
+                at * 1000L, playing() && !loading ? (float) rate : 0);
+        // From Android 13 on, the buttons come from here and not from the notification.
+        if (Build.VERSION.SDK_INT >= 33 && seekable) now.addCustomAction("rewind", "Back 15 seconds", R.drawable.play_back)
+            .addCustomAction("forward", "Forward 15 seconds", R.drawable.play_forward);
+        return now.build();
+    }
+
+    private Notification notification() {
+        boolean on = tape.on();
+        Notification.Builder covered = builder().setContentTitle("Substack").setContentText("An episode is open");
+        Notification.Builder shown = builder().setContentTitle(on ? tape.title() : "Substack").setContentText(on ? tape.show() : "")
+            .setPublicVersion(covered.build());
+        return shown.build();
+    }
+
+    private Notification.Builder builder() {
+        Notification.Builder made = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.play_episode)
+            .setContentIntent(window()).setDeleteIntent(tap("dismiss", 9)).setCategory(Notification.CATEGORY_TRANSPORT)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false).setOnlyAlertOnce(true).setOngoing(tape.wanted());
+        Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
+        if (Build.VERSION.SDK_INT >= 31) made.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
+        if (tape.on()) {
+            boolean playing = playing();
+            made.addAction(button(R.drawable.play_back, "Back 15 seconds", "rewind", 1))
+                .addAction(button(playing ? R.drawable.play_pause : R.drawable.play_start, playing ? "Pause" : "Play", playing ? "pause" : "resume", playing ? 2 : 3))
+                .addAction(button(R.drawable.play_forward, "Forward 15 seconds", "forward", 4));
+            if (tape.hasNext()) made.addAction(button(R.drawable.play_next, "Next episode", "next", 5));
+            style.setShowActionsInCompactView(0, 1, 2);
+        }
+        return made.setStyle(style);
+    }
+
+    private Notification.Action button(int icon, String name, String operation, int code) {
+        return new Notification.Action.Builder(Icon.createWithResource(this, icon), name, tap(operation, code)).build();
+    }
+
+    private PendingIntent tap(String operation, int code) {
+        return PendingIntent.getService(this, code, new Intent(this, PlaybackService.class).setAction(operation).putExtra(KEY, tape.key()),
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+    }
+
+    /** The same intent as the applet's icon, so the open window comes back instead of a second one. */
+    private PendingIntent window() {
+        Intent open = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClass(this, MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+        return PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    // Staying alive
+
+    /** The phone stays awake only while there is something to hear or to load. */
+    private void stayAwake() {
+        boolean busy = tape.busy();
+        if (busy) awake.acquire(60_000); else if (awake.isHeld()) awake.release();
+        if (busy && tape.streams()) { if (!connected.isHeld()) connected.acquire(); }
+        else if (connected.isHeld()) connected.release();
+        if (tape.wanted()) { handler.removeCallbacks(idle); resting = false; }
+        else if (!resting) { resting = true; handler.postDelayed(idle, IDLE); }
+    }
+
+    /** Paused for a long time. The place is kept, so the controls can go. */
+    private void idle() {
+        resting = false;
+        if (closing) return;
+        if (tape.screen == null) tape.end(); else stayAwake();
+    }
+
+    private void close() {
+        closing = true;
+        resting = false;
+        handler.removeCallbacks(idle);
+        if (tape.watch == watch) tape.watch = null;
+        if (awake.isHeld()) awake.release();
+        if (connected.isHeld()) connected.release();
+        session.setActive(false);
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf(start);
+    }
+
+    /** Swiped away from the recent apps. What plays goes on, what is paused ends. */
+    @Override public void onTaskRemoved(Intent root) { if (!closing && !tape.wanted()) tape.end(); }
+
+    @Override public void onDestroy() {
+        if (!closing) {
+            // Android took the service away, and nothing may play without its controls.
+            close();
+            tape.unbacked();
+        }
+        session.release();
+        super.onDestroy();
+    }
+}

@@ -43,7 +43,7 @@ final class Playback implements Tape.Screen {
     Playback(MainActivity app, Reader reader) {
         this.app = app;
         this.reader = reader;
-        tape = new Tape(app.getApplicationContext());
+        tape = Tape.of(app);
         var noisy = new android.content.IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (android.os.Build.VERSION.SDK_INT >= 33) app.registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
         else app.registerReceiver(unplugged, noisy);
@@ -468,7 +468,7 @@ final class Playback implements Tape.Screen {
     void leave() {
         tape.leave();
         stop();
-        tape.screen = null;
+        if (tape.screen == this) tape.screen = null;
     }
 
     /** The account's files are about to go. */
@@ -480,7 +480,15 @@ final class Playback implements Tape.Screen {
     /** The account behind the page is proved, so its player may be shown. */
     void attach(String owner) {
         tape.owner(owner);
-        tape.screen = this;
+        tape.show(this);
+    }
+
+    /** No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. */
+    void aside() {
+        if (!tape.on()) stop();
+        if (tape.screen == this) tape.screen = null;
+        if (local) clear();
+        if (!tape.backed && tape.screen == null) tape.command("pause");
     }
 
     void prompted() { if (restorePrompt != null) restorePrompt.dismiss(); }
@@ -488,8 +496,8 @@ final class Playback implements Tape.Screen {
     /** The window left the screen. */
     void hide() {
         prompted();
-        if (tape.on()) tape.end(); else interrupt();
-        tape.screen = null;
+        if (!tape.on()) interrupt();
+        aside();
     }
 
     void shown() {
@@ -521,7 +529,8 @@ final class Playback implements Tape.Screen {
 
     void close() {
         app.unregisterReceiver(unplugged);
-        leave();
+        aside();
+        if (!tape.backed && tape.screen == null) tape.end();
     }
 
     private void showPauseWarning() {

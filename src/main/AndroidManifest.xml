@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Free and downloaded episodes play on with the screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Lets the phone's own reading voice be found. -->
     <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
     <application android:icon="@mipmap/ic_launcher" android:label="Substack${labelSuffix}" android:allowBackup="false" android:dataExtractionRules="@xml/private_storage" android:usesCleartextTraffic="false"
@@ -9,6 +13,7 @@
         <meta-data android:name="moksha.browserEngine" android:value="webview" />
         <meta-data android:name="moksha.debugMode" android:value="false" />
         <activity android:name="applet.MainActivity" android:exported="true" android:launchMode="singleTop" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboardHidden|keyboard|density|fontScale" />
+        <service android:name="applet.PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback" />
         <!-- Lends a quote picture to the app chosen in the share sheet. Nothing else can read it. -->
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.shared" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared" />

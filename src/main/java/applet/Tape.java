@@ -57,7 +57,26 @@ final class Tape {
         }
     };
 
+    private static Tape tape;
+
+    /** One player for the whole app, so a window that opens again finds what is playing. */
+    static Tape of(Context context) {
+        if (tape == null) tape = new Tape(context.getApplicationContext());
+        return tape;
+    }
+
+    /** Nothing is shown while no account is proved. */
     Screen screen;
+    /** The controls outside the applet, and if they are there. Without them nothing plays once the window is gone. */
+    Runnable watch;
+    boolean backed;
+    private JSONObject state = new JSONObject();
+    /** Whether this episode is known to be open to everyone, so its name may be on the lock screen. */
+    private boolean open;
+    /** Whether the sound comes from a download. */
+    private boolean stored;
+    /** What waits for a page that only the person can open. */
+    private List<String> page = List.of();
     private String owner;
     private Positions places;
     private LocalAudio audio;
@@ -71,7 +90,7 @@ final class Tape {
     /** The choice in the sleep list that is on. */
     int sleepPick;
 
-    Tape(Context context) { this.context = context; }
+    private Tape(Context context) { this.context = context; }
 
     boolean on() { return row != null; }
     JSONObject row() { return row; }
@@ -92,6 +111,7 @@ final class Tape {
     void leave() {
         end();
         queue.clear();
+        page = List.of();
         owner = null;
         places = null;
     }
@@ -123,6 +143,13 @@ final class Tape {
         next(true);
     }
 
+    /** The next episode, asked for from outside the applet, where no page can open. */
+    void skip() {
+        wanted = true;
+        held = false;
+        next(false);
+    }
+
     /** Moves on. Asked means the person started this, so it may open a page. */
     void next(boolean asked) {
         String link = ahead.isEmpty() ? following() : ahead.pollFirst();
@@ -142,7 +169,7 @@ final class Tape {
         String id = Downloads.id(episode);
         JSONObject kept = Downloads.find(context, owner, id);
         if (id.isEmpty()) { toPage(Shelf.link(episode), asked); return; }
-        if (kept == null && offline()) {
+        if (kept == null && asked && !broken && screen != null && offline()) {
             end();
             if (screen != null) screen.offline();
             return;
@@ -153,9 +180,13 @@ final class Tape {
         catch (JSONException impossible) { throw new AssertionError(impossible); }
         from = at;
         begun = broken = false;
+        stored = kept != null;
+        open = stored && row.optBoolean("open");
+        page = List.of();
         this.asked = asked;
         if (asked) wanted = true;
         listen(true);
+        back();
         handler.postDelayed(slow, PATIENCE);
         if (screen != null) screen.turned();
         if (kept != null) load(Downloads.file(context, owner, id).getPath());
@@ -170,6 +201,7 @@ final class Tape {
             if (found.row() != null) {
                 try { row = found.row().put("target", row.optString("target")); }
                 catch (JSONException impossible) { throw new AssertionError(impossible); }
+                open = true;
                 if (screen != null) screen.turned();
                 load("https://api.substack.com/api/v1/audio/upload/" + row.optString("sound") + "/src");
             } else if (!found.reached()) broke();
@@ -183,6 +215,28 @@ final class Tape {
         rest.add(0, link);
         drop();
         if (screen != null) screen.elsewhere(rest, started);
+        else page = rest;
+    }
+
+    /** A window with a proved account shows the player from here on. */
+    void show(Screen next) {
+        boolean same = screen == next;
+        screen = next;
+        List<String> rest = page;
+        page = List.of();
+        if (!rest.isEmpty()) next.elsewhere(rest, false);
+        if (!on() || same) return;
+        next.turned();
+        if (broken) { report(); next.broke(stored); } else beat();
+    }
+
+    /** Asks for the controls outside the applet. That only works while the applet is on the screen. */
+    private void back() { if (!backed && screen != null) backed = PlaybackService.start(context); }
+
+    /** The controls are gone or never came. */
+    void unbacked() {
+        backed = false;
+        if (screen == null) command("pause");
     }
 
     private void load(String source) {
@@ -209,6 +263,7 @@ final class Tape {
             if (lastEpisode) end(); else next(false);
             return;
         }
+        if (sleepAt > 0 && audio.running() && SystemClock.elapsedRealtime() >= sleepAt) { doze(); return; }
         if (audio.ready() && wanted && !held && !audio.running()) start();
         report();
         if (audio != null && (audio.running() || audio.waiting())) handler.postDelayed(beat, screen == null ? 5000 : 500);
@@ -258,6 +313,7 @@ final class Tape {
                 if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) awake();
                 wanted = true;
                 held = false;
+                back();
             }
             case "pause" -> {
                 wanted = held = false;
@@ -285,7 +341,7 @@ final class Tape {
         broken = true;
         wanted = false;
         report();
-        if (screen != null) screen.broke(Downloads.find(context, owner, Downloads.id(row)) != null);
+        if (screen != null) screen.broke(stored);
     }
 
     /** Silences the episode that is in the player and forgets every answer still on its way. */
@@ -307,7 +363,10 @@ final class Tape {
         wanted = broken = false;
         boolean was = on();
         row = null;
+        state = new JSONObject();
+        backed = false;
         if (was && screen != null) screen.over();
+        if (watch != null) watch.run();
     }
 
     /** The end of the list, or of the person's interest in it. */
@@ -357,8 +416,27 @@ final class Tape {
                 .put("duration", ready ? audio.duration() : row.optInt("seconds"));
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
         if (begun && ready) places.observe(row.optString("target"), key(), state);
-        if (!ended && screen != null) screen.heard(state);
+        if (ended) return;
+        this.state = state;
+        if (screen != null) screen.heard(state);
+        if (watch != null) watch.run();
     }
+
+    // For the controls outside the applet
+
+    JSONObject state() { return state; }
+    boolean wanted() { return on() && wanted; }
+    /** Something sounds or loads, so the phone may not fall asleep. */
+    boolean busy() { return wanted() && !held && !broken; }
+    boolean streams() { return on() && !stored; }
+
+    /** Only the name of an episode that is open to everyone leaves the applet. */
+    String title() {
+        if (broken) return "This episode didn't load";
+        return open ? row.optString("headline", "Episode") : stored ? "Downloaded episode" : "Loading the next episode";
+    }
+
+    String show() { return broken ? "Play tries again" : open ? row.optString("pub") : ""; }
 
     private void listen(boolean on) {
         if (listening == on) return;

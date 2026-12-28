@@ -367,6 +367,7 @@ public final class MainActivity extends ComponentActivity {
                 prefs().edit().putBoolean("suspended-" + slot, true).apply();
             }
             visit = null;
+            if (website) playback.stop(); // Someone else could sign in there.
             invalidate();
             if (!website) reload();
             else playback.website();
@@ -380,7 +381,10 @@ public final class MainActivity extends ComponentActivity {
                 reader.message("Checking your account…", false);
                 if (++proofAttempts <= 2) {
                     handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
-                } else reader.message("Check your sign-in", true);
+                } else {
+                    playback.leave();
+                    reader.message("Check your sign-in", true);
+                }
             }
             epoch = account.getVerified() ? account.getEpoch() : null;
         }
@@ -393,7 +397,7 @@ public final class MainActivity extends ComponentActivity {
         if (!keep) Snack.clear(this); // Its words and its Undo belong to the account that was open.
         expanding = retryExpansion = false;
         if (!website) playback.prompted();
-        if (keep) playback.pageLeft(); else playback.stop();
+        if (keep) playback.pageLeft(); else playback.aside();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
         if (articleDraft != null) articleDraft.close();
@@ -624,6 +628,7 @@ public final class MainActivity extends ComponentActivity {
             outcome = null;
             stayed(scope.get());
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                playback.leave();
                 forgetPicks();
                 reader.wipe();
                 reader.verifyOwner(scope.get());
@@ -658,13 +663,16 @@ public final class MainActivity extends ComponentActivity {
 
     private void unproved(long ticket, long deadline) {
         if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-        else if (leaving != null) reader.unsure(leaving.erase());
+        else if (leaving != null) { playback.leave(); reader.unsure(leaving.erase()); }
         else if (out && path.equals("/")) return;
-        else if (!openKept() && path.equals("/") && lastOwner == null && !offline()) {
-            if (!reader.showingWelcome()) reader.welcome();
+        else {
+            boolean kept = openKept();
+            if (!kept) playback.leave();
+            if (!kept && path.equals("/") && lastOwner == null && !offline()) {
+                if (!reader.showingWelcome()) reader.welcome();
+            } else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
+                : signing ? Reader.UNFINISHED : "Sign in again or check the original page", true);
         }
-        else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
-            : signing ? Reader.UNFINISHED : "Sign in again or check the original page", true);
     }
 
     // An update can arrive as several patches. Never mix revisions while replacing an article.
@@ -1302,6 +1310,7 @@ public final class MainActivity extends ComponentActivity {
     private void site(String target, String detail, Runnable shown) {
         if (session == null || website) return;
         signing = "/sign-in".equals(target);
+        playback.stop();
         invalidate();
         long ticket = generation;
         reader.message("Opening Substack…", false);
@@ -1348,8 +1357,9 @@ public final class MainActivity extends ComponentActivity {
         if (!current(ticket)) return;
         rememberEditor();
         invalidate();
+        // Without a connection the last account is still the one here. Otherwise nothing proves it any more.
+        if (leaving != null || !offline() || !openKept()) playback.leave();
         if (leaving != null) { reader.unsure(leaving.erase()); return; }
-        if (offline()) openKept();
         reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
     }
 
