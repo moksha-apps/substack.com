@@ -245,12 +245,20 @@ final class Tape {
 
     /** A download plays without asking, but its name leaves the applet only while the episode is open to everyone. */
     private void establish(String id) {
-        boolean before = row.optBoolean("everyone");
+        // Earlier versions could keep a name from a list next to a recording from Substack.
+        boolean before = row.optBoolean("everyone") && row.optBoolean("whole");
         if (offline()) { open = before; return; }
         int mine = request;
         Episode.find(id, found -> {
             if (mine != request) return;
-            open = found.reached() ? found.row() != null : before;
+            // Substack's name is for the recording it gives out now, so it only fits a file of that same recording.
+            boolean same = found.row() != null && found.row().optString("sound").equals(row.optString("sound"));
+            open = found.reached() ? same : before;
+            if (same) {
+                try { for (String name : new String[]{"headline", "text", "pub", "cover"}) row.put(name, found.row().get(name)); }
+                catch (JSONException impossible) { throw new AssertionError(impossible); }
+                if (screen != null) screen.turned();
+            }
             report();
         });
     }

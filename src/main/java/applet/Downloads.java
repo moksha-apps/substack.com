@@ -162,15 +162,12 @@ final class Downloads {
         Episode.find(job.id, found -> {
             if (closed || job.stopped) { finish(job, ""); return; }
             if (found.row() == null) {
-                finish(job, found.reached() ? "Substack doesn't offer this episode to everyone, so it can't be downloaded" : "Substack didn't answer. The episode wasn't downloaded.");
+                finish(job, found.reached() ? "Substack doesn't offer this recording to everyone, so it can't be downloaded" : "Substack didn't answer. The episode wasn't downloaded.");
                 return;
             }
-            try {
-                JSONObject row = new JSONObject(job.row.toString());
-                for (String name : new String[]{"headline", "text", "pub", "cover", "seconds", "stamp", "sound"})
-                    if (found.row().has(name)) row.put(name, found.row().get(name));
-                job.row = row.put("everyone", true);
-            } catch (JSONException impossible) { throw new AssertionError(impossible); }
+            // The name and the recording come from the same answer. What the list said about it is not kept.
+            try { job.row = found.row().put("target", job.row.optString("target")).put("everyone", true).put("whole", true); }
+            catch (JSONException impossible) { throw new AssertionError(impossible); }
             job.sound = job.row.optString("sound");
             new Thread(() -> {
                 String problem = fetch(job);

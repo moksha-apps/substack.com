@@ -29,6 +29,8 @@ final class Episode {
     private static Found found(String id, Wire.Reply reply) {
         JSONObject post = reply.data() == null ? null : reply.data().optJSONObject("post"), pub = reply.data() == null ? null : reply.data().optJSONObject("publication");
         if (post == null) return new Found(null, "", reply.gone());
+        // Names and recordings are only taken from the episode that was asked for.
+        if (!id.equals(String.valueOf(post.opt("id"))) || !"podcast".equals(post.optString("type"))) return new Found(null, "", true);
         Matcher sound = SOUND.matcher(Place.text(post, "podcast_url"));
         if (!"everyone".equals(post.optString("audience")) || !sound.matches()) return new Found(null, "", true);
         String cover = Place.text(post, "podcast_episode_image_url"), words = "";
