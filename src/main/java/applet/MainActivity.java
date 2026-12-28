@@ -69,7 +69,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void finishPicker(Shelf target, String owner) {
-        if (pickedFile == null || !target.loaded()) return;
+        if (pickedFile == null || !target.loaded() || !current(generation)) return;
         if (owner.equals(pickerOwner)) target.transfer(pickedFile,pickerType,includeNotes);
         pickedFile = null;
         pickerOwner = null;
@@ -425,6 +425,9 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                pickerOwner = copyOwner = null;
+                pickedFile = null;
+                reader.verifyOwner(scope.get());
                 failedDraft = null;
                 limits.clear();
                 history.clear();
@@ -942,7 +945,7 @@ public final class MainActivity extends ComponentActivity {
         String route = path;
         long ticket = generation;
         JSONObject selected = reader.selectedComment(id);
-        if (selected == null || !isDetail(route) || !id.matches("comment-[0-9]{1,24}") ||
+        if (selected == null || !isDetail(route) || !id.matches("original|comment-[0-9]{1,24}") ||
                 owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((proof, failure) -> {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;

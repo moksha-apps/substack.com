@@ -19,11 +19,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Announce new rows while scrolled and reveal them on request.
 - [ ] Find people to follow.
 - [x] ✅ Read a note and its replies.
-- [ ] Sort replies.
+- [x] ✅ Sort dated Note replies and return to the original order.
 - [ ] Look at a photo and save it.
 - [ ] Watch a video note.
 - [ ] Vote in a poll.
-- [ ] Reply to a note.
+- [x] ✅ Keep a private reply per Note and review the original before pasting.
+- [ ] Verify reply permissions and confirmation on Substack.
 - [ ] Like a note.
 - [ ] Restack a note.
 - [ ] See who reacted.
@@ -43,7 +44,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Browse the lists.
 - [x] ✅ Search Substack.
 - [x] ✅ Search loaded posts and sort dated results. Filter Top to show Notes.
-- [ ] Verify filters on a second page and restore separate Notes position.
+- [x] ✅ Keep separate in-memory positions for Top and Notes.
+- [ ] Verify filter position after loading more results.
 - [x] ✅ Clear recent searches.
 
 ## 4. Subscription inbox
@@ -77,7 +79,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Like, restack and share a post.
 - [ ] See who reacted to a post.
 - [x] ✅ Read and sort comments.
-- [ ] Write a comment.
+- [x] ✅ Draft a top-level comment on each article.
+- [ ] Check website submission and duplicate detection.
 - [ ] Act on a comment.
 
 ## 6. Podcasts

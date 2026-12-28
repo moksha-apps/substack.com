@@ -309,7 +309,7 @@ function extract(doc: Document, profile: string, visible: number) {
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
-  const data = { path, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', profile };
+  const data = { path, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (path === '/activity' || path === '/chat' || path === '/settings') {
@@ -391,9 +391,13 @@ function extract(doc: Document, profile: string, visible: number) {
     data.overflow = true;
   } else if (notePath.test(path)) {
     discussion(doc, path, data.rows);
+    const detail = doc.querySelector<HTMLElement>('[class*="permalinkHeader-"]')?.parentElement;
+    data.closed = !!detail?.querySelector('[data-replies-disabled="true"],button[aria-label="Reply"][disabled]');
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
     articleRows(body, data.rows);
+    const thread = doc.querySelector(threadSelector);
+    data.closed = !!thread?.querySelector('[data-comments-disabled="true"],button[aria-label="Reply"][disabled]');
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
   } else if (directory && filter) {
@@ -758,7 +762,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);

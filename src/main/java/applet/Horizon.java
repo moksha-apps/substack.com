@@ -13,7 +13,7 @@ final class Horizon extends View {
     private final int[] colors = {0xffdf743d, 0xffa0322f, 0xff671937, 0xff23141d};
     private LinearGradient sky;
 
-    Horizon(MainActivity app) {
+    Horizon(android.content.Context app) {
         super(app);
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
