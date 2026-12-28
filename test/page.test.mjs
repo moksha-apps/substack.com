@@ -261,6 +261,24 @@ test('speed and caption controls bind to a previously played source and route', 
   assert.equal(control('captions'),null);
 });
 
+test('Inbox metadata keeps a reading timestamp distinct from the publication date', () => {
+  const info = runInNewContext(source.slice(source.indexOf('function inboxInfo('),
+    source.indexOf('function episodeSeconds(')) + '\ninboxInfo');
+  const card={innerText:'Headline\nPaid subscribers only\n5 min read',dataset:{},querySelector:()=>null};
+  assert.equal(info(card,'/inbox/history').readAt,0);
+  card.dataset.readAt='2025-04-12T08:30:00Z';
+  assert.equal(info(card,'/inbox').readAt,0);
+  const item=info(card,'/inbox/history');
+  assert.equal(item.readAt,Date.parse(card.dataset.readAt));
+  assert.equal(item.paid,true);
+  assert.equal(item.reading,'5 min read');
+  card.dataset.readAt='not a date';
+  card.innerText='Paid attention to a 5 min read';
+  assert.equal(info(card,'/inbox/history').readAt,0);
+  assert.equal(info(card,'/inbox/history').paid,false);
+  assert.equal(info(card,'/inbox/history').reading,'');
+});
+
 test('Listen sums only unambiguous clocks and leaves the loaded order intact', () => {
   const f=fixture('/inbox/media');
   f.link('/home/post/p-7','Episode one\n1:02:03');

@@ -125,7 +125,10 @@ final class Reader {
             };
             if (include) matches.add(row);
         }
-        if (newest) matches.sort((a,b) -> Long.compare(b.optLong("stamp"),a.optLong("stamp")));
+        if (newest) {
+            String time = destination.equals("/inbox/history") ? "readAt" : "stamp";
+            matches.sort((a,b) -> Long.compare(b.optLong(time),a.optLong(time)));
+        }
         if (newest && destination.equals("/activity"))
             matches.sort((a,b) -> Boolean.compare(b.optBoolean("unread"),a.optBoolean("unread")));
         visibleRows = new JSONArray(matches);
@@ -520,6 +523,14 @@ final class Reader {
     }
 
     private void addOrder(LinearLayout strip) {
+        if (destination.equals("/inbox/history") && visibleRows != null) {
+            boolean dated = false;
+            for (int i=0; i<visibleRows.length(); i++) if (visibleRows.optJSONObject(i).optLong("readAt") > 0) {
+                dated = true;
+                break;
+            }
+            if (!dated) return;
+        }
         Button order = button(newest ? "Newest first" : "Site order",() -> { newest = !newest; refreshFilter(); });
         selection(order,newest);
         strip.addView(order);
@@ -943,7 +954,7 @@ final class Reader {
             page = data;
             filterRows();
             if (badgeChanged && !article) bars();
-            else if (path.equals("/inbox/media") || path.startsWith("/inbox/podcasts")) filterBar();
+            else if (path.equals("/inbox/media") || path.equals("/inbox/history") || path.startsWith("/inbox/podcasts")) filterBar();
             if (restore) resolveAnchor(path);
             more.setEnabled(true);
             more.setText(continuation(data));
@@ -1044,6 +1055,11 @@ final class Reader {
         pendingPosition = -1;
     }
 
+    private static String historyDay(JSONObject row) {
+        long time = row.optLong("readAt");
+        return time > 0 ? java.text.DateFormat.getDateInstance().format(new java.util.Date(time)) : "";
+    }
+
     private View card(JSONObject row, View convert, int index) {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
@@ -1055,6 +1071,15 @@ final class Reader {
         if (app.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, focus, true) && focus.resourceId != 0)
             box.setBackgroundResource(focus.resourceId);
         box.setPadding(dp(20), dp(10), dp(20), dp(12));
+        if (destination.equals("/inbox/history")) {
+            String day = historyDay(row);
+            if (index == 0 || !day.equals(historyDay(visibleRows.optJSONObject(index-1)))) {
+                TextView heading = text(day.isEmpty() ? "Read date unavailable" : day,19,ink,Typeface.DEFAULT_BOLD);
+                heading.setPadding(0,dp(8),0,dp(8));
+                ViewCompat.setAccessibilityHeading(heading,true);
+                box.addView(heading);
+            }
+        }
         if ("accountLink".equals(row.optString("kind"))) {
             TextView subject = text(row.optString("title"), 17, ink, Typeface.DEFAULT_BOLD);
             subject.setLineSpacing(0,1.1f);
@@ -1171,8 +1196,14 @@ final class Reader {
             }
             box.addView(byline);
         }
-        if (inbox() && readHere.contains(Shelf.link(row)))
-            box.addView(text("Read on this phone",13,muted,Typeface.DEFAULT));
+        if (inbox()) {
+            java.util.List<String> metadata = new java.util.ArrayList<>();
+            if (author.isBlank() && !row.optString("when").isBlank()) metadata.add(row.optString("when"));
+            if (row.optBoolean("paid")) metadata.add("Paid");
+            if (!row.optString("reading").isBlank()) metadata.add(row.optString("reading"));
+            if (readHere.contains(Shelf.link(row))) metadata.add("Read on this phone");
+            if (!metadata.isEmpty()) box.addView(text(String.join(" · ",metadata),13,muted,Typeface.DEFAULT));
+        }
         String[] parts = row.optString("text").split("\\n+", 2);
         if (post || episode) {
             LinearLayout lead = bar();
@@ -1183,7 +1214,17 @@ final class Reader {
             title.setEllipsize(android.text.TextUtils.TruncateAt.END);
             words.addView(title);
             if (parts.length > 1) {
-                TextView deck = text(parts[1], 15, muted, Typeface.DEFAULT);
+                String detail = parts[1];
+                if (inbox() && (row.optBoolean("paid") || !row.optString("reading").isEmpty())) {
+                    java.util.List<String> lines = new java.util.ArrayList<>();
+                    for (String line : detail.split("\n")) {
+                        if (row.optBoolean("paid") && line.trim().matches("(?i)paid|paid subscribers only")) continue;
+                        if (!line.trim().equals(row.optString("reading"))) lines.add(line);
+                    }
+                    detail = String.join("\n",lines);
+                }
+                TextView deck = text(detail, 15, muted, Typeface.DEFAULT);
+                if (detail.isBlank()) deck.setVisibility(View.GONE);
                 deck.setMaxLines(2);
                 deck.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 deck.setPadding(0,dp(5),0,0);

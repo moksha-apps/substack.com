@@ -54,6 +54,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Subscription inbox
 
 - [x] ✅ Read what's new.
+- [x] ✅ Show explicit paid and reading-time labels. Group History by read date when supplied and label missing dates.
+- [ ] Check live History timestamps and non-English Inbox metadata.
 - [x] ✅ Archive, restore or change read status on this phone with Undo.
 - [x] ✅ Change what the inbox shows.
 - [x] ✅ Confirm marking the loaded list read on this phone.

@@ -175,6 +175,17 @@ function byline(card: Element, path: string): Partial<ReturnType<typeof identity
   return link ? identity(link, card) : {};
 }
 
+function inboxInfo(card: HTMLElement, path: string) {
+  const labels = (card.innerText || '').split('\n').map(s=>s.trim());
+  const reading = labels.find(label=>/^\d{1,3}\s+min(?:ute)?s?\s+read$/i.test(label)) ?? '';
+  const paid = labels.some(label=>/^(?:paid|paid subscribers only)$/i.test(label)) ||
+    !!card.querySelector('[aria-label="Paid"],[aria-label="Paid subscribers only"]');
+  // Publication dates do not identify the day the reader opened a post.
+  const readAt = path === '/inbox/history' ? card.dataset.readAt ?? '' : '';
+  const time = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(readAt) ? Date.parse(readAt) : NaN;
+  return {reading, paid, readAt:Number.isFinite(time) && time > 0 ? time : 0};
+}
+
 function episodeSeconds(text: string) {
   const clocks = text.split('\n').map(s=>s.trim()).filter(s=>/^(?:\d{1,2}:)?\d{1,2}:[0-5]\d$/.test(s));
   if (clocks.length !== 1) return 0;
@@ -537,7 +548,7 @@ function extract(doc: Document, profile: string, visible: number) {
       seen.add(id);
       const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
       data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500), seconds:audio ? episodeSeconds(text) : 0,
-        ...postIdentity(card), ...timestamp(card), ...artwork(card), target: '/home/post/p-' + id});
+        ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), target: '/home/post/p-' + id});
       if (data.rows.length >= limit) break;
     }
     if (path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts')) {
@@ -551,7 +562,8 @@ function extract(doc: Document, profile: string, visible: number) {
         if (!text || seen.has(key) || url.length > 2048) continue;
         seen.add(key);
         data.rows.push({kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
-          text: text.slice(0, 500), seconds:path === '/inbox/media' ? episodeSeconds(text) : 0, ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url});
+          text: text.slice(0, 500), seconds:path === '/inbox/media' ? episodeSeconds(text) : 0,
+          ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url});
       }
     }
     if (!data.rows.length) {
@@ -884,7 +896,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
