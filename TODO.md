@@ -7,7 +7,7 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ On a Samsung phone with WebView, the Dev welcome screen offered "Sign in on substack.com" and "Look around first".
 - [x] ✅ An earlier Dev check opened Explore as a guest, returned with Back and reached the email and password choices. An earlier emulator session completed the website email challenge.
 - [x] ✅ The welcome screen pairs the horizon illustration with "Your letters, all in one place." The sign-in and guest buttons stay in the scrollable view.
-- [x] ✅ The default Dev APK's trust file, applet script and manifest match their generated copies. Its browser Reader script at `res/raw/moksha_reader.js` matches the platform source.
+- [x] ✅ The Dev APK at `0505ebb` contained byte-for-byte matches for the generated trust file, applet script and manifest. Its browser Reader script at `res/raw/moksha_reader.js` matched the platform source.
 - [x] ✅ The app sends sign-in to Substack, offers Retry on failed loads and keeps Moksha Settings reachable during startup and recovery.
 - [x] ✅ After account verification, the app offers a skippable choice of interests on Substack, discovery or phone alerts.
 - [ ] Check code, password and email-link sign-in separately on the current build. Close the site, interrupt a challenge and reconnect after expiration.
@@ -36,7 +36,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The app filters Top to Notes and searches or sorts loaded Posts. It keeps separate in-memory positions for Top and Notes.
 - [x] ✅ Android Layoutlib rendered the updated [Search screen](docs/screenshots/search.png) with a sample history in the Moksha theme.
 - [x] ✅ Removing the last term or tapping Clear removes the Recent heading and its controls without resetting the search field. Host tests cover the history limit, duplicates, ordering, removal and clearing.
-- [x] ✅ Search suggests up to five local matches from recent terms and loaded names and titles. Choosing a suggestion fills the field. Only submitting a search sends a query. Host tests cover ordering, case, duplicates, clearing and missing matches. Post and episode cards supply their headline only. Note bodies stay out of suggestions.
+- [x] ✅ Search offers up to five distinct local matches from recent terms and names or titles on the loaded page. Choosing a suggestion fills the field without sending a query. The reader can edit it and choose where to search before submitting.
+- [x] ✅ Host tests confirmed that prefix matches came first and case differences did not create duplicates. They also covered removal, clearing and no matches. Sample post and episode headlines matched. Excerpts, duration lines and Note bodies stayed out of the suggestions.
 - [ ] On Android, check suggestions while typing and after changing accounts. Choose a suggestion, edit it and search in People or Posts.
 - [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check the last removal and Clear with a query still in the field. Check Back and focus at large text sizes in each theme.
 - [ ] Verify all six result views retain position after filtering, paging, opening a result and returning. Check live topic lists and rankings.
@@ -58,7 +59,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The reader handles loaded headings, paragraphs, lists, code, recognized images and captions. It links to the site for unsupported embeds and stops at recognized paywalls.
 - [x] ✅ The app offers text and spacing controls, progress, section jumps, find, same-page anchors, the original page, link copy and sharing.
 - [ ] Check footnotes and return links, missing authors, recommendations, lead images, restricted bodies and narration.
-- [x] ✅ The app gives the separate browser sheet a return label for the current section. A public article with an eligible text copy can also supply its title and publication host. The runtime folds the details while scrolling and restores them on a reverse drag.
+- [x] ✅ External links use a separate browser sheet with a return label for the current section. The app includes the headline and publication host only when it recognizes the source and has a public text copy. Host tests cover missing headlines, long titles and control characters.
+- [x] ✅ The WebView code collapses source details for external links and restores them on a reverse drag or a return to the top of the page.
 - [ ] Check the source panel in WebView with public and restricted articles. Scroll both ways, try Reader view and return to the same paragraph. Check the fallback when a separate session is unavailable.
 - [x] ✅ Host tests allow offline text only with a matching public marker and reject hidden or blocked text. The app offers a text file with the source link and excludes media and comments.
 - [ ] Verify real public markers and the Android file picker. Check that paid, ambiguous and shortened articles stay out of exported files.
@@ -74,8 +76,10 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ Host tests bind speed and caption controls to a previously played source. The app offers active caption cues and a foreground pause timer.
 - [x] ✅ Episode cards offer Share and Queue. The phone queue supports opening, moving and removing episodes. Listen and the queue offer Play all. Listen totals recognized durations.
 - [x] ✅ Host tests reject ambiguous durations and unsuitable players. The sequence advances on a matching end event and stops on an owner, route or source change or an expired timer.
-- [x] ✅ Episode rows show the last reported position on this phone for up to 100 posts per account. Only a matching end event marks an episode finished. Host tests cover replay, changed durations, mismatched sources, storage and eviction.
-- [x] ✅ Minimize moves the controls under the article. Expand returns to the same mounted website player. Neither action requests playback or changes the position. Host tests check that polling leaves the player alone.
+- [x] ✅ Episode rows show the last reported position on this phone. The app keeps up to 100 positions per verified account and hides a position if the listed duration differs from the player's duration by more than two seconds.
+- [x] ✅ Host tests restored saved positions, rejected mismatched sources and dropped the oldest entry at capacity. Only a matching end event marked an episode finished. Replay replaced that mark.
+- [x] ✅ Minimize and Expand move the controls between the article and the same mounted website player. The app checks the account and playback key before switching views. It sends no play or seek request during the switch.
+- [x] ✅ A host check with simulated callbacks covered both directions, repeated taps, stale replies and placement failures. An adapter test confirmed that polling left playback and position alone.
 - [ ] On Android, minimize and expand during playback and while paused. Check the clock, audible output, timer, queue, Done, Back and source changes. Confirm progress after reopening the list and switching accounts.
 - [ ] Support transcript following beyond active caption cues.
 - [ ] Check episode actions, audio-only playback, manual start, continuous play, speed, timer, captions and stop on Android.
@@ -177,7 +181,7 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 
 ## Remaining verification
 
-- [x] ✅ On a Samsung phone, an in-place Dev v0 check at `25edf24` brought the protected activity to the foreground. One cold Android `am start -W` measured 1,278 ms. Android counted 31 janky frames out of 41 over the first 10 seconds. The build was debuggable and network conditions varied. This check established neither visible content nor audio playback.
+- [x] ✅ On a Samsung phone, the signed Dev v0 update at `0505ebb` installed in place and opened the protected activity. One cold start after the update measured 1,311 ms with Android `am start -W`. Android counted 37 janky frames out of 49 in the first 10 seconds. The earlier run at `25edf24` measured 1,278 ms and 31 janky frames out of 41. Both builds were debuggable and network conditions varied. These single runs establish no performance trend and do not verify visible content or playback.
 - [x] ✅ Android Layoutlib rendered the [welcome screen](docs/screenshots/welcome.png) and [article](docs/screenshots/reading.png) with sample content in the Moksha theme.
 - [ ] Check welcome artwork, the greeting, large text and screen reader navigation in all themes on Android. Compare Moksha's bundled fonts, the Classic system fonts and the article's serif text.
 - [ ] Reorder a feed and reopen a long article with missing blocks or a lead image. Compare exact reading offsets and Back to the original Inbox row.
