@@ -52,9 +52,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 ## 4. Subscription inbox
 
 - [x] ✅ Read what's new.
-- [ ] Act on one post.
+- [x] ✅ Archive, restore or change read status on this phone with Undo.
 - [x] ✅ Change what the inbox shows.
-- [ ] Mark everything as read.
+- [x] ✅ Confirm marking the loaded list read on this phone.
+- [ ] Verify bulk read and archive on Substack. Local marks never change the site.
 - [x] ✅ Search the inbox.
 - [ ] Look after your subscriptions.
 
@@ -183,7 +184,8 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [x] ✅ Resolve the intended single-account experience against existing browser slots.
 - [ ] Keep local drafts and viewing state attached to the correct owner.
 - [ ] Group activity into new and earlier events, aggregate likes and distinguish mentions, replies, restacks and new followers.
-- [ ] Offer Undo for reversible feed, inbox, relationship and library changes.
+- [x] ✅ Undo hiding Home items, phone Inbox changes and removing saves.
+- [ ] Verify Undo for relationship changes on Substack.
 - [ ] Check the audience and delivery options before final publication.
 - [ ] Keep a draft if confirmation fails and do not infer payment or publication from a dismissed site page.
 - [x] ✅ Allow one searchable private note of up to 1,000 characters per item.

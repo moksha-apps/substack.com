@@ -96,17 +96,27 @@ final class Reader {
             for (JSONObject reply : replies) visibleRows.put(reply);
             return;
         }
-        if (source == null || article || localQuery.isEmpty() && "All".equals(category) && !newest) {
+        boolean inInbox = inbox(), home = destination.equals("/");
+        String query = localQuery.toLowerCase(java.util.Locale.ROOT);
+        if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest) {
             visibleRows = source;
             return;
         }
         java.util.ArrayList<JSONObject> matches = new java.util.ArrayList<>();
         for (int i=0; i<source.length(); i++) {
             JSONObject row = source.optJSONObject(i);
-            String value = row.optString("author") + " " + row.optString("title") + " " + row.optString("text");
-            if (!value.toLowerCase(java.util.Locale.ROOT).contains(localQuery.toLowerCase(java.util.Locale.ROOT))) continue;
+            if (inInbox || home) {
+                String link = Shelf.link(row);
+                if (inInbox && archived.contains(link) != category.equals("Archived here")) continue;
+                if (home && hidden.contains(link) != category.equals("Hidden here")) continue;
+                if (category.equals("Unread here") && readHere.contains(link)) continue;
+            }
+            if (!query.isEmpty()) {
+                String value = row.optString("author") + " " + row.optString("title") + " " + row.optString("text");
+                if (!value.toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
+            }
             boolean include = switch (category) {
-                case "All" -> true;
+                case "All", "Archived here", "Unread here", "Hidden here" -> true;
                 case "Notes" -> row.optString("kind").equals("note");
                 case "Posts" -> row.optString("kind").equals("post");
                 case "Unread" -> row.optBoolean("unread");
@@ -134,7 +144,7 @@ final class Reader {
         adapter.notifyDataSetChanged();
         list.setSelection(0);
         filterBar();
-        more.setText(visibleRows.length() == 0 ? "No matches here · Check on Substack" : continuation(page));
+        more.setText(continuation(page));
     }
 
     private void filterLoaded() {
@@ -160,6 +170,7 @@ final class Reader {
                 resolveAnchor(destination);
                 restoreListPosition();
             });
+            if (inbox() && label.equals("All")) tab.setText("All here");
             selection(tab,category.equals(label));
             strip.addView(tab);
         }
@@ -186,6 +197,56 @@ final class Reader {
             this.occurrence = occurrence;
         }
     }
+    private SharedPreferences markStore;
+    private ReadingMarks readHere, archived, hidden;
+
+    private boolean inbox() {
+        return java.util.Arrays.asList(INBOX_ROUTES).contains(destination);
+    }
+
+    private void loadMarks(String owner) {
+        markStore = app.getSharedPreferences("reading-marks-" + owner,android.content.Context.MODE_PRIVATE);
+        readHere = new ReadingMarks(markStore.getString("read",""));
+        archived = new ReadingMarks(markStore.getString("archive",""));
+        hidden = new ReadingMarks(markStore.getString("hidden",""));
+    }
+
+    private void updateMarks(ReadingMarks marks, java.util.Collection<String> links, boolean add, String feedback) {
+        if (page == null || markStore == null) return;
+        String key = marks == readHere ? "read" : marks == archived ? "archive" : "hidden";
+        String before = marks.snapshot();
+        marks.change(links,add);
+        String after = marks.snapshot();
+        if (before.equals(after)) return;
+        markStore.edit().putString(key,after).apply();
+        rememberAnchor();
+        refreshFilter();
+        resolveAnchor(destination);
+        restoreListPosition();
+        notice(feedback, "Undo", () -> {
+            if (page == null || markStore == null || marks != readHere && marks != archived && marks != hidden) return;
+            markStore.edit().putString(key,before).apply();
+            loadMarks(anchorOwner);
+            refreshFilter();
+            resolveAnchor(destination);
+            restoreListPosition();
+        });
+    }
+
+    private void markLoadedRead() {
+        if (!inbox() || visibleRows == null) return;
+        java.util.List<String> links = new java.util.ArrayList<>();
+        for (int i=0; i<visibleRows.length(); i++) {
+            String link = Shelf.link(visibleRows.optJSONObject(i));
+            if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
+        }
+        if (links.isEmpty()) { Toast.makeText(app,"No new posts here",Toast.LENGTH_SHORT).show(); return; }
+        contents = readerDialog().setTitle("Mark " + links.size() + " posts read here?")
+            .setMessage("Only the loaded posts on this phone will change. Substack keeps its own read status.")
+            .setPositiveButton("Mark read",(d,i) -> updateMarks(readHere,links,true,"Marked read on phone"))
+            .setNegativeButton("Cancel",null).show();
+    }
+
     private String anchorOwner;
     private final java.util.LinkedHashMap<String, Anchor> anchors = new java.util.LinkedHashMap<>();
 
@@ -200,6 +261,7 @@ final class Reader {
             position = offset = articlePosition = articleOffset = 0;
             listPath = "";
         }
+        if (!owner.equals(anchorOwner)) loadMarks(owner);
         anchorOwner = owner;
     }
 
@@ -470,7 +532,7 @@ final class Reader {
             else if (destination.equals("/activity")) localTabs(strip,"All","Replies","Restacks","Likes","Followers");
             else if (destination.equals("/")) {
                 strip.addView(button("For you / Following", () -> app.site(null, "Choose For you or Following in the Home feed selector")));
-                localTabs(strip,"All","Notes","Posts");
+                localTabs(strip,"All","Notes","Posts","Hidden here");
             }
             if (!destination.equals("/chat")) addOrder(strip);
             if (destination.equals("/chat")) strip.addView(button("Requests & new chat", () -> app.site(null)));
@@ -526,6 +588,10 @@ final class Reader {
             }
             selection(tab, destination.equals(route) && !category.equals("Notes"));
             if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
+        }
+        if (inbox() && page != null) {
+            localTabs(strip, "All", "Unread here", "Archived here");
+            strip.addView(button("Mark read here",this::markLoadedRead));
         }
         if (!search || destination.contains("all_posts")) addOrder(strip);
         if (search && destination.contains("all_posts")) strip.addView(button("Filter",this::filterLoaded));
@@ -799,6 +865,8 @@ final class Reader {
     }
 
     private String continuation(JSONObject data) {
+        if (visibleRows != null && visibleRows.length() == 0)
+            return data.optBoolean("more") ? "No matches yet · Load more" : "No matches here · Check on Substack";
         if (data.optBoolean("truncated")) return "Shortened for this view · Continue on Substack";
         if (data.optBoolean("more")) return "Show more";
         return data.optBoolean("overflow") ? "Continue on Substack" : "View on Substack";
@@ -884,15 +952,13 @@ final class Reader {
         }
         more = button(continuation(data), () -> {
             if (page == null) return;
-            if (visibleRows.length() == 0) app.site(null);
-            else if (page.optBoolean("more")) app.showMore();
+            if (page.optBoolean("more")) app.showMore();
             else app.site(null);
         });
         if (article) {
             more.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             more.setPadding(dp(20),dp(10),dp(20),dp(18));
         }
-        if (visibleRows.length() == 0) more.setText("No matches here · Check on Substack");
         app.restoreExpansion();
         if (!article) more.setPadding(dp(12),dp(10),dp(12),dp(26));
         list.addFooterView(more, null, false);
@@ -1035,6 +1101,8 @@ final class Reader {
             }
             box.addView(byline);
         }
+        if (inbox() && readHere.contains(Shelf.link(row)))
+            box.addView(text("Read on this phone",13,muted,Typeface.DEFAULT));
         String[] parts = row.optString("text").split("\\n+", 2);
         if (post || episode) {
             LinearLayout lead = bar();
@@ -1088,7 +1156,7 @@ final class Reader {
             if (episode) actions.addView(button("Queue", () -> {
                 if (app.shelf != null) app.shelf.enqueue(row);
             }));
-            actions.addView(button("Share", () -> shareUrl(Shelf.item(row).link)));
+            actions.addView(button("Share", () -> shareUrl(Shelf.link(row))));
             actions.addView(icon("Menu",ink,() -> rowMenu(row)));
             box.addView(actions);
             box.setOnLongClickListener(v -> { rowMenu(row); return true; });
@@ -1852,17 +1920,33 @@ final class Reader {
     }
 
     private void rowMenu(JSONObject row) {
-        String link = Shelf.item(row).link;
-        String[] options = "note".equals(row.optString("kind"))
-            ? new String[]{"Copy link","Share link","Open original on Substack","Save Note excerpt as image"}
-            : new String[]{"Copy link","Share link","Open original on Substack"};
-        contents = readerDialog().setTitle("Post options").setItems(options, (d,i) -> {
+        String link = Shelf.link(row);
+        java.util.List<String> labels = new java.util.ArrayList<>(java.util.Arrays.asList(
+            "Copy link","Share link","Open original on Substack"));
+        if ("note".equals(row.optString("kind"))) labels.add("Save Note excerpt as image");
+        if (inbox() && Library.allowed(link)) {
+            labels.add(readHere.contains(link) ? "Mark unread here" : "Mark read here");
+            labels.add(archived.contains(link) ? "Restore to Inbox here" : "Archive on phone");
+        }
+        if (destination.equals("/") && Library.allowed(link)) labels.add(hidden.contains(link) ? "Show here" : "Hide on phone");
+        contents = readerDialog().setTitle("Post options").setItems(labels.toArray(new String[0]), (d,i) -> {
             if (page == null) return;
-            if (i == 0) copyLink(link);
-            else if (i == 1) shareUrl(link);
-            else if (i == 3) quote(row.optString("text"),row.optString("author") + " · " + link);
-            else if (link.startsWith("https://substack.com/")) app.site(row.optString("target"));
-            else app.link(link);
+            java.util.Set<String> one = java.util.Collections.singleton(link);
+            switch (labels.get(i)) {
+                case "Copy link" -> copyLink(link);
+                case "Share link" -> shareUrl(link);
+                case "Save Note excerpt as image" -> quote(row.optString("text"),row.optString("author") + " · " + link);
+                case "Mark read here" -> updateMarks(readHere,one,true,"Read on phone");
+                case "Mark unread here" -> updateMarks(readHere,one,false,"Unread on phone");
+                case "Restore to Inbox here" -> updateMarks(archived,one,false,"Restored to Inbox");
+                case "Archive on phone" -> updateMarks(archived,one,true,"Archived on phone");
+                case "Show here" -> updateMarks(hidden,one,false,"Restored to Home");
+                case "Hide on phone" -> updateMarks(hidden,one,true,"Hidden on phone");
+                default -> {
+                    if (link.startsWith("https://substack.com/")) app.site(row.optString("target"));
+                    else app.link(link);
+                }
+            }
         }).show();
     }
 
@@ -1927,6 +2011,7 @@ final class Reader {
         if (destination.startsWith("/inbox")) {
             if (app.shelf != null) add.accept("Episode queue", () -> { if (app.shelf != null) app.shelf.queue(); });
             add.accept("Manage subscriptions", () -> app.site("/settings"));
+            if (inbox() && page != null) add.accept("Mark loaded posts read on phone",this::markLoadedRead);
             add.accept("Read or archive on Substack", () -> app.site(null));
         }
         if (pendingHome != null) add.accept("Show new items",this::refreshFilter);

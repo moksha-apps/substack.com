@@ -112,9 +112,13 @@ final class Shelf {
         }).setNegativeButton("Back", (d, i) -> browse()));
     }
 
-    static Library.Item item(JSONObject row) {
+    static String link(JSONObject row) {
         String link = row.optString("target");
-        if (link.startsWith("/")) link = "https://substack.com" + link;
+        return link.startsWith("/") ? "https://substack.com" + link : link;
+    }
+
+    static Library.Item item(JSONObject row) {
+        String link = link(row);
         String text = row.optString("text");
         return new Library.Item(link, row.optString("author"), text.substring(0, Math.min(4000,text.length())),
             System.currentTimeMillis());
