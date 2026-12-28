@@ -3,9 +3,11 @@ package applet;
 import android.os.Handler;
 import android.os.Looper;
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -260,8 +262,9 @@ final class Copies {
                     if (!names.contains(place.getName())) { stop(place.getPath()); gone &= Erasure.gone(at); }
                     else if (active) continue;
                     else if (at.getName().endsWith(".old") && !place.exists()) { if (at.renameTo(place)) narrow(place); }
-                    else if (!at.equals(place)) delete(at);
-                    else narrow(place);
+                    else if (at.equals(place)) narrow(place);
+                    // An earlier copy goes only when a readable one has taken its place.
+                    else if (!at.getName().endsWith(".old") || new File(place, WORDS).isFile()) delete(at);
                 }
             }
             boolean clean = gone;
@@ -269,16 +272,24 @@ final class Copies {
         });
     }
 
-    /** Earlier versions kept the whole page they read. Rewrites such a copy with the article alone. */
+    /**
+     * Earlier versions kept the whole page they read. Rewrites such a copy with the article alone. The page may be
+     * the only copy there is, so it goes once the article was read back from the phone. Until then it is not shown,
+     * and the next tidy tries again.
+     */
     private static void narrow(File place) {
-        File old = new File(place, OLD_WORDS);
+        File old = new File(place, OLD_WORDS), next = new File(place, WORDS + ".new"), words = new File(place, WORDS);
         if (!old.isFile()) return;
-        File next = new File(place, WORDS + ".new");
         try {
-            JSONObject post = open(new JSONObject(new String(Files.readAllBytes(old.toPath()), StandardCharsets.UTF_8)));
-            Files.write(next.toPath(), post.toString().getBytes(StandardCharsets.UTF_8));
-            if (next.renameTo(new File(place, WORDS))) old.delete();
-        } catch (IOException | JSONException damaged) { delete(place); }
+            byte[] post = open(new JSONObject(new String(Files.readAllBytes(old.toPath()), StandardCharsets.UTF_8)))
+                .toString().getBytes(StandardCharsets.UTF_8);
+            try (FileOutputStream out = new FileOutputStream(next)) {
+                out.write(post);
+                out.getFD().sync();
+            }
+            if (!Arrays.equals(post, Files.readAllBytes(next.toPath())) || !next.renameTo(words)) throw new IOException("Not written");
+            if (Arrays.equals(post, Files.readAllBytes(words.toPath()))) old.delete();
+        } catch (IOException | JSONException unfinished) { next.delete(); }
     }
 
     /** Stops every write for this account and removes its copies. True when nothing is left. */
