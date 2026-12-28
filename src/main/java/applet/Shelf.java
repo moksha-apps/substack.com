@@ -1,6 +1,5 @@
 package applet;
 
-import android.app.AlertDialog;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.util.AtomicFile;
@@ -21,7 +20,7 @@ final class Shelf {
     private final Executor worker;
     private final AtomicFile file;
     private Library book;
-    private AlertDialog dialog;
+    private Panel dialog;
     private final Set<String> selected = new LinkedHashSet<>();
     private boolean closed, selecting, oldest;
     private String filter, query = "";
@@ -100,7 +99,7 @@ final class Shelf {
         });
     }
 
-    private void show(AlertDialog.Builder builder) {
+    private void show(Panel.Builder builder) {
         if (closed) return;
         dismiss();
         dialog = builder.show();
@@ -270,8 +269,7 @@ final class Shelf {
         });
         refresh.run();
         show(reader.readerDialog().setTitle(filter == null ? "Saved on this phone" : filter.isEmpty() ? "Uncategorized" : filter)
-            .setView(body).setNegativeButton("Close",null).setOnCancelListener(d -> { if (selecting) browse(); }));
-        dialog.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 4 / 5);
+            .setView(body).setNegativeButton("Close",null).setOnCancelListener(() -> { if (selecting) browse(); }));
         list.setSelection(Math.min(offset, Math.max(0,found.size() - 1)));
     }
 
@@ -341,7 +339,7 @@ final class Shelf {
         }
         Set<String> changed = new HashSet<>();
         show(reader.readerDialog().setTitle("Categories · checked for all")
-            .setMultiChoiceItems(tags, checked, (d,i,on) -> changed.add(tags[i]))
+            .checks(tags, checked, (i,on) -> changed.add(tags[i]))
             .setPositiveButton("Apply",(d,i) -> {
                 if (!ready()) return;
                 for (String key : keys) {
@@ -377,7 +375,7 @@ final class Shelf {
         scroll.addView(body);
         show(reader.readerDialog().setTitle(old == null ? "New category" : "Edit category").setView(scroll)
             .setPositiveButton("Save",null).setNegativeButton("Cancel",(d,i) -> back.run()));
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             String value = name.getText().toString().trim();
             if (!book.category(old,value,colors.indexOfChild(colors.findViewById(colors.getCheckedRadioButtonId())))) {
                 name.setError("Choose a unique name. Up to 48 categories.");
@@ -482,8 +480,8 @@ final class Shelf {
         show(reader.readerDialog().setTitle("Copy website saves").setMessage("Preparing…")
             .setNegativeButton("Stop",null));
         copying = true;
-        AlertDialog progress = dialog;
-        Button button = progress.getButton(AlertDialog.BUTTON_NEGATIVE);
+        Panel progress = dialog;
+        TextView button = progress.getButton(Panel.NEGATIVE);
         Runnable task = new Runnable() {
             public void run() {
                 if (!ready() || !progress.isShowing()) return;
@@ -498,7 +496,7 @@ final class Shelf {
                 }
             }
         };
-        progress.setOnDismissListener(d -> {
+        progress.setOnDismissListener(() -> {
             button.removeCallbacks(task);
             copying = false;
             if (ready() && batch.processed < items.size() && batch.added > 0) persist();

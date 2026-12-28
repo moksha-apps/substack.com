@@ -1,0 +1,219 @@
+package applet;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.provider.Settings;
+import android.view.Choreographer;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
+import android.widget.TextView;
+import java.util.function.DoubleConsumer;
+
+/** The only place that holds durations, curves and springs. */
+final class Motion {
+    private Motion() {}
+
+    static final long PRESS = 100, STATE = 180, PAGE = 310, PAGE_OUT = 260, SHEET = 290, SHEET_OUT = 200;
+    static final PathInterpolator EASE = new PathInterpolator(.2f, 0, 0, 1);
+    static final PathInterpolator LEAVE = new PathInterpolator(.3f, 0, 1, 1);
+
+    /** False when the person removed animations in system settings. */
+    static boolean on(Context context) {
+        return Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1) > 0;
+    }
+
+    /** Critically damped. A drag hands its own speed to {@link #to}, so a release never jolts. */
+    static final class Spring implements Choreographer.FrameCallback {
+        private final double omega;
+        private final DoubleConsumer frame;
+        private double value, speed, target;
+        private long last;
+        private boolean running;
+        private Runnable rest;
+
+        Spring(double stiffness, double start, DoubleConsumer frame) {
+            omega = Math.sqrt(stiffness);
+            value = target = start;
+            this.frame = frame;
+        }
+
+        double value() { return value; }
+        boolean running() { return running; }
+
+        void snap(double at) {
+            stop();
+            value = target = at;
+            speed = 0;
+            frame.accept(at);
+        }
+
+        void stop() {
+            if (running) Choreographer.getInstance().removeFrameCallback(this);
+            running = false;
+            rest = null;
+        }
+
+        void to(double end, double velocity, Runnable settled) {
+            target = end;
+            speed = velocity;
+            rest = settled;
+            if (running) return;
+            running = true;
+            last = 0;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+
+        @Override public void doFrame(long now) {
+            if (!running) return;
+            double dt = last == 0 ? 1 / 120d : Math.min(.05, (now - last) / 1e9);
+            last = now;
+            double offset = value - target, push = speed + omega * offset, decay = Math.exp(-omega * dt);
+            value = target + (offset + push * dt) * decay;
+            speed = (speed - omega * push * dt) * decay;
+            if (Math.abs(value - target) < .4 && Math.abs(speed) < 8) {
+                running = false;
+                value = target;
+                frame.accept(value);
+                Runnable done = rest;
+                rest = null;
+                if (done != null) done.run();
+                return;
+            }
+            frame.accept(value);
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+    }
+
+    static ValueAnimator run(Context context, long time, boolean leaving, DoubleConsumer frame, Runnable end) {
+        ValueAnimator animation = ValueAnimator.ofFloat(0, 1);
+        animation.setDuration(on(context) ? time : 0);
+        animation.setInterpolator(leaving ? LEAVE : EASE);
+        animation.addUpdateListener(a -> frame.accept((float) a.getAnimatedValue()));
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator done) { if (end != null) end.run(); }
+        });
+        animation.start();
+        return animation;
+    }
+
+    /** Shrinks slightly on touch down and springs back. The listener never consumes the touch. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    static <T extends View> T press(T view) {
+        view.setOnTouchListener((v, event) -> {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> v.animate().scaleX(.97f).scaleY(.97f).setDuration(PRESS).setInterpolator(EASE).start();
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    v.animate().scaleX(1).scaleY(1).setDuration(STATE).setInterpolator(EASE).start();
+                default -> { }
+            }
+            return false;
+        });
+        return view;
+    }
+
+    /** One small bounce for a like, a save or a vote. */
+    static void pop(View view) {
+        if (!on(view.getContext())) return;
+        view.animate().cancel();
+        view.setScaleX(.72f);
+        view.setScaleY(.72f);
+        Spring spring = new Spring(700, 72, at -> {
+            view.setScaleX((float) at / 100);
+            view.setScaleY((float) at / 100);
+        });
+        spring.to(100, 900, null);
+    }
+
+    static void commit(View view) { view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY); }
+
+    static void fadeIn(View view) {
+        view.setAlpha(0);
+        view.animate().alpha(1).setDuration(on(view.getContext()) ? STATE : 0).setInterpolator(EASE).start();
+    }
+
+    /** Fade and remove. The last content stays readable while it leaves. */
+    static void fadeOut(View view, Runnable end) {
+        view.animate().alpha(0).setDuration(on(view.getContext()) ? STATE : 0).setInterpolator(LEAVE).withEndAction(() -> {
+            if (view.getParent() instanceof ViewGroup parent) parent.removeView(view);
+            if (end != null) end.run();
+        }).start();
+    }
+
+    /** Opens or closes a section without moving what is above it. */
+    static void expand(View view, boolean open) {
+        if (open == (view.getVisibility() == View.VISIBLE)) return;
+        if (!on(view.getContext()) || !view.isLaidOut() && view.getParent() == null) {
+            view.setVisibility(open ? View.VISIBLE : View.GONE);
+            return;
+        }
+        int width = view.getParent() instanceof View parent ? parent.getWidth() : 0;
+        view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0);
+        int full = view.getMeasuredHeight();
+        view.setVisibility(View.VISIBLE);
+        run(view.getContext(), STATE, !open, at -> {
+            view.getLayoutParams().height = Math.max(1, (int) (full * (open ? at : 1 - at)));
+            view.setAlpha((float) (open ? at : 1 - at));
+            view.requestLayout();
+        }, () -> {
+            view.getLayoutParams().height = -2;
+            view.setAlpha(1);
+            if (!open) view.setVisibility(View.GONE);
+            view.requestLayout();
+        });
+    }
+
+    /** Digits roll in the direction of the change. */
+    static void roll(TextView label, CharSequence next, boolean up) {
+        if (label.getText().toString().contentEquals(next)) return;
+        if (!on(label.getContext()) || !label.isShown()) { label.setText(next); return; }
+        float shift = label.getTextSize() * .6f * (up ? 1 : -1);
+        label.animate().cancel();
+        label.animate().translationY(-shift).alpha(0).setDuration(STATE / 2).setInterpolator(LEAVE).withEndAction(() -> {
+            label.setText(next);
+            label.setTranslationY(shift);
+            label.animate().translationY(0).alpha(1).setDuration(STATE).setInterpolator(EASE).start();
+        }).start();
+    }
+
+    static Rect bounds(View view, View inside) {
+        int[] a = new int[2], b = new int[2];
+        view.getLocationInWindow(a);
+        inside.getLocationInWindow(b);
+        return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + view.getWidth(), a[1] - b[1] + view.getHeight());
+    }
+
+    /** Placeholder bars that breathe. The clock stops when the view leaves the screen. */
+    static final class Pulse extends Drawable {
+        private final Paint paint = new Paint();
+        private final float radius;
+        private final boolean moving;
+
+        Pulse(int color, float radius, boolean moving) {
+            paint.setColor(color);
+            this.radius = radius;
+            this.moving = moving;
+        }
+
+        @Override public void draw(Canvas canvas) {
+            if (moving) {
+                double turn = (System.nanoTime() / 1e9 % 1.4) / 1.4 * Math.PI * 2;
+                paint.setAlpha((int) (150 + 70 * Math.cos(turn)));
+            }
+            Rect area = getBounds();
+            canvas.drawRoundRect(area.left, area.top, area.right, area.bottom, radius, radius, paint);
+            if (moving && isVisible()) invalidateSelf();
+        }
+        @Override public void setAlpha(int alpha) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter filter) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+}

@@ -140,7 +140,7 @@ public final class MainActivity extends ComponentActivity {
     }
     private NoteDraft draft;
     private ArticleDraft articleDraft;
-    private android.app.AlertDialog articlePicker;
+    private Panel articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
     private Reader.PlayerBar player;
@@ -578,7 +578,7 @@ public final class MainActivity extends ComponentActivity {
                             }, 450);
                         } else reader.show(page);
                         if (path.equals("/") && draft == null) {
-                            draft = new NoteDraft(this, session, owner, main, worker, () -> failedDraft = owner,
+                            draft = new NoteDraft(this, reader, session, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
@@ -664,7 +664,7 @@ public final class MainActivity extends ComponentActivity {
         long ticket = generation;
         if (quiet) {
             if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = new android.app.AlertDialog.Builder(this).setTitle("Restore browser sound?")
+            restorePrompt = reader.readerDialog().setTitle("Restore browser sound?")
                 .setMessage("Other embedded media may still be playing.")
                 .setPositiveButton("Restore and open", (dialog, which) -> {
                     if (current(ticket)) setQuiet(false, confirmed -> { if (current(ticket)) playMedia(); });
@@ -869,12 +869,12 @@ public final class MainActivity extends ComponentActivity {
             setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
     }
 
-    private android.app.AlertDialog restorePrompt;
+    private Panel restorePrompt;
 
     private void soundNotice() {
         if (website && started && !switching) {
             if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = new android.app.AlertDialog.Builder(this)
+            restorePrompt = reader.readerDialog()
                 .setMessage("Restore browser sound? Embedded media may still be playing.")
                 .setNegativeButton("Keep muted", null)
                 .setPositiveButton("Restore sound", (dialog, which) -> {
@@ -1105,12 +1105,12 @@ public final class MainActivity extends ComponentActivity {
         }));
     }
 
-    void reviewReply(String id, android.app.AlertDialog editor) { withReply(id, editor); }
+    void reviewReply(String id, Panel editor) { withReply(id, editor); }
 
     static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
-    private void withReply(String id, android.app.AlertDialog editor) {
+    private void withReply(String id, Panel editor) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
@@ -1183,14 +1183,13 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void showArticles(ArticlePicker articles, String owner, long ticket) {
-        android.app.AlertDialog picker = articles.dialog(this, reader, (source, selected) -> {
+        Panel picker = articles.dialog(this, reader, (source, selected) -> {
             if (articlePicker != source || !source.isShowing() || !current(ticket) || !owner.equals(observedScope)) return;
             articlePicker.dismiss();
             articlePicker = null;
             writeArticle(selected);
         });
-        picker.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-        picker.setOnDismissListener(d -> { if (articlePicker == picker) articlePicker = null; });
+        picker.setOnDismissListener(() -> { if (articlePicker == picker) articlePicker = null; });
         articlePicker = picker;
         picker.show();
     }

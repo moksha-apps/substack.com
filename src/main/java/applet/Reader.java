@@ -1,6 +1,5 @@
 package applet;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -49,6 +48,7 @@ final class Reader {
     private static final String[] INBOX_ROUTES = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
     private final int slot;
     int ink, muted;
+    Kit kit;
     private int surface, size;
     private int density, widthDp, heightDp;
     private float fontScale;
@@ -183,7 +183,7 @@ final class Reader {
         }
     }
     private ListView list;
-    private AlertDialog discussion, contents;
+    private Panel discussion, contents;
     private Runnable flushReply;
     private BaseAdapter commentAdapter;
     private TextView commentStatus;
@@ -412,7 +412,7 @@ final class Reader {
         widthDp = config.screenWidthDp;
         heightDp = config.screenHeightDp;
         if (discussion != null && discussion.isShowing()) {
-            ListView comments = discussion.findViewById(android.R.id.list);
+            ListView comments = discussion.view().findViewById(android.R.id.list);
             if (comments != null) {
                 comments.getLayoutParams().height = app.getResources().getDisplayMetrics().heightPixels / 2;
                 comments.requestLayout();
@@ -437,18 +437,16 @@ final class Reader {
     }
 
     private void palette(String name) {
-        theme = switch (name) {
-            case "Dark", "Classic Dark" -> 2;
-            case "Light", "Classic Light" -> 1;
-            default -> 0;
-        };
-        boolean dark = theme == 2;
-        warm = theme == 0;
-        paper = dark ? 0xff121212 : Color.WHITE;
-        surface = dark ? 0xff202124 : warm ? 0xfffbf7ef : 0xfff5f5f5;
-        ink = dark ? 0xfff5f5f5 : warm ? 0xff22100c : 0xff191c1b;
-        muted = dark ? 0xffc4c7c5 : warm ? 0xff65585e : 0xff454746;
-        accent = dark ? 0xffa8c7fa : warm ? 0xff5e1a14 : 0xff174ea6;
+        kit = new Kit(app, new Palette(name));
+        Palette p = kit.p;
+        theme = p.theme;
+        warm = p.warm;
+        paper = p.paper;
+        surface = p.card;
+        ink = p.ink;
+        muted = p.muted;
+        accent = p.accent;
+        boolean dark = p.dark;
         header.setBackgroundColor(surface);
         screen.setBackgroundColor(paper);
         int separator = Color.argb(52,Color.red(ink),Color.green(ink),Color.blue(ink));
@@ -662,7 +660,14 @@ final class Reader {
     private ImageButton icon(String name, int color, Runnable tap) {
         ImageButton key = new ImageButton(app, null, android.R.attr.borderlessButtonStyle);
         key.setContentDescription(name);
-        key.setImageDrawable(new Glyph(name, color, dp(24)));
+        key.setImageDrawable(new Glyph(switch (name) {
+            case "Back" -> "left";
+            case "Note" -> "plus";
+            case "Menu" -> "dots";
+            case "Comments" -> "comment";
+            case "Close" -> "x";
+            default -> name.toLowerCase(java.util.Locale.ROOT);
+        }, color, dp(24)));
         key.setMinimumWidth(dp(48));
         key.setMinimumHeight(dp(48));
         key.setPadding(dp(12),dp(12),dp(12),dp(12));
@@ -765,24 +770,15 @@ final class Reader {
             tab.setTextColor(active ? ink : muted);
             tab.setTextSize(12);
             tab.setTypeface(warm ? Fonts.display(app, active ? 700 : 400) : active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            tab.setCompoundDrawables(null, new Glyph(names[i], active ? accent : muted, dp(22)), null, null);
+            tab.setCompoundDrawables(null, new Glyph(new String[]{"home","inbox","podcast","chat","bell"}[i], active ? accent : muted, dp(22)), null, null);
             tab.setCompoundDrawablePadding(dp(3));
             tab.setPadding(0,dp(5),0,dp(3));
             footer.addView(tab, new LinearLayout.LayoutParams(0,-2,1));
         }
     }
 
-    // Dialogs own separate windows, even when the activity already protects its content.
-    AlertDialog.Builder readerDialog() {
-        return new AlertDialog.Builder(app, theme == 2 ? android.R.style.Theme_Material_Dialog_Alert
-                : android.R.style.Theme_Material_Light_Dialog_Alert) {
-            @Override public AlertDialog create() {
-                AlertDialog dialog = super.create();
-                dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-                return dialog;
-            }
-        };
-    }
+    // Panels share the activity window, which already protects its content.
+    Panel.Builder readerDialog() { return new Panel.Builder(app, kit); }
 
     void confirmReadLink(String route) {
         String original = destination;
@@ -1228,7 +1224,7 @@ final class Reader {
             byline.addView(identity(row),new LinearLayout.LayoutParams(0,-2,1));
             if (!post && !episode && !reply) {
                 ImageView discussion = new ImageView(app);
-                discussion.setImageDrawable(new Glyph("Comments",muted,dp(18)));
+                discussion.setImageDrawable(new Glyph("comment",muted,dp(18)));
                 discussion.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
                 LinearLayout.LayoutParams cue = new LinearLayout.LayoutParams(dp(20),dp(24));
                 cue.setMarginStart(dp(10));
@@ -1722,7 +1718,7 @@ final class Reader {
         TextView status = text(chat ? "Private draft on this phone. Opening Chat may mark messages read. Copy and send manually."
             : "Private draft on this device. Copy manually to reply on Substack.", 14, muted, Typeface.DEFAULT);
         panel.addView(status);
-        AlertDialog editor = readerDialog().setTitle(chat ? "Private message draft" : "Private reply draft").setView(panel)
+        Panel editor = readerDialog().setTitle(chat ? "Private message draft" : "Private reply draft").setView(panel)
             .setNegativeButton("Close", null).setNeutralButton("Select text", null)
             .setPositiveButton("Review on site", null).create();
         contents = editor;
@@ -1760,18 +1756,18 @@ final class Reader {
             }
         });
         flushReply = save;
-        editor.setOnDismissListener(d -> {
+        editor.setOnDismissListener(() -> {
             input.removeCallbacks(save);
             if (flushReply == save) flushReply = null;
             save.run();
         });
-        editor.setOnCancelListener(d -> save.run());
+        editor.setOnCancelListener(() -> save.run());
         editor.show();
-        editor.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        editor.getButton(Panel.NEUTRAL).setOnClickListener(v -> {
             input.requestFocus();
             input.selectAll();
         });
-        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        editor.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             JSONObject live = selectedComment(id);
             if (live == null || !author.equals(live.optString("author", "Comment")) ||
                     !excerpt.equals(live.optString("text"))) {
@@ -1830,10 +1826,10 @@ final class Reader {
         if (selectedComment("original") != null)
             panel.addView(button("Draft a comment", () -> app.writeReply("original")));
         panel.addView(button("Review discussion on Substack", () -> app.verifiedVisit(null,"Check reply permissions and the parent comment")));
-        AlertDialog opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
+        Panel opened = readerDialog().setView(panel).setNegativeButton("Close", null).create();
         discussionSettled = false;
         discussion = opened;
-        opened.setOnDismissListener(d -> {
+        opened.setOnDismissListener(() -> {
             comments.setAdapter(null);
             if (discussion == opened) { discussion = null; commentAdapter = null; commentStatus = null; }
         });
@@ -2110,8 +2106,8 @@ final class Reader {
         field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(150)});
         contents = readerDialog().setTitle("Find in article").setView(field)
             .setPositiveButton("Find", null).setNegativeButton("Cancel", null).show();
-        AlertDialog prompt = contents;
-        prompt.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        Panel prompt = contents;
+        prompt.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             if (list != current || page == null) { prompt.dismiss(); return; }
             String term = searchable(field.getText().toString()).trim();
             if (term.isEmpty()) { field.setError("Enter a word or phrase"); return; }
@@ -2363,8 +2359,6 @@ final class Reader {
         ScrollView sheet = new ScrollView(app);
         sheet.addView(choices);
         contents = readerDialog().setView(sheet).show();
-        contents.getWindow().setGravity(Gravity.BOTTOM);
-        contents.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 3 / 4);
     }
 
     private void settings() {
@@ -2380,7 +2374,7 @@ final class Reader {
         ScrollView scroll = new ScrollView(app);
         scroll.addView(results);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        AlertDialog dialog = readerDialog().setTitle("Settings").setView(panel)
+        Panel dialog = readerDialog().setTitle("Settings").setView(panel)
             .setNegativeButton("Close",null).create();
         for (ReaderSetting option : ReaderSetting.values()) {
             Button row = button(option.title, () -> {
@@ -2422,7 +2416,7 @@ final class Reader {
 
     private void temporaryImages() {
         String size = android.text.format.Formatter.formatFileSize(app,artwork.cachedBytes());
-        AlertDialog.Builder prompt = readerDialog().setTitle("Temporary images")
+        Panel.Builder prompt = readerDialog().setTitle("Temporary images")
             .setMessage(size + " in the image cache. Clearing it leaves images on screen, drafts, local saves and exported files alone. Images can load again as you read.")
             .setNegativeButton("Close",null);
         if (artwork.cachedBytes() > 0) prompt.setPositiveButton("Clear cache",(dialog,which) -> {
@@ -2452,7 +2446,7 @@ final class Reader {
     }
 
     private void checkSite() {
-        AlertDialog check = readerDialog().setTitle("Check site").setMessage("Checking this page…")
+        Panel check = readerDialog().setTitle("Check site").setMessage("Checking this page…")
             .setPositiveButton("Done",null)
             .setNeutralButton("Open Substack",(d,i) -> app.site(null)).show();
         contents = check;
@@ -2489,7 +2483,7 @@ final class Reader {
                 prefs.edit().putBoolean("keepAwake", screen.getKeepScreenOn()).apply();
             } else if (i == 5) {
                 contents = readerDialog().setTitle("Line spacing")
-                    .setSingleChoiceItems(SPACING, spacing, (picker, choice) -> {
+                    .options(SPACING, spacing, (picker, choice) -> {
                         spacing = choice;
                         prefs.edit().putInt("spacing", spacing).apply();
                         picker.dismiss();
@@ -2667,7 +2661,7 @@ final class Reader {
                 LinearLayout line = bar();
                 line.setPadding(dp(16), dp(2), dp(8), dp(2));
                 ImageView history = new ImageView(app);
-                history.setImageDrawable(new Glyph("Clock", muted, dp(20)));
+                history.setImageDrawable(new Glyph("clock", muted, dp(20)));
                 history.setPadding(0, dp(12), dp(14), dp(12));
                 line.addView(history);
                 Button term = button(value, () -> { query.setText(value); submit.accept(0); });
@@ -2694,7 +2688,7 @@ final class Reader {
         exploreRow.setPadding(dp(8), dp(4), dp(8), dp(4));
         Button explore = button("Explore topics", () -> { contents.dismiss(); app.navigate("/explore"); });
         explore.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        explore.setCompoundDrawables(new Glyph("Search", accent, dp(20)), null, null, null);
+        explore.setCompoundDrawables(new Glyph("search", accent, dp(20)), null, null, null);
         explore.setCompoundDrawablePadding(dp(14));
         explore.setPadding(dp(14), dp(8), dp(14), dp(8));
         exploreRow.addView(explore, new LinearLayout.LayoutParams(0, -2, 1));
@@ -2704,9 +2698,6 @@ final class Reader {
         scroll.setFillViewport(true);
         scroll.addView(body);
         contents = readerDialog().setView(scroll).show();
-        contents.getWindow().setLayout(-1,-1);
-        contents.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE |
-            android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
         query.requestFocus();
     }
 }

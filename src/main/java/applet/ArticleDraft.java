@@ -1,6 +1,5 @@
 package applet;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.os.Handler;
@@ -51,9 +50,9 @@ final class ArticleDraft {
     private final Reader reader;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences storage;
-    private final AlertDialog dialog;
+    private final Panel dialog;
     private final EditText title, subtitle, body, header, footer;
-    private AlertDialog preview, tools;
+    private Panel preview, tools;
     private final TextView count, status;
     private final Runnable recount = this::updateCount;
     private final BooleanSupplier live;
@@ -164,7 +163,7 @@ final class ArticleDraft {
         for (EditText field : new EditText[]{title, subtitle, body, header, footer}) field.addTextChangedListener(changes);
         dialog = reader.readerDialog().setTitle("Article draft " + (index + 1)).setView(page)
             .setPositiveButton("Next", null).setNeutralButton("Select text", null).setNegativeButton("Close", null).create();
-        dialog.setOnDismissListener(d -> {
+        dialog.setOnDismissListener(() -> {
             lifetime++;
             main.removeCallbacks(recount);
             if (tools != null) tools.dismiss();
@@ -181,8 +180,7 @@ final class ArticleDraft {
         saveChanges();
         preview = reader.readerDialog().setTitle("Private preview")
             .setView(reader.localPreview(snapshot())).setPositiveButton("Back to editing", null).create();
-        preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        preview.setOnDismissListener(d -> preview = null);
+        preview.setOnDismissListener(() -> preview = null);
         preview.show();
     }
 
@@ -225,10 +223,10 @@ final class ArticleDraft {
         page.addView(url);
         ScrollView scroll = new ScrollView(app);
         scroll.addView(page);
-        AlertDialog link = reader.readerDialog().setTitle("Link").setView(scroll)
+        Panel link = reader.readerDialog().setTitle("Link").setView(scroll)
             .setNegativeButton("Cancel", null).setPositiveButton("Add link", null).show();
         tools = link;
-        link.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        link.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             if (!active() || revision != edit || !link.isShowing()) return;
             String label = words.getText().toString(), address = DraftText.address(url.getText().toString());
             if (!DraftText.validLabel(label)) { words.setError("Enter one line without square brackets"); return; }
@@ -327,12 +325,10 @@ final class ArticleDraft {
 
     void show() {
         if (!live.getAsBoolean() || dialog.isShowing()) return;
-        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
         updateCount();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> beforePublishing());
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+        dialog.getButton(Panel.POSITIVE).setOnClickListener(v -> beforePublishing());
+        dialog.getButton(Panel.NEUTRAL).setOnClickListener(v -> {
             if (!active()) return;
             body.requestFocus();
             body.selectAll();

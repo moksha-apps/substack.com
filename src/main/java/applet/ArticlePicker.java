@@ -1,6 +1,5 @@
 package applet;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
 import android.text.Editable;
@@ -33,7 +32,7 @@ final class ArticlePicker {
         entries.sort(Comparator.comparingLong(DraftText.Entry::modified).reversed());
     }
 
-    AlertDialog dialog(MainActivity app, Reader reader, BiConsumer<AlertDialog, Integer> open) {
+    Panel dialog(MainActivity app, Reader reader, BiConsumer<Panel, Integer> open) {
         LinearLayout panel = reader.column();
         panel.setBackgroundColor(reader.paper);
         int pad = reader.dp(16);
@@ -53,11 +52,11 @@ final class ArticlePicker {
         none.setPadding(0, pad, 0, pad);
         results.addView(none);
         if (!entries.isEmpty()) none.setVisibility(View.GONE);
-        AlertDialog.Builder builder = reader.readerDialog().setTitle("Article drafts")
+        Panel.Builder builder = reader.readerDialog().setTitle("Article drafts")
             .setView(panel).setNegativeButton("Close", null);
-        if (empty >= 0) builder.setPositiveButton("New article", (d, which) -> open.accept((AlertDialog) d, empty));
+        if (empty >= 0) builder.setPositiveButton("New article", (d, which) -> open.accept((Panel) d, empty));
         else panel.addView(reader.text("All five drafts are in use on this phone.", 14, reader.muted, Typeface.DEFAULT));
-        AlertDialog picker = builder.create();
+        Panel picker = builder.create();
         DateFormat date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT);
         for (DraftText.Entry entry : entries) {
             LinearLayout row = reader.column();

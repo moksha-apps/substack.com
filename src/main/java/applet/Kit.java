@@ -1,0 +1,631 @@
+package applet;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.*;
+import androidx.core.view.ViewCompat;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+
+/** Shared parts for every screen: text, rows, bars, buttons, fields and messages. Needs only a Context and colors. */
+final class Kit {
+    enum Look { FILLED, OUTLINED, PLAIN, QUIET, DANGER, GOLD }
+
+    final Context context;
+    final Palette p;
+
+    Kit(Context context, Palette palette) {
+        this.context = context;
+        p = palette;
+    }
+
+    int dp(double value) { return (int) Math.round(value * context.getResources().getDisplayMetrics().density); }
+
+    Typeface face(int weight) {
+        if (p.warm) return Fonts.display(context, weight);
+        return weight == 700 ? Typeface.DEFAULT_BOLD : weight == 500 ? Typeface.create("sans-serif-medium", Typeface.NORMAL) : Typeface.DEFAULT;
+    }
+
+    Typeface mono() { return p.warm ? Fonts.mono(context) : Typeface.MONOSPACE; }
+
+    LinearLayout column() {
+        LinearLayout group = new LinearLayout(context);
+        group.setOrientation(LinearLayout.VERTICAL);
+        return group;
+    }
+
+    LinearLayout row() {
+        LinearLayout group = new LinearLayout(context);
+        group.setGravity(Gravity.CENTER_VERTICAL);
+        return group;
+    }
+
+    TextView text(CharSequence value, float sp, int weight, int color) {
+        TextView label = new TextView(context);
+        label.setText(value);
+        label.setTextSize(sp);
+        label.setTextColor(color);
+        label.setTypeface(face(weight));
+        label.setIncludeFontPadding(false);
+        return label;
+    }
+
+    TextView body(CharSequence value) {
+        TextView label = text(value, 15, 400, p.ink);
+        label.setLineSpacing(0, 1.32f);
+        return label;
+    }
+
+    TextView note(CharSequence value) {
+        TextView label = text(value, 13, 400, p.muted);
+        label.setLineSpacing(0, 1.28f);
+        return label;
+    }
+
+    TextView title(CharSequence value) {
+        TextView label = text(value, 22, 700, p.heading);
+        label.setLetterSpacing(-.02f);
+        ViewCompat.setAccessibilityHeading(label, true);
+        return label;
+    }
+
+    /** Small capitals in the mono face above a group. */
+    TextView eyebrow(CharSequence value) {
+        TextView label = text(value, 11, 400, p.red);
+        label.setTypeface(mono());
+        label.setAllCaps(true);
+        label.setLetterSpacing(.08f);
+        label.setPadding(dp(16), dp(20), dp(16), dp(8));
+        ViewCompat.setAccessibilityHeading(label, true);
+        return label;
+    }
+
+    TextView mono(CharSequence value, int color) {
+        TextView label = text(value, 12, 400, color);
+        label.setTypeface(mono());
+        return label;
+    }
+
+    static TextView clamp(TextView label, int lines) {
+        label.setMaxLines(lines);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        return label;
+    }
+
+    GradientDrawable shape(int fill, double radius) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(fill);
+        shape.setCornerRadius(dp(radius));
+        return shape;
+    }
+
+    GradientDrawable outline(int fill, int stroke, double radius) {
+        GradientDrawable shape = shape(fill, radius);
+        shape.setStroke(Math.max(1, dp(1)), stroke);
+        return shape;
+    }
+
+    /** Pressed, focused and resting states for anything that can be tapped. */
+    Drawable touch(Drawable content, double radius) {
+        StateListDrawable focus = new StateListDrawable();
+        GradientDrawable ring = shape(Color.TRANSPARENT, radius);
+        ring.setStroke(dp(2), p.accent);
+        focus.addState(new int[]{android.R.attr.state_focused}, ring);
+        focus.addState(new int[0], new android.graphics.drawable.ColorDrawable(0));
+        Drawable base = content == null ? focus : new android.graphics.drawable.LayerDrawable(new Drawable[]{content, focus});
+        return new RippleDrawable(ColorStateList.valueOf(Palette.fade(p.ink, .10f)), base, shape(Color.WHITE, radius));
+    }
+
+    <T extends View> T tap(T view, Runnable action) {
+        view.setFocusable(true);
+        view.setBackground(touch(view.getBackground(), 0));
+        view.setOnClickListener(v -> action.run());
+        return view;
+    }
+
+    View hairline() {
+        View line = new View(context);
+        line.setBackgroundColor(p.line);
+        line.setLayoutParams(new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return line;
+    }
+
+    View gap(int height) {
+        View space = new View(context);
+        space.setLayoutParams(new LinearLayout.LayoutParams(1, dp(height)));
+        return space;
+    }
+
+    ImageView glyph(String name, int color, int size) {
+        ImageView image = new ImageView(context);
+        image.setImageDrawable(new Glyph(name, color, dp(size)));
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
+    }
+
+    ImageButton icon(String name, String label, int color, Runnable action) {
+        ImageButton key = new ImageButton(context);
+        key.setContentDescription(label);
+        key.setTooltipText(label);
+        key.setImageDrawable(new Glyph(name, color, dp(24)));
+        key.setScaleType(ImageView.ScaleType.CENTER);
+        key.setBackground(touch(null, 3));
+        key.setPadding(0, 0, 0, 0);
+        key.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(48)));
+        key.setOnClickListener(v -> action.run());
+        return Motion.press(key);
+    }
+
+    TextView button(String label, Look look, Runnable action) { return button(label, null, look, false, action); }
+
+    TextView button(String label, String icon, Look look, boolean small, Runnable action) {
+        int color = switch (look) {
+            case FILLED, DANGER -> p.dark && look == Look.DANGER ? 0xff601410 : p.onAccent;
+            case GOLD -> 0xff2a1406;
+            case QUIET -> p.muted;
+            default -> p.accent;
+        };
+        TextView key = text(label, small ? 14 : 15, 700, color);
+        key.setGravity(Gravity.CENTER);
+        key.setMinHeight(dp(small ? 36 : 46));
+        key.setPadding(dp(small ? 14 : 20), dp(6), dp(small ? 14 : 20), dp(6));
+        Drawable back = switch (look) {
+            case FILLED -> shape(p.accent, 3);
+            case DANGER -> shape(p.red, 3);
+            case OUTLINED -> outline(p.card, p.edge, 3);
+            case GOLD -> gold();
+            default -> null;
+        };
+        key.setBackground(touch(back, 3));
+        if (icon != null) {
+            key.setCompoundDrawables(new Glyph(icon, color, dp(18)), null, null, null);
+            key.setCompoundDrawablePadding(dp(8));
+        }
+        key.setFocusable(true);
+        role(key, Button.class);
+        key.setOnClickListener(v -> action.run());
+        return Motion.press(key);
+    }
+
+    /** At most one per screen. */
+    private Drawable gold() {
+        GradientDrawable shape = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{0xfff7d98c, 0xffe8ba5c, 0xffd29a3c});
+        shape.setCornerRadius(dp(3));
+        shape.setStroke(dp(1), 0xffc99636);
+        return shape;
+    }
+
+    /** Dims a control and keeps it readable to a screen reader as disabled. */
+    static void enable(View view, boolean on) {
+        view.setEnabled(on);
+        view.setAlpha(on ? 1 : .45f);
+    }
+
+    static void role(View view, Class<?> type) {
+        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(type.getName());
+            }
+        });
+    }
+
+    /** A chip opens a choice when it drops, otherwise it switches on and off. */
+    TextView chip(String label, boolean on, boolean drop, Runnable action) {
+        TextView chip = text(label, 14, on ? 700 : 500, on ? p.onAccent : p.ink);
+        chip.setGravity(Gravity.CENTER);
+        chip.setMinHeight(dp(36));
+        chip.setPadding(dp(13), dp(6), dp(drop ? 9 : 13), dp(6));
+        chip.setBackground(touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        if (drop) {
+            chip.setCompoundDrawables(null, null, new Glyph("cd", on ? p.onAccent : p.muted, dp(15)), null);
+            chip.setCompoundDrawablePadding(dp(5));
+        }
+        chip.setSelected(on);
+        chip.setFocusable(true);
+        role(chip, Button.class);
+        chip.setOnClickListener(v -> action.run());
+        return Motion.press(chip);
+    }
+
+    HorizontalScrollView chips(View... chips) {
+        LinearLayout strip = row();
+        strip.setPadding(dp(16), dp(8), dp(8), dp(8));
+        for (View chip : chips) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.setMarginEnd(dp(8));
+            strip.addView(chip, params);
+        }
+        HorizontalScrollView scroll = new HorizontalScrollView(context);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.addView(strip);
+        return scroll;
+    }
+
+    /** One list line. The trailing view may be null, a count, a chevron or a switch. */
+    LinearLayout line(String icon, CharSequence label, CharSequence detail, View end, Runnable action) {
+        return line(icon == null ? null : glyph(icon, p.muted, 21), label, detail, end, p.ink, action);
+    }
+
+    LinearLayout line(View start, CharSequence label, CharSequence detail, View end, int color, Runnable action) {
+        LinearLayout line = row();
+        line.setMinimumHeight(dp(52));
+        line.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (start != null) {
+            LinearLayout.LayoutParams params = start.getLayoutParams() instanceof LinearLayout.LayoutParams given
+                ? given : new LinearLayout.LayoutParams(-2, -2);
+            params.setMarginEnd(dp(14));
+            line.addView(start, params);
+        }
+        LinearLayout words = column();
+        words.addView(clamp(text(label, 15, 500, color), 3));
+        if (detail != null && detail.length() > 0) {
+            TextView sub = note(detail);
+            sub.setPadding(0, dp(3), 0, 0);
+            words.addView(sub);
+        }
+        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        if (end != null) {
+            LinearLayout.LayoutParams params = end.getLayoutParams() instanceof LinearLayout.LayoutParams given
+                ? given : new LinearLayout.LayoutParams(-2, -2);
+            params.setMarginStart(dp(12));
+            line.addView(end, params);
+        }
+        line.setBackground(ruled(Color.TRANSPARENT));
+        if (action != null) tap(line, action);
+        return line;
+    }
+
+    /** A background whose last pixel row is the hairline. */
+    Drawable ruled(int fill) {
+        int rule = p.line, thick = Math.max(1, dp(1));
+        return new android.graphics.drawable.ColorDrawable(fill) {
+            private final Paint paint = new Paint();
+            @Override public void draw(Canvas canvas) {
+                super.draw(canvas);
+                paint.setColor(rule);
+                canvas.drawRect(getBounds().left, getBounds().bottom - thick, getBounds().right, getBounds().bottom, paint);
+            }
+        };
+    }
+
+    View chevron() { return glyph("cr", p.muted, 17); }
+
+    View count(int value) { return count(Integer.toString(value)); }
+
+    /** A value and a chevron, as on lines that open another page. */
+    View count(String value) {
+        LinearLayout end = row();
+        end.addView(mono(value, p.muted));
+        end.addView(gap(1), dp(6), 1);
+        end.addView(chevron());
+        return end;
+    }
+
+    LinearLayout toggle(String icon, CharSequence label, CharSequence detail, boolean on, Consumer<Boolean> change) {
+        Toggle knob = new Toggle(on);
+        knob.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout line = line(icon, label, detail, knob, () -> {
+            knob.set(!knob.on);
+            change.accept(knob.on);
+        });
+        line.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(Switch.class.getName());
+                info.setCheckable(true);
+                info.setChecked(knob.on);
+            }
+        });
+        return line;
+    }
+
+    /** Square corners, like every other control. The knob slides. */
+    final class Toggle extends View {
+        boolean on;
+        private float at;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Toggle(boolean on) {
+            super(context);
+            this.on = on;
+            at = on ? 1 : 0;
+            setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(26)));
+        }
+
+        void set(boolean value) {
+            on = value;
+            float from = at;
+            Motion.run(context, Motion.STATE, false, t -> {
+                at = (float) (from + ((value ? 1 : 0) - from) * t);
+                invalidate();
+            }, null);
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float r = dp(3), pad = dp(3), side = getHeight() - pad * 2;
+            paint.setColor(mix(p.fog, p.accent, at));
+            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), r, r, paint);
+            float x = pad + (getWidth() - pad * 2 - side) * at;
+            paint.setColor(mix(p.dark ? p.muted : Color.WHITE, p.onAccent, at));
+            canvas.drawRoundRect(x, pad, x + side, pad + side, r - 1, r - 1, paint);
+        }
+    }
+
+    static int mix(int a, int b, float t) {
+        return Color.argb((int) (Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t),
+            (int) (Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+            (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+            (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+    }
+
+    /** A radio dot or a check square. */
+    View mark(boolean on, boolean many) {
+        View mark = new View(context) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                float w = getWidth(), inset = dp(1);
+                paint.setStyle(on && many ? Paint.Style.FILL : Paint.Style.STROKE);
+                paint.setStrokeWidth(dp(1.6));
+                paint.setColor(on ? p.accent : p.edge);
+                float r = many ? dp(3) : w / 2;
+                canvas.drawRoundRect(inset, inset, w - inset, w - inset, r, r, paint);
+                if (!on) return;
+                if (many) {
+                    Glyph check = new Glyph("check", p.onAccent, dp(16));
+                    canvas.translate((w - dp(16)) / 2f, (w - dp(16)) / 2f);
+                    check.draw(canvas);
+                } else {
+                    paint.setStyle(Paint.Style.FILL);
+                    canvas.drawCircle(w / 2, w / 2, dp(5), paint);
+                }
+            }
+        };
+        mark.setLayoutParams(new LinearLayout.LayoutParams(dp(21), dp(21)));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return mark;
+    }
+
+    LinearLayout choice(CharSequence label, CharSequence detail, boolean on, boolean many, Runnable action) {
+        LinearLayout line = line(mark(on, many), label, detail, null, p.ink, action);
+        line.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName((many ? CheckBox.class : RadioButton.class).getName());
+                info.setCheckable(true);
+                info.setChecked(on);
+            }
+        });
+        return line;
+    }
+
+    /** Boxed input. Callers keep the returned field; the box is its parent-free background. */
+    <T extends EditText> T box(T field) {
+        StateListDrawable frame = new StateListDrawable();
+        GradientDrawable on = shape(p.cream, 3);
+        on.setStroke(dp(2), p.accent);
+        frame.addState(new int[]{android.R.attr.state_focused}, on);
+        frame.addState(new int[0], outline(p.card, p.edge, 3));
+        field.setBackground(frame);
+        field.setPadding(dp(13), dp(11), dp(13), dp(11));
+        field.setTextSize(16);
+        plain(field);
+        field.setMinHeight(dp(46));
+        return field;
+    }
+
+    void plain(EditText field) {
+        field.setTypeface(face(400));
+        field.setTextColor(p.ink);
+        field.setHintTextColor(p.muted);
+        field.setHighlightColor(Palette.fade(p.accent, .24f));
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            android.graphics.drawable.GradientDrawable caret = shape(p.accent, 1);
+            caret.setSize(dp(2), dp(20));
+            field.setTextCursorDrawable(caret);
+        }
+    }
+
+    TextView avatar(String name, int size, boolean person) {
+        String initial = name == null || name.isBlank() ? "·" : name.strip().substring(0, name.strip().offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT);
+        TextView mark = text(initial, size * .4f, 700, p.accent);
+        mark.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(size * .4));
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(shape(p.dark ? p.fog : p.peach, person ? size / 2d : 3));
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        mark.setLayoutParams(new LinearLayout.LayoutParams(dp(size), dp(size)));
+        return mark;
+    }
+
+    /** Page header: back or avatar, title, then actions. */
+    LinearLayout header(CharSequence title, Runnable back, View... actions) {
+        LinearLayout bar = row();
+        bar.setMinimumHeight(dp(56));
+        bar.setPadding(dp(back == null ? 16 : 5), dp(4), dp(6), dp(4));
+        bar.setBackground(ruled(p.paper));
+        if (back != null) bar.addView(icon("left", "Back", p.ink, back));
+        TextView label = text(title, back == null ? 22 : 17, 700, p.heading);
+        label.setLetterSpacing(-.015f);
+        ViewCompat.setAccessibilityHeading(label, true);
+        clamp(label, 2);
+        label.setPadding(back == null ? 0 : dp(6), 0, dp(6), 0);
+        bar.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        for (View action : actions) if (action != null) bar.addView(action);
+        return bar;
+    }
+
+    LinearLayout banner(String icon, CharSequence words, String action, Runnable tap) {
+        LinearLayout banner = row();
+        banner.setPadding(dp(16), dp(11), dp(action == null ? 16 : 6), dp(11));
+        banner.setBackground(ruled(p.cream));
+        LinearLayout.LayoutParams mark = new LinearLayout.LayoutParams(dp(19), dp(19));
+        mark.setMarginEnd(dp(11));
+        banner.addView(glyph(icon, p.red, 19), mark);
+        TextView label = text(words, 13.5f, 400, p.soft);
+        label.setLineSpacing(0, 1.25f);
+        banner.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        if (action != null) banner.addView(button(action, null, Look.PLAIN, true, tap));
+        return banner;
+    }
+
+    /** Empty and failed pages share one quiet drawing, a title, a sentence and up to two ways on. */
+    LinearLayout empty(boolean failed, String title, String detail, View... actions) {
+        LinearLayout page = column();
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(28), dp(44), dp(28), dp(60));
+        ImageView art = new ImageView(context);
+        art.setImageDrawable(new Vista(p, failed));
+        art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        page.addView(art, dp(120), dp(120));
+        TextView head = text(title, 23, 700, p.heading);
+        head.setLetterSpacing(-.02f);
+        head.setGravity(Gravity.CENTER);
+        head.setPadding(0, dp(18), 0, 0);
+        ViewCompat.setAccessibilityHeading(head, true);
+        page.addView(head);
+        if (detail != null) {
+            TextView words = text(detail, 15, 400, p.muted);
+            words.setGravity(Gravity.CENTER);
+            words.setLineSpacing(0, 1.3f);
+            words.setPadding(0, dp(10), 0, dp(12));
+            page.addView(words);
+        }
+        for (View action : actions) if (action != null) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            params.topMargin = dp(10);
+            page.addView(action, params);
+        }
+        return page;
+    }
+
+    /** Placeholders with the shape of the rows that replace them. */
+    LinearLayout skeleton(int rows, boolean circle, boolean cover) {
+        LinearLayout page = column();
+        page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        boolean moving = Motion.on(context);
+        for (int i = 0; i < rows; i++) {
+            LinearLayout line = row();
+            line.setGravity(Gravity.TOP);
+            line.setPadding(dp(16), dp(16), dp(16), dp(16));
+            line.setBackground(ruled(Color.TRANSPARENT));
+            if (circle) bone(line, dp(40), dp(40), 20, moving, dp(12));
+            LinearLayout bars = column();
+            bone(bars, dp(i % 2 == 0 ? 130 : 96), dp(12), 2, moving, 0);
+            bone(bars, -1, dp(12), 2, moving, 0);
+            bone(bars, dp(i % 2 == 0 ? 190 : 150), dp(12), 2, moving, 0);
+            line.addView(bars, new LinearLayout.LayoutParams(0, -2, 1));
+            if (cover) bone(line, dp(70), dp(70), 3, moving, 0);
+            page.addView(line);
+        }
+        return page;
+    }
+
+    private void bone(LinearLayout parent, int width, int height, int radius, boolean moving, int end) {
+        View bone = new View(context);
+        bone.setBackground(new Motion.Pulse(p.fog, dp(radius), moving));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height);
+        params.setMarginEnd(end);
+        if (parent.getOrientation() == LinearLayout.VERTICAL) params.bottomMargin = dp(10);
+        else if (end == 0) params.setMarginStart(dp(14));
+        parent.addView(bone, params);
+    }
+
+    /** Text tabs with one mark that glides between them. */
+    final class Tabs extends HorizontalScrollView {
+        private final LinearLayout strip;
+        private final Paint paint = new Paint();
+        private float left = -1, right;
+        private int selected = -1;
+        private android.animation.ValueAnimator glide;
+
+        Tabs(boolean equal, int current, IntConsumer choose, String... names) {
+            super(context);
+            setHorizontalScrollBarEnabled(false);
+            setFillViewport(equal);
+            setBackground(ruled(p.paper));
+            strip = new LinearLayout(context) {
+                @Override protected void dispatchDraw(Canvas canvas) {
+                    super.dispatchDraw(canvas);
+                    if (left < 0 && selected >= 0) place();
+                    paint.setColor(p.accent);
+                    canvas.drawRect(left, getHeight() - dp(2), right, getHeight(), paint);
+                }
+            };
+            if (!equal) strip.setPadding(dp(6), 0, dp(6), 0);
+            for (int i = 0; i < names.length; i++) {
+                int index = i;
+                TextView tab = text(names[i], 14.5f, 500, p.muted);
+                tab.setGravity(Gravity.CENTER);
+                tab.setMinHeight(dp(46));
+                tab.setPadding(dp(equal ? 4 : 11), dp(8), dp(equal ? 4 : 11), dp(8));
+                tab.setBackground(touch(null, 0));
+                tab.setFocusable(true);
+                tab.setOnClickListener(v -> { select(index, true); choose.accept(index); });
+                strip.addView(tab, new LinearLayout.LayoutParams(equal ? 0 : -2, -1, equal ? 1 : 0));
+            }
+            addView(strip, equal ? -1 : -2, -2);
+            select(current, false);
+        }
+
+        TextView tab(int index) { return (TextView) strip.getChildAt(index); }
+
+        private void place() {
+            View tab = strip.getChildAt(selected);
+            left = tab.getLeft() + dp(6);
+            right = tab.getRight() - dp(6);
+        }
+
+        void select(int index, boolean moving) {
+            for (int i = 0; i < strip.getChildCount(); i++) {
+                TextView tab = tab(i);
+                tab.setSelected(i == index);
+                tab.setTextColor(i == index ? p.accent : p.muted);
+                tab.setTypeface(face(i == index ? 700 : 500));
+            }
+            selected = index;
+            if (glide != null) glide.cancel();
+            if (index < 0) { left = right = 0; return; }
+            if (!moving || left < 0) {
+                left = -1;
+                post(() -> {
+                    if (selected != index) return;
+                    View tab = strip.getChildAt(index);
+                    if (tab.getRight() > getWidth()) scrollTo(tab.getLeft() - dp(24), 0);
+                    place();
+                    strip.invalidate();
+                });
+                return;
+            }
+            float a = left, b = right;
+            View tab = strip.getChildAt(index);
+            smoothScrollTo(tab.getLeft() - (getWidth() - tab.getWidth()) / 2, 0);
+            glide = Motion.run(context, Motion.STATE + 40, false, t -> {
+                left = (float) (a + (tab.getLeft() + dp(6) - a) * t);
+                right = (float) (b + (tab.getRight() - dp(6) - b) * t);
+                strip.invalidate();
+            }, null);
+        }
+    }
+
+    Tabs tabs(boolean equal, int current, IntConsumer choose, String... names) { return new Tabs(equal, current, choose, names); }
+
+    ScrollView scroll(View content) {
+        ScrollView scroll = new ScrollView(context);
+        scroll.setClipToPadding(false);
+        scroll.addView(content, new ViewGroup.LayoutParams(-1, -2));
+        return scroll;
+    }
+}

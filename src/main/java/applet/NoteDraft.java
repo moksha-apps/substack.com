@@ -1,6 +1,5 @@
 package applet;
 
-import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -19,19 +18,21 @@ import org.json.JSONObject;
 /** One private working copy per account. A handoff never presses Post. */
 final class NoteDraft {
     private final MainActivity app;
+    private final Reader reader;
     private final Session session;
     private final SharedPreferences prefs;
     private final Executor main, worker;
     private final BooleanSupplier live;
     private final String scope;
-    private AlertDialog dialog;
+    private Panel dialog;
     private boolean closed, busy;
     private Runnable flush;
     private final Runnable failed;
     private int revision;
 
-    NoteDraft(MainActivity app, Session session, String scope, Executor main, Executor worker, Runnable failed, BooleanSupplier live) {
+    NoteDraft(MainActivity app, Reader reader, Session session, String scope, Executor main, Executor worker, Runnable failed, BooleanSupplier live) {
         this.app = app;
+        this.reader = reader;
         this.failed = failed;
         this.session = session;
         this.scope = scope;
@@ -63,10 +64,9 @@ final class NoteDraft {
         copy.setPadding(inset, inset, inset, inset);
         android.widget.ScrollView scroll = new android.widget.ScrollView(app);
         scroll.addView(copy);
-        dialog = new AlertDialog.Builder(app).setTitle("Transfer pending")
+        dialog = reader.readerDialog().setTitle("Transfer pending")
             .setMessage("You can select your local text. Check Substack Drafts before trying again.")
             .setView(scroll).setNegativeButton("Close", null).create();
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
     }
 
@@ -110,7 +110,7 @@ final class NoteDraft {
             default -> "Check Substack Drafts before transferring again. Your local copy is still here.";
         };
         if (status.equals("confirmed")) prefs.edit().putBoolean("transferred", true).apply();
-        dialog = new AlertDialog.Builder(app).setTitle("Previous Note transfer")
+        dialog = reader.readerDialog().setTitle("Previous Note transfer")
             .setMessage(detail + " The applet did not press Post.")
             .setPositiveButton("Acknowledge", (d, which) -> review(action, false))
             .setNegativeButton("Open Substack", (d, which) -> app.site(null)).show();
@@ -134,7 +134,7 @@ final class NoteDraft {
             }, main);
     }
 
-    private AlertDialog editor;
+    private Panel editor;
     boolean editing() { return editor != null && editor.isShowing(); }
 
     void edit() {
@@ -170,17 +170,17 @@ final class NoteDraft {
                     dirty = !ok;
                     dialog.setMessage(ok ? "Saved on this device. Review copies the text to Substack."
                         : "Couldn’t save. Copy your text or try closing again to retry.");
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(ok);
-                    dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                    dialog.getButton(Panel.POSITIVE).setEnabled(ok);
+                    dialog.getButton(Panel.NEGATIVE).setEnabled(true);
                     // Keep a failed draft open, but allow an explicit exit after copying.
                     dialog.setCancelable(ok);
                     if (!ok) {
-                        android.widget.Button leave = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
+                        android.widget.TextView leave = dialog.getButton(Panel.NEUTRAL);
                         leave.setText("Leave unsaved");
                         leave.setVisibility(android.view.View.VISIBLE);
                         leave.setOnClickListener(v -> {
                             if (!active() || !dirty || saving) return;
-                            new AlertDialog.Builder(app).setMessage("Leave without saving the latest changes?")
+                            reader.readerDialog().setMessage("Leave without saving the latest changes?")
                                 .setNegativeButton("Keep editing", null)
                                 .setPositiveButton("Leave", (d, which) -> {
                                     if (active() && editing() && ticket == revision && dirty && !saving) {
@@ -190,7 +190,7 @@ final class NoteDraft {
                                 }).show();
                         });
                     }
-                    if (ok) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(android.view.View.GONE);
+                    if (ok) dialog.getButton(Panel.NEUTRAL).setVisibility(android.view.View.GONE);
                     if (ok && closeWhenSaved) dialog.dismiss();
                     closeWhenSaved = false;
                 }, main);
@@ -206,46 +206,45 @@ final class NoteDraft {
                 if (!active()) return;
                 revision++;
                 save.dirty = true;
-                dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setVisibility(android.view.View.GONE);
+                dialog.getButton(Panel.NEUTRAL).setVisibility(android.view.View.GONE);
                 save.closeWhenSaved = false;
                 input.removeCallbacks(save);
                 input.postDelayed(save, 400);
                 dialog.setCancelable(false);
                 dialog.setMessage("Saving on this device…");
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(true);
+                dialog.getButton(Panel.POSITIVE).setEnabled(false);
+                dialog.getButton(Panel.NEGATIVE).setEnabled(true);
             }
         });
-        dialog = new AlertDialog.Builder(app).setTitle("Note")
+        dialog = reader.readerDialog().setTitle("Note")
             .setMessage(transferred ? "Already copied to Substack. Check your profile and Drafts before posting again. Edit to transfer a new version."
                 : "Saved on this device. Review copies the text to Substack. Only Post publishes it.")
             .setNeutralButton(transferred ? "Start new Note" : null, null)
             .setView(input).setNegativeButton("Close", null)
             .setPositiveButton("Review on Substack", null).create();
         editor = dialog;
-        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         dialog.show();
-        dialog.setOnDismissListener(d -> { if (flush == save) flush = null; });
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
+        dialog.setOnDismissListener(() -> { if (flush == save) flush = null; });
+        dialog.getButton(Panel.NEGATIVE).setOnClickListener(v -> {
             if (!active()) return;
             if (!save.dirty && !save.saving) {
                 dialog.dismiss();
             } else {
                 save.closeWhenSaved = true;
-                dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setEnabled(false);
+                dialog.getButton(Panel.NEGATIVE).setEnabled(false);
                 save.run();
             }
         });
         if (transferred) {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            dialog.getButton(Panel.POSITIVE).setEnabled(false);
+            dialog.getButton(Panel.NEUTRAL).setOnClickListener(v -> {
                 if (!active()) return;
-                new AlertDialog.Builder(app).setMessage("Replace the local copy with a blank Note? Substack drafts stay unchanged.")
+                reader.readerDialog().setMessage("Replace the local copy with a blank Note? Substack drafts stay unchanged.")
                     .setNegativeButton("Keep editing", null)
                     .setPositiveButton("Start new Note", (d, which) -> { if (active()) input.setText(""); }).show();
             });
         }
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+        dialog.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             String body = input.getText().toString();
             if (body.trim().isEmpty()) { input.setError("Enter a Note first"); return; }
             if (!active() || busy) return;
