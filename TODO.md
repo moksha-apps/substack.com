@@ -36,7 +36,7 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The app filters Top to Notes and searches or sorts loaded Posts. It keeps separate in-memory positions for Top and Notes.
 - [x] ✅ Android Layoutlib rendered the updated [Search screen](docs/screenshots/search.png) with a sample history in the Moksha theme.
 - [x] ✅ Removing the last term or tapping Clear removes the Recent heading and its controls without resetting the search field. Host tests cover the history limit, duplicates, ordering, removal and clearing.
-- [x] ✅ Search suggests up to five local matches from recent terms and loaded names and titles. Choosing a suggestion fills the field. Only submitting a search sends a query. Host tests cover ordering, case, duplicates, clearing and missing matches.
+- [x] ✅ Search suggests up to five local matches from recent terms and loaded names and titles. Choosing a suggestion fills the field. Only submitting a search sends a query. Host tests cover ordering, case, duplicates, clearing and missing matches. Post and episode cards supply their headline only. Note bodies stay out of suggestions.
 - [ ] On Android, check suggestions while typing and after changing accounts. Choose a suggestion, edit it and search in People or Posts.
 - [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check the last removal and Clear with a query still in the field. Check Back and focus at large text sizes in each theme.
 - [ ] Verify all six result views retain position after filtering, paging, opening a result and returning. Check live topic lists and rankings.

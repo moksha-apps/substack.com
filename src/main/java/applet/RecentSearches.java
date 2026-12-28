@@ -16,6 +16,13 @@ final class RecentSearches {
         if (terms.size() > 8) terms.removeLast();
     }
 
+    // The card renders the first line as its headline. Never suggest a Note body or the deck.
+    static String cardTitle(String kind, String text) {
+        if (!kind.equals("post") && !kind.equals("episode")) return "";
+        int end = text.indexOf('\n');
+        return (end < 0 ? text : text.substring(0,end)).trim();
+    }
+
     // Suggestions fill the field. They never add history or send a query.
     List<String> suggestions(String input, List<String> loaded) {
         String query = input.trim().toLowerCase(Locale.ROOT);

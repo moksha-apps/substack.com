@@ -2516,6 +2516,7 @@ final class Reader {
                 case "note", "post", "episode", "byline" -> {
                     labels.add(row.optString("author"));
                     labels.add(row.optString("articleTitle"));
+                    labels.add(RecentSearches.cardTitle(row.optString("kind"), row.optString("text")));
                 }
                 case "title" -> labels.add(row.optString("text"));
             }

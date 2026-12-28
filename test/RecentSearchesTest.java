@@ -36,6 +36,12 @@ public final class RecentSearchesTest {
         assert recent.suggestions("field", loaded).get(0).equals("Field trips");
         recent.clear();
         assert recent.suggestions("field", List.of()).isEmpty();
+        List<String> cards = List.of(RecentSearches.cardTitle("episode", "Field recordings\n42:35"),
+            RecentSearches.cardTitle("post", "Fieldwork\nA long excerpt"),
+            RecentSearches.cardTitle("note", "Field trip"), RecentSearches.cardTitle("episode", "Fireside"));
+        assert recent.suggestions("fi", cards).equals(List.of("Field recordings", "Fieldwork", "Fireside"));
+        assert recent.suggestions("excerpt", cards).isEmpty();
+        assert recent.suggestions("42", cards).isEmpty();
         System.out.println("Recent search checks passed");
     }
 }
