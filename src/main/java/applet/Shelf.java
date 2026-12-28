@@ -174,6 +174,8 @@ final class Shelf {
                 persist();
                 queue();
             }).setNegativeButton("Back",(choice,n) -> queue()));
+        }).setNeutralButton("Play all",(d,i) -> {
+            if (ready()) reader.playAll(new ArrayList<>(book.queue));
         }).setNegativeButton("Close",null));
     }
 

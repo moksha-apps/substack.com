@@ -588,6 +588,7 @@ public final class MainActivity extends ComponentActivity {
                             else resumeEditor(owner, ticket);
                         }
                         copySaves();
+                        openEpisode(page,owner);
                         if (reader.hasRows() && stableTicket != ticket) {
                             stableTicket = ticket;
                             handler.postDelayed(() -> {
@@ -608,6 +609,48 @@ public final class MainActivity extends ComponentActivity {
                 reader.message(sensitive(path) || path.equals("/settings")
                     ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
         }, 8000);
+    }
+
+    private EpisodeRun episodes;
+
+    void playAll(java.util.List<String> links) {
+        String owner = observedScope;
+        long ticket = generation;
+        if (owner == null || !current(ticket) || player != null) return;
+        EpisodeRun run = new EpisodeRun(owner,links);
+        if (run.count() == 0 || quiet) {
+            android.widget.Toast.makeText(this,quiet ? "Restore browser sound first" : "No playable episode links",
+                android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        session.accountScope("main").whenCompleteAsync((proof,error) -> {
+            if (!current(ticket) || !owner.equals(observedScope) || player != null || quiet) return;
+            if (error != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            navigate(run.route());
+            waitForEpisode(run);
+        },main);
+    }
+
+    private void waitForEpisode(EpisodeRun run) {
+        episodes = run;
+        long ticket = generation;
+        handler.postDelayed(() -> {
+            if (current(ticket) && episodes == run && player == null) {
+                episodes = null;
+                android.widget.Toast.makeText(this,"Play all stopped. Check this episode.",android.widget.Toast.LENGTH_LONG).show();
+            }
+        },15000);
+    }
+
+    private void openEpisode(JSONObject page, String owner) {
+        if (episodes == null || player != null || page.optString("media").isEmpty()) return;
+        if (quiet || !"Audio".equals(page.optString("media")) || !episodes.start(owner,path,SystemClock.elapsedRealtime())) {
+            episodes = null;
+            reader.notice("Play all stopped","Open player",this::playMedia);
+            return;
+        }
+        if (episodes.pauseAt > 0) handler.postDelayed(sleep,Math.max(0,episodes.pauseAt-SystemClock.elapsedRealtime()));
+        playMedia();
     }
 
     void playMedia() {
@@ -634,17 +677,19 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            mediaCommand("status");
+            mediaCommand(episodes == null ? "status" : "startEpisode");
         }, main);
     }
 
     private double rate = 1;
     private final Runnable sleep = () -> {
+        episodes = null;
         if (player != null) mediaCommand("pause");
     };
 
     void sleepTimer(int minutes) {
         handler.removeCallbacks(sleep);
+        if (episodes != null) episodes.pauseAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
         if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
         android.widget.Toast.makeText(this,minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off",
             android.widget.Toast.LENGTH_SHORT).show();
@@ -705,6 +750,11 @@ public final class MainActivity extends ComponentActivity {
                 fail(ticket);
                 return;
             }
+            if (operation.equals("startEpisode") && (episodes == null || quiet ||
+                    episodes.pauseAt > 0 && SystemClock.elapsedRealtime() >= episodes.pauseAt)) {
+                stopMedia();
+                return;
+            }
             boolean seek = operation.equals("seek");
             if (seek) queuedControls.remove("seek");
             String action = seek && !seekKey.equals(resumeKey) ? "status" : operation;
@@ -713,7 +763,10 @@ public final class MainActivity extends ComponentActivity {
                 controlling = false;
                 if (error != null || state == null) {
                     queuedControls.remove("resume");
-                    if (operation.equals("speed") || operation.equals("captions")) {
+                    if (operation.equals("startEpisode")) {
+                        episodes = null;
+                        android.widget.Toast.makeText(this,"Play all stopped. Check the website player.",android.widget.Toast.LENGTH_LONG).show();
+                    } else if (operation.equals("speed") || operation.equals("captions")) {
                         android.widget.Toast.makeText(this, "Control unavailable on this player", android.widget.Toast.LENGTH_SHORT).show();
                     } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
                         android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
@@ -725,6 +778,17 @@ public final class MainActivity extends ComponentActivity {
                     }
                 } else {
                     statusFailures = 0;
+                    EpisodeRun run = episodes;
+                    if (run != null) {
+                        EpisodeRun.Status next = run.observe(observedScope,path,state.optString("key"),
+                            state.optString("endedKey"),SystemClock.elapsedRealtime());
+                        if (next == EpisodeRun.Status.NEXT) {
+                            display(run.route());
+                            waitForEpisode(run);
+                            return;
+                        }
+                        if (next == EpisodeRun.Status.STOP) episodes = null;
+                    }
                     if (!resumeKey.equals(state.optString("key"))) {
                         queuedControls.remove("speed");
                         queuedControls.remove("captions");
@@ -808,6 +872,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void interruptAudio() {
+        episodes = null;
         if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
         setQuiet(true);
         if (player != null) stopMedia();
@@ -848,6 +913,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void stopMedia() {
+        episodes = null;
         if (player == null) return;
         handler.removeCallbacks(refreshPlayer);
         handler.removeCallbacks(sleep);

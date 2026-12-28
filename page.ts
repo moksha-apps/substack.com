@@ -1,6 +1,6 @@
 // Bind native Resume to the same element and source the person already played.
 // Keep the source in the page, never expose it to the applet.
-let resumable: { item: HTMLMediaElement; source: string; key: string; route: string } | undefined;
+let resumable: { item: HTMLMediaElement; source: string; key: string; route: string; account: string } | undefined;
 function pauseLocal(doc: Document) {
   resumable = undefined;
   const local = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'))
@@ -173,6 +173,14 @@ function byline(card: Element, path: string): Partial<ReturnType<typeof identity
   const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].find(a =>
     a.origin === 'https://substack.com' && profilePath.test(a.pathname) && path.startsWith(a.pathname + '/note/') && a.textContent?.trim());
   return link ? identity(link, card) : {};
+}
+
+function episodeSeconds(text: string) {
+  const clocks = text.split('\n').map(s=>s.trim()).filter(s=>/^(?:\d{1,2}:)?\d{1,2}:[0-5]\d$/.test(s));
+  if (clocks.length !== 1) return 0;
+  const parts = clocks[0].split(':').map(Number);
+  if (parts.length === 3 && parts[1] >= 60) return 0;
+  return parts.reduce((seconds,n)=>seconds*60+n,0);
 }
 
 function timestamp(card: Element) {
@@ -528,7 +536,7 @@ function extract(doc: Document, profile: string, visible: number) {
       if (text.length < 4) continue;
       seen.add(id);
       const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
-      data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500),
+      data.rows.push({kind: audio ? 'episode' : 'post', text: text.slice(0, 500), seconds:audio ? episodeSeconds(text) : 0,
         ...postIdentity(card), ...timestamp(card), ...artwork(card), target: '/home/post/p-' + id});
       if (data.rows.length >= limit) break;
     }
@@ -543,7 +551,7 @@ function extract(doc: Document, profile: string, visible: number) {
         if (!text || seen.has(key) || url.length > 2048) continue;
         seen.add(key);
         data.rows.push({kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
-          text: text.slice(0, 500), ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url});
+          text: text.slice(0, 500), seconds:path === '/inbox/media' ? episodeSeconds(text) : 0, ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url});
       }
     }
     if (!data.rows.length) {
@@ -729,9 +737,12 @@ startAgent(definePageModule({
       const item = event.target;
       if (!(item instanceof HTMLMediaElement) || !item.closest('article') || doc.hidden ||
           !item.currentSrc || item.remote?.state === 'connected') return;
+      const account = owner(doc);
+      if (!account) { resumable = undefined; return; }
       // A buffer refill or seek can fire playing again for the same episode.
-      if (resumable?.item === item && resumable.source === item.currentSrc && resumable.route === doc.location.pathname) return;
-      resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname};
+      if (resumable?.item === item && resumable.source === item.currentSrc && resumable.account === account &&
+          resumable.route === doc.location.pathname) return;
+      resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname, account};
     }, true);
     doc.addEventListener('emptied', event => {
       if (resumable?.item === event.target) resumable = undefined;
@@ -759,11 +770,13 @@ startAgent(definePageModule({
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
       const player = candidates[0];
       if (player.remote?.state === 'connected') return null;
-      const key = resumable?.item === player && resumable.source === player.currentSrc &&
-        resumable.route === args.route && !player.ended && !player.error ? resumable.key : '';
+      const account = owner(doc);
+      const bound = resumable?.account === account && resumable?.item === player && resumable.source === player.currentSrc &&
+        resumable.route === args.route && !player.error ? resumable.key : '';
+      const key = player.ended ? '' : bound;
       if (args.operation === 'pause') player.pause();
       else {
-        if (!owner(doc)) return null;
+        if (!account) return null;
         switch (args.operation) {
           case 'speed':
             if (!key || key !== args.key || doc.hidden || ![0.75, 1, 1.25, 1.5, 1.75, 2].includes(args.rate ?? 0)) return null;
@@ -778,6 +791,12 @@ startAgent(definePageModule({
             else tracks[0].mode = 'showing';
             break;
           }
+          case 'startEpisode':
+            if (doc.hidden || player.tagName !== 'AUDIO' || player.error || player.ended || player.loop ||
+                !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(args.route)) return null;
+            // One attempt for this visible episode. Browser policy can still require a tap.
+            if (player.paused) void player.play().catch(() => {});
+            break;
           case 'resume':
             if (!key || key !== args.key || doc.hidden || !player.paused) return null;
             // Never hold up Pause waiting on the network. The next status refresh confirms play.
@@ -811,7 +830,7 @@ startAgent(definePageModule({
       const tracks = Array.from(player.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
       const current = tracks.find(t => t.mode === 'showing');
       const caption = Array.from(current?.activeCues ?? []).map(cue => 'text' in cue ? String(cue.text) : '').join(' ').slice(0,300);
-      return { key, rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      return { key, endedKey:player.ended ? bound : '', rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {

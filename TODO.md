@@ -100,7 +100,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Follow active caption cues when a text track is available.
 - [ ] Verify episode transcripts without a caption track.
 - [x] ✅ Order a private queue and choose the next episode.
-- [ ] Check continuous playback and background restrictions on a device.
+- [x] ✅ Offer foreground Play all for loaded audio and the phone queue. Count recognized durations. Advance only after the bound episode ends.
+- [ ] Check continuous playback, browser gesture requirements and background restrictions on a device.
 - [ ] Act on an episode.
 - [ ] Download episodes and tidy them.
 

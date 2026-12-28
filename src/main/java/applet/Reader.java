@@ -525,6 +525,29 @@ final class Reader {
         strip.addView(order);
     }
 
+    private void addPlayAll(LinearLayout strip) {
+        if (visibleRows == null) return;
+        java.util.List<String> links = new java.util.ArrayList<>();
+        int total = 0, timed = 0;
+        for (int i=0; i<visibleRows.length(); i++) {
+            JSONObject row = visibleRows.optJSONObject(i);
+            if (!"episode".equals(row.optString("kind"))) continue;
+            links.add(Shelf.link(row));
+            if (row.optInt("seconds") > 0) { total += row.optInt("seconds"); timed++; }
+        }
+        if (links.isEmpty()) return;
+        String label = "Play all · " + links.size();
+        if (total > 0) label += " · " + ((total+59)/60) + " min" + (timed < links.size() ? " known" : "");
+        strip.addView(button(label,() -> playAll(links)));
+    }
+
+    void playAll(java.util.List<String> links) {
+        if (page == null) return;
+        contents = readerDialog().setTitle("Play audio in order?")
+            .setMessage("Opening each episode may mark it read. Stay in the foreground. If the browser asks, tap Play on the site. Done stops the sequence.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Play all",(d,i) -> app.playAll(links)).show();
+    }
+
     private void filterBar() {
         filters.removeAllViews();
         if (page != null && (MainActivity.sensitive(destination) || destination.equals("/") || MainActivity.isPodcastList(destination))) {
@@ -537,6 +560,7 @@ final class Reader {
                 strip.addView(button("For you / Following", () -> app.site(null, "Choose For you or Following in the Home feed selector")));
                 localTabs(strip,"All","Notes","Posts","Hidden here");
             }
+            if (MainActivity.isPodcastList(destination)) addPlayAll(strip);
             if (!destination.equals("/chat")) addOrder(strip);
             if (destination.equals("/chat")) {
                 strip.addView(button("New message", () -> app.verifiedVisit(null,"Choose New message and check the recipient before sending")));
@@ -595,6 +619,7 @@ final class Reader {
             selection(tab, destination.equals(route) && !category.equals("Notes"));
             if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
         }
+        if (destination.equals("/inbox/media") || podcasts) addPlayAll(strip);
         if (inbox() && page != null) {
             localTabs(strip, "All", "Unread here", "Archived here");
             strip.addView(button("Mark read here",this::markLoadedRead));
@@ -916,8 +941,9 @@ final class Reader {
             if (restore) rememberAnchor();
             boolean badgeChanged = page.optBoolean("activityBadge") != data.optBoolean("activityBadge");
             page = data;
-            if (badgeChanged && !article) bars();
             filterRows();
+            if (badgeChanged && !article) bars();
+            else if (path.equals("/inbox/media") || path.startsWith("/inbox/podcasts")) filterBar();
             if (restore) resolveAnchor(path);
             more.setEnabled(true);
             more.setText(continuation(data));

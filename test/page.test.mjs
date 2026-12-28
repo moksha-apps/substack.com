@@ -261,6 +261,55 @@ test('speed and caption controls bind to a previously played source and route', 
   assert.equal(control('captions'),null);
 });
 
+test('Listen sums only unambiguous clocks and leaves the loaded order intact', () => {
+  const f=fixture('/inbox/media');
+  f.link('/home/post/p-7','Episode one\n1:02:03');
+  f.link('/home/post/p-8','Episode two\n42:35');
+  f.link('/home/post/p-9','Episode three\n12:00\n3:00');
+  f.link('/home/post/p-10','Episode four\n12:78');
+  f.load();
+  assert.deepEqual(f.batches[0].rows.map(row=>row.seconds),[3723,2555,0,0]);
+});
+
+test('Play all rejects hidden, remote, video and ambiguous players and binds completion to a played source', () => {
+  const route='/home/post/p-1';
+  const {module,document,Media,profile}=fixture(route);
+  const events={};
+  document.addEventListener=(name,fn)=>{events[name]=fn;};
+  const query=document.querySelectorAll;
+  let plays=0;
+  const player=Object.assign(new Media(),{currentSrc:'synthetic',closest:()=>true,textTracks:[],seekable:{length:0},
+    paused:true,tagName:'AUDIO',play:async()=>{plays++;}});
+  const players=[player];
+  document.querySelectorAll=selector=>selector==='article video,article audio'?players:query(selector);
+  module.start({document,net:{holdMedia(){},supported:false}});
+  const control=operation=>module.controls.playback({route,operation},document);
+  document.hidden=true;
+  assert.equal(control('startEpisode'),null);
+  document.hidden=false;
+  player.remote={state:'connected'};
+  assert.equal(control('startEpisode'),null);
+  player.remote=undefined;
+  player.tagName='VIDEO';
+  assert.equal(control('startEpisode'),null);
+  player.tagName='AUDIO';
+  players.push(player);
+  assert.equal(control('startEpisode'),null);
+  players.pop();
+  assert.equal(plays,0);
+  assert.equal(control('startEpisode').key,'');
+  assert.equal(plays,1);
+  events.playing({target:player});
+  assert.equal(control('status').key,'synthetic-key');
+  player.ended=true;
+  assert.equal(control('status').endedKey,'synthetic-key');
+  profile.pathname='/@other';
+  assert.equal(control('status').endedKey,'');
+  profile.pathname='/@synthetic';
+  player.currentSrc='replacement';
+  assert.equal(control('status').endedKey,'');
+});
+
 test('poll previews reject hidden or ambiguous choices and keep reply restrictions local', () => {
   const {pollPreview,replyBlocked} = runInNewContext(source.slice(source.indexOf('function pollPreview('),
     source.indexOf('function discussion(')) + '\n({pollPreview,replyBlocked})');
