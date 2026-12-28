@@ -3,6 +3,7 @@ package applet;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -57,15 +58,17 @@ final class Voice {
                 reader.notice("This phone has no voice ready. Add one in Android's text-to-speech settings.");
                 return;
             }
-            // Private words are read by a voice that works without a connection when the phone has one.
-            var voice = speech.getVoice();
-            if (voice != null && voice.isNetworkConnectionRequired()) for (var other : speech.getVoices())
-                if (!other.isNetworkConnectionRequired() && other.getLocale().equals(voice.getLocale())) { speech.setVoice(other); break; }
-            say();
+            if (stays()) say(); else ask();
         }));
         speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
             @Override public void onStart(String id) { }
-            @Override public void onError(String id) { onDone(id); }
+            @Override public void onError(String id) {
+                reader.app.runOnUiThread(() -> {
+                    if (closed || !speaking) return;
+                    pause();
+                    reader.notice("The phone's voice stopped");
+                });
+            }
             @Override public void onDone(String id) {
                 reader.app.runOnUiThread(() -> {
                     if (closed || !speaking || !id.equals(String.valueOf(at))) return;
@@ -75,7 +78,38 @@ final class Voice {
         });
     }
 
+    /** The words may be private, so they go to a voice that is known to work on the phone itself. */
+    private boolean stays() {
+        try {
+            var voice = speech.getVoice();
+            if (local(voice)) return true;
+            Locale spoken = voice == null ? Locale.getDefault() : voice.getLocale();
+            var all = speech.getVoices();
+            if (all == null) return false;
+            for (boolean exact : new boolean[]{true, false}) for (var other : all)
+                if (local(other) && (exact ? other.getLocale().equals(spoken) : other.getLocale().getLanguage().equals(spoken.getLanguage()))
+                    && speech.setVoice(other) == TextToSpeech.SUCCESS && local(speech.getVoice())) return true;
+        } catch (RuntimeException engine) { /* Some engines fail here. An unknown voice counts as an online one. */ }
+        return false;
+    }
+
+    private static boolean local(android.speech.tts.Voice voice) {
+        return voice != null && !voice.isNetworkConnectionRequired()
+            && (voice.getFeatures() == null || !voice.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED));
+    }
+
+    private void ask() {
+        detail.setText("Waiting for your answer");
+        toggle.setVisibility(View.INVISIBLE);
+        reader.readerDialog().setTitle("Use an online voice?")
+            .setMessage("This phone has no voice that is known to work offline. The words of this post would go to the company that makes the voice. You can add an offline voice in Android's text-to-speech settings.")
+            .setNegativeButton("Cancel", (d, i) -> { if (!closed) reader.stopVoice(); })
+            .setPositiveButton("Read online", (d, i) -> { if (!closed) { toggle.setVisibility(View.VISIBLE); say(); } })
+            .setOnCancelListener(() -> { if (!closed) reader.stopVoice(); }).show();
+    }
+
     private void say() {
+        if (toggle.getVisibility() != View.VISIBLE) return;
         if (at >= parts.size()) { reader.stopVoice(); return; }
         speaking = true;
         face();
