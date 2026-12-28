@@ -30,6 +30,12 @@ final class Publication {
         }
     }
 
+    /** A publication's front page, however its address ends. Anything else is null. */
+    static Publication root(String url) {
+        Publication pub = from(url.matches("https://[^/?#]+") ? url + "/" : url);
+        return pub == null || url.contains("/p/") ? null : pub;
+    }
+
     String returnTitle(String headline) {
         String title = headline.replaceAll("[\\p{Cc}\\p{Cf}\\s]+", " ").trim();
         if (title.codePointCount(0,title.length()) > 90)

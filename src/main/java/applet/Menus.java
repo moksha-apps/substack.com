@@ -69,7 +69,7 @@ final class Menus {
 
     private void original(JSONObject row) {
         String link = Shelf.link(row);
-        if (link.startsWith("https://substack.com/")) app.site(row.optString("target")); else app.link(link);
+        if (link.startsWith("https://substack.com/")) app.site(row.optString("target")); else app.outside(link);
     }
 
     private void save(JSONObject row) { if (app.shelf != null) app.shelf.save(Shelf.item(row), true); }
@@ -110,7 +110,7 @@ final class Menus {
         sheet.item("share", "Share", () -> share(row));
         hide(sheet, link, "Hide this post");
         Publication pub = place(row, "article");
-        if (pub != null) sheet.item("news", row.optString("pub", pub.host), row.optString("kind").equals("episode") ? "Show" : "Publication", kitChevron(), false, () -> publication(pub));
+        if (pub != null) sheet.item("news", row.optString("pub", pub.host), row.optString("kind").equals("episode") ? "Show" : "Publication", kitChevron(), false, () -> publication(pub, row));
         sheet.item("globe", "Open original page", () -> original(row));
         show(sheet);
     }
@@ -171,9 +171,8 @@ final class Menus {
             sheet.item("copy", "Copy link", () -> copy("https://substack.com" + target, "Link copied"));
         }
         if (pub != null) {
-            sheet.item("news", "Open publication", () -> app.link(pub.home));
-            sheet.item("mail", "Subscribe", () -> app.link(pub.home + "subscribe"));
-            sheet.item("archive", "Archive", () -> app.link(pub.home + "archive"));
+            sheet.item("news", "Open publication", () -> reader.places.open(pub, name, row.optString("logo", row.optString("src")), null));
+            sheet.item("mail", "Subscribe", () -> app.outside(pub.home + "subscribe"));
             sheet.item("copy", "Copy link", () -> copy(pub.home, "Link copied"));
         }
         sheet.item("mail", "Email, plan and unsubscribe", "Opens Substack's settings", null, false, app::manageSubscriptions);
@@ -285,34 +284,8 @@ final class Menus {
 
     // Publications
 
-    void publication(Publication pub) {
-        if (reader.page == null) return;
-        JSONObject about = reader.page.optJSONObject("about");
-        String name = about == null || about.optString("pub").isEmpty() ? pub.host : about.optString("pub");
-        Panel.Builder sheet = sheet(name).item("news", "Open publication", pub.host, null, false, () -> app.link(pub.home));
-        if (pub.hosted) sheet.item("search", "Search its posts", () -> archiveSearch(pub))
-            .item("archive", "Archive", () -> app.link(pub.home + "archive"))
-            .item("info", "About", () -> app.link(pub.home + "about"))
-            .item("card", "Plans and subscribing", () -> app.link(pub.home + "subscribe"));
-        show(sheet.item("mail", "Email, plan and unsubscribe", "Opens Substack's settings", null, false, app::manageSubscriptions)
-            .item("copy", "Copy link", () -> copy(pub.home, "Link copied"))
-            .item("share", "Share", () -> shareUrl(pub.home)));
-    }
-
-    private void archiveSearch(Publication pub) {
-        Kit kit = reader.kit;
-        EditText field = reader.field("Words in a title or post", 120);
-        field.setSingleLine();
-        kit.box(field);
-        LinearLayout box = kit.column();
-        box.setPadding(kit.dp(20), kit.dp(4), kit.dp(20), kit.dp(8));
-        box.addView(field, -1, -2);
-        show(reader.readerDialog().kind(Panel.Kind.ASK).setTitle("Search " + pub.host)
-            .setMessage("This opens the archive in a separate session. The publication sees this search.").setView(box)
-            .setNegativeButton("Cancel", null).setPositiveButton("Search", (d, i) -> {
-                String url = pub.search(field.getText().toString());
-                if (url != null && reader.page != null) app.link(url);
-            }));
+    void publication(Publication pub, JSONObject about) {
+        reader.places.open(pub, about == null ? "" : about.optString("pub"), about == null ? "" : about.optString("logo"), null);
     }
 
     // Tabs
@@ -390,7 +363,7 @@ final class Menus {
         download(sheet, row);
         if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
             sheet.item("download", "Keep a text copy", "A file you choose where to put", null, false, this::offlineFile);
-        if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub));
+        if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub, row));
         show(sheet.item("globe", "Open original page", () -> app.site(null))
             .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report")));
     }

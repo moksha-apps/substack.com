@@ -364,7 +364,7 @@ final class Story {
         card.addView(note);
         card.addView(kit.button("See plans", Kit.Look.FILLED, () -> {
             Publication pub = reader.page == null ? null : Publication.from(reader.page.optString("source"));
-            if (pub != null && pub.hosted) app.link(pub.home + "subscribe"); else app.site(null);
+            if (pub != null && pub.hosted) app.outside(pub.home + "subscribe"); else app.site(null);
         }), -1, -2);
         card.addView(kit.button("I already pay, check again", Kit.Look.PLAIN, app::reload), -1, -2);
         LinearLayout holder = kit.column();
@@ -398,7 +398,7 @@ final class Story {
             JSONObject about = about();
             String name = about.optString("pub", pub.host);
             View more = kit.line(reader.cards.face(about.optString("logo"), name, 44, false), name, "More from this publication",
-                kit.chevron(), kit.p.ink, () -> app.link(pub.home));
+                kit.chevron(), kit.p.ink, () -> reader.publication(pub));
             LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
             under.topMargin = kit.dp(18);
             box.addView(more, under);

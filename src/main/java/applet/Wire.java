@@ -1,0 +1,75 @@
+package applet;
+
+import android.os.Handler;
+import android.os.Looper;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+
+/** Reads what a publication shows to everyone. It has no cookies, so it never sees an account. */
+final class Wire {
+    private static final int MOST = 3 * 1024 * 1024;
+    private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, job -> {
+        Thread thread = new Thread(job, "public-pages");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+
+    /** What came back. Gone means the address answered and has nothing there. */
+    record Reply(JSONObject data, boolean gone) { }
+
+    private Wire() { }
+
+    static void read(String url, Consumer<Reply> done) {
+        WORKERS.execute(() -> {
+            Reply reply = fetch(url, 2);
+            MAIN.post(() -> done.accept(reply));
+        });
+    }
+
+    private static Reply fetch(String address, int hops) {
+        HttpsURLConnection connection = null;
+        try {
+            URL url = new URL(address);
+            if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getPort() != -1
+                || !url.getPath().startsWith("/api/v1/")) return new Reply(null, false);
+            connection = (HttpsURLConnection) url.openConnection();
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(10000);
+            connection.setRequestProperty("Accept", "application/json");
+            int code = connection.getResponseCode();
+            // A publication that moved to its own address answers with the same path there.
+            if (code >= 301 && code <= 308 && hops > 0) {
+                String next = connection.getHeaderField("Location");
+                if (next == null) return new Reply(null, true);
+                URL moved = new URL(url, next);
+                if (!moved.getPath().equals(url.getPath())) return new Reply(null, true);
+                return fetch(moved.toString(), hops - 1);
+            }
+            if (code != 200) return new Reply(null, code == 404 || code == 410 || code >= 301 && code <= 308);
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (InputStream stream = connection.getInputStream()) {
+                byte[] buffer = new byte[16384];
+                for (int n; (n = stream.read(buffer)) != -1;) {
+                    if (bytes.size() + n > MOST) return new Reply(null, false);
+                    bytes.write(buffer, 0, n);
+                }
+            }
+            return new Reply(new JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8)), false);
+        } catch (IOException | org.json.JSONException | RuntimeException unavailable) {
+            return new Reply(null, false);
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+}

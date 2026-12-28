@@ -162,7 +162,7 @@ final class You {
             }
             String home = about.optString("home");
             if (!home.isEmpty()) actions.addView(kit.button(about.optBoolean("subscribed") ? "Subscribed" : "Subscribe", null,
-                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.link(home + "/subscribe"); }), wide(actions.getChildCount() == 0 ? 0 : 10));
+                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.outside(home + "/subscribe"); }), wide(actions.getChildCount() == 0 ? 0 : 10));
             else if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,
                 () -> app.verifiedVisit(null, "Choose Message on this profile")), wide(actions.getChildCount() == 0 ? 0 : 10));
         }

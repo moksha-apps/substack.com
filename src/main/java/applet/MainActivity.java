@@ -216,10 +216,11 @@ public final class MainActivity extends ComponentActivity {
             if (player != null && !player.compact) { stopMedia(); return; }
             if (reader.leaveFind()) return;
             if (!history.isEmpty()) {
-                String target = history.removeLast();
+                String target = history.removeLast(), left = path;
                 if (savedVisit != null) savedVisit = savedVisit.path().equals(path) ? savedVisit.leaving() : null;
                 reader.arrive(Stage.Move.POP, target, path);
                 display(target);
+                reader.places.comeBack(left);
             }
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
             else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
@@ -399,17 +400,41 @@ public final class MainActivity extends ComponentActivity {
             }
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
-        } else {
-            if (player != null) stopMedia();
-            outsideMedia = true;
-            pendingLinks++;
-            session.openLink("main", url, reader.outsideSheet())
-                .whenCompleteAsync((shown, error) -> {
-                    pendingLinks--;
-                    if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
-                        reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
-                }, main);
-        }
+        } else if (uri.getHost().endsWith(".substack.com") && !uri.getHost().equals("support.substack.com") && Publication.root(url) != null)
+            reader.places.open(Publication.root(url), "", "", null);
+        else if (uri.getPath() != null && uri.getPath().matches("/p/[a-zA-Z0-9_.-]+")) post(url, uri);
+        else outside(url);
+    }
+
+    /** A post's own address does not say which reader page holds it, so the publication is asked. */
+    private void post(String url, android.net.Uri uri) {
+        long ticket = generation;
+        boolean[] settled = {false};
+        java.util.function.Consumer<String> open = route -> {
+            if (settled[0]) return;
+            settled[0] = true;
+            if (!current(ticket)) return;
+            if (route == null) outside(url); else navigate(route);
+        };
+        handler.postDelayed(() -> open.accept(null), 2500);
+        Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), reply -> {
+            JSONObject post = reply.data();
+            open.accept(post == null || post.optLong("id") <= 0 || post.optLong("publication_id") <= 0 ? null : "/home/post/p-" + post.optLong("id"));
+        });
+    }
+
+    /** Opens a page in a session of its own, over the reader. */
+    void outside(String url) {
+        if (session == null || !url.startsWith("https://")) return;
+        if (player != null) stopMedia();
+        outsideMedia = true;
+        pendingLinks++;
+        session.openLink("main", url, reader.outsideSheet())
+            .whenCompleteAsync((shown, error) -> {
+                pendingLinks--;
+                if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
+                    reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
+            }, main);
     }
 
     static boolean isDetail(String route) {
@@ -456,7 +481,8 @@ public final class MainActivity extends ComponentActivity {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
-        } else if (!target.startsWith("/search/")) history.clear();
+        } else if (!target.startsWith("/search/")) { history.clear(); reader.places.clear(); }
+        reader.places.leave(target);
         reader.arrive(direction(target), target, path);
         display(target);
     }

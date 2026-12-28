@@ -49,6 +49,7 @@ final class Reader {
     final Story story;
     final Talk talk;
     final Menus menus;
+    final Places places = new Places(this);
     final You you;
     final int slot;
     Kit kit;
@@ -742,6 +743,7 @@ final class Reader {
     void wipe() {
         clear();
         Panel.closeAll();
+        places.clear();
         Snack.clear(app);
         stage.wipe();
     }
@@ -1237,7 +1239,8 @@ final class Reader {
     void chatMenu(JSONObject row) { menus.chat(row); }
     void shareRow(JSONObject row) { menus.share(row); }
     void restack(JSONObject row, String key, boolean on) { menus.restack(row, key, on); }
-    void publication(Publication pub) { menus.publication(pub); }
+    /** The publication of the page on screen. */
+    void publication(Publication pub) { menus.publication(pub, page == null ? null : page.optJSONObject("about")); }
     void create() { menus.create(); }
     void inboxOptions() { menus.inbox(); }
     void chooseFeed() { menus.feed(); }

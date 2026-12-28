@@ -53,6 +53,7 @@ final class Cards {
     }
 
     private String heading(JSONObject row, int index) {
+        if (index < 0) return "";
         JSONObject before = index > 0 ? reader.visibleRows.optJSONObject(index - 1) : null;
         if (reader.destination.equals("/inbox/history") || reader.destination.equals("/inbox/podcasts/history")) {
             String day = day(row);
@@ -159,9 +160,20 @@ final class Cards {
             at.bottomMargin = kit.dp(8);
             words.addView(poll, at);
         }
-        words.addView(actions(row, true));
+        words.addView(row.optBoolean("elsewhere") ? totals(row) : actions(row, true));
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         press(line, row);
+        return line;
+    }
+
+    /** Counts without buttons, for a note that Substack's own page is not showing. */
+    private View totals(JSONObject row) {
+        Kit kit = reader.kit;
+        String likes = amount(row.optInt("likes")), replies = amount(row.optInt("comments")), restacks = amount(row.optInt("restacks"));
+        TextView line = kit.text(reader.hideCounts() ? "" : join(likes.isEmpty() ? "" : likes + (likes.equals("1") ? " like" : " likes"),
+            replies.isEmpty() ? "" : replies + (replies.equals("1") ? " reply" : " replies"),
+            restacks.isEmpty() ? "" : restacks + (restacks.equals("1") ? " restack" : " restacks")), 13, 400, kit.p.muted);
+        line.setPadding(0, 0, kit.dp(12), kit.dp(12));
         return line;
     }
 
@@ -385,7 +397,7 @@ final class Cards {
         boolean person = "profile".equals(kind);
         Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
         View end = row.optBoolean("follow") ? followButton(row)
-            : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.link(pub.home + "subscribe"))
+            : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
         View line = kit.line(face(row.optString("avatar", row.optString("src", row.optString("logo"))), title, 46, person),
@@ -403,6 +415,8 @@ final class Cards {
         String target = row.optString("target");
         if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
         else if (MainActivity.isPodcastList(target)) app.navigate(target);
+        else if (Publication.root(target) != null)
+            reader.places.open(Publication.root(target), row.optString("title"), row.optString("logo", row.optString("src")), null);
         else app.link(target);
     }
 
@@ -410,7 +424,11 @@ final class Cards {
         String[] parts = row.optString("text").split("\\n+", 2);
         Kit kit = reader.kit;
         return kit.line(face(row.optString("logo", row.optString("src")), parts[0], 46, false), parts[0], parts.length > 1 ? parts[1] : "",
-            kit.icon("dots", "Options for " + parts[0], kit.p.muted, () -> reader.rowMenu(row)), kit.p.ink, () -> app.link(row.optString("target")));
+            kit.icon("dots", "Options for " + parts[0], kit.p.muted, () -> reader.rowMenu(row)), kit.p.ink, () -> {
+                Publication pub = Publication.root(row.optString("target"));
+                if (pub == null) app.link(row.optString("target"));
+                else reader.places.open(pub, parts[0], row.optString("logo", row.optString("src")), null);
+            });
     }
 
     private View chat(JSONObject row) {

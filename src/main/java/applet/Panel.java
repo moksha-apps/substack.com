@@ -71,7 +71,7 @@ final class Panel {
         private final List<View> lines = new ArrayList<>();
         private final String[] labels = new String[3];
         private final Action[] actions = new Action[3];
-        private boolean danger, many;
+        private boolean danger, many, fades;
         private CharSequence[] choices;
         private Action pick;
         private Runnable dismissed, cancelled;
@@ -87,6 +87,8 @@ final class Panel {
         Builder header(View value) { header = value; return this; }
         /** A page in its own color, up to the edges of the screen. */
         Builder paper(int color) { tint = color; return this; }
+        /** A page that was here before returns in place instead of sliding in. */
+        Builder fades(boolean value) { fades = value; return this; }
         Builder danger() { danger = true; return this; }
         Builder setPositiveButton(String label, Action action) { return button(0, label, action); }
         Builder setNegativeButton(String label, Action action) { return button(1, label, action); }
@@ -329,10 +331,11 @@ final class Panel {
                 spring.to(0, 0, null);
             }
             case PAGE -> {
-                body.setTranslationX(kit.dp(56));
-                Motion.run(kit.context, Motion.PAGE, false, t -> {
+                int from = spec.fades ? 0 : kit.dp(56);
+                body.setTranslationX(from);
+                Motion.run(kit.context, spec.fades ? Motion.STATE : Motion.PAGE, false, t -> {
                     if (leaving) return;
-                    body.setTranslationX((float) (kit.dp(56) * (1 - t)));
+                    body.setTranslationX((float) (from * (1 - t)));
                     body.setAlpha((float) Math.min(1, t * 1.6));
                     recede((float) t);
                 }, null);
