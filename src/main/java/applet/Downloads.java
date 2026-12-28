@@ -27,6 +27,8 @@ final class Downloads {
     /** One download, waiting or running. */
     static final class Job {
         final String id;
+        /** Marks the temporary file and the entry of this download, so it never touches those of another one. */
+        final String key = java.util.UUID.randomUUID().toString();
         /** What was asked for, until Substack's current record of the episode takes its place. */
         JSONObject row;
         private volatile String sound;
@@ -35,6 +37,9 @@ final class Downloads {
         private volatile HttpsURLConnection connection;
         Job(String id, JSONObject row) { this.id = id; this.row = row; }
     }
+
+    /** Temporary files that a download in this process still writes. */
+    private static final java.util.Set<String> WRITING = new java.util.HashSet<>();
 
     final String owner;
     private final Reader reader;
@@ -56,15 +61,17 @@ final class Downloads {
         folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
         worker.execute(() -> {
             LinkedHashMap<String, JSONObject> found = new LinkedHashMap<>();
-            for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
-                if (file(entry.getKey()).isFile()) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
-            } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
-            File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
-            if (parts != null) for (File part : parts) part.delete();
-            // A file that arrived while the applet closed was never listed, so nothing could play or remove it.
-            File[] whole = folder.listFiles((at, name) -> name.endsWith(".audio"));
-            if (whole != null) for (File one : whole)
-                if (!index.contains(one.getName().replaceFirst("[.]audio$", ""))) one.delete();
+            synchronized (Downloads.class) {
+                for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
+                    if (file(entry.getKey()).isFile()) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
+                } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
+                File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
+                if (parts != null) for (File part : parts) if (!WRITING.contains(part.getPath())) part.delete();
+                // A file that arrived while the applet closed was never listed, so nothing could play or remove it.
+                File[] whole = folder.listFiles((at, name) -> name.endsWith(".audio"));
+                if (whole != null) for (File one : whole)
+                    if (!index.contains(one.getName().replaceFirst("[.]audio$", ""))) one.delete();
+            }
             handler.post(() -> {
                 if (closed) return;
                 kept.putAll(found);
@@ -135,11 +142,13 @@ final class Downloads {
     }
 
     void remove(List<JSONObject> rows) {
-        for (JSONObject row : rows) {
-            String id = id(row);
-            kept.remove(id);
-            index.edit().remove(id).apply();
-            file(id).delete();
+        synchronized (Downloads.class) {
+            for (JSONObject row : rows) {
+                String id = id(row);
+                kept.remove(id);
+                index.edit().remove(id).apply();
+                file(id).delete();
+            }
         }
         reader.downloaded();
         changed();
@@ -183,12 +192,10 @@ final class Downloads {
     }
 
     private void finish(Job job, String problem) {
-        running = null;
+        if (running == job) running = null;
         if (jobs.get(job.id) == job) jobs.remove(job.id);
-        if (job.stopped || closed) {
-            if (index.contains(job.id)) index.edit().remove(job.id).apply();
-            file(job.id).delete();
-        } else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
+        if (job.stopped || closed) discard(job);
+        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
         else {
             kept.put(job.id, job.row);
             reader.notice("Downloaded", "View", reader::downloads);
@@ -198,10 +205,26 @@ final class Downloads {
         changed();
     }
 
-    /** Lists a file that arrived, under the lock a removal takes. One that can't be listed is not kept, as nothing could play or remove it. */
-    private boolean list(Job job) {
+    /** Takes back what a stopped download listed. The same episode from another download stays. */
+    private void discard(Job job) {
+        synchronized (Downloads.class) {
+            JSONObject listed = find(reader.app, owner, job.id);
+            if (listed == null || !job.key.equals(listed.optString("job"))) return;
+            index.edit().remove(job.id).apply();
+            file(job.id).delete();
+        }
+    }
+
+    /**
+     * Puts the file that arrived in its place and lists it, under the lock a removal takes. One that can't be listed
+     * is not kept, as nothing could play or remove it. An episode that another download listed first is used as it is.
+     */
+    private boolean list(File part, Job job) {
+        JSONObject listed = find(reader.app, owner, job.id);
+        if (listed != null) { job.row = listed; return true; }
+        if (!part.renameTo(file(job.id))) return false;
         try {
-            job.row = new JSONObject(job.row.toString()).put("bytes", job.received);
+            job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key);
             if (index.edit().putString(job.id, job.row.toString()).commit()) return true;
         } catch (JSONException impossible) { /* Treated as unlisted. */ }
         index.edit().remove(job.id).apply();
@@ -211,11 +234,12 @@ final class Downloads {
 
     /** Returns what went wrong in words, or nothing when the whole file arrived. */
     private String fetch(Job job) {
-        File part = new File(folder, job.id + ".part");
+        File part = new File(folder, job.id + "-" + job.key + ".part");
         try {
             synchronized (Downloads.class) {
                 if (job.stopped) return "";
                 if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
+                WRITING.add(part.getPath());
             }
             URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.sound + "/src");
             for (int hop = 0; ; hop++) {
@@ -245,14 +269,17 @@ final class Downloads {
                 } finally { connection.disconnect(); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
-                    return part.renameTo(file(job.id)) && list(job) ? "" : "This phone couldn't keep the episode";
+                    return list(part, job) ? "" : "This phone couldn't keep the episode";
                 }
             }
         } catch (IOException | RuntimeException failure) {
             return job.stopped ? "" : "The download didn't finish";
         } finally {
             job.connection = null;
-            part.delete();
+            synchronized (Downloads.class) {
+                part.delete();
+                WRITING.remove(part.getPath());
+            }
         }
     }
 
