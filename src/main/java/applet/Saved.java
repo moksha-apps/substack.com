@@ -365,7 +365,7 @@ final class Saved {
                 words.addView(note, at);
             }
             line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!view.selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(44), kit.dp(44));
+            if (!view.selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(48), kit.dp(48));
             line.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             kit.tap(line, () -> {
                 if (!view.selecting) { visit(item, view.tag); return; }
@@ -396,6 +396,14 @@ final class Saved {
     }
 
     private void visit(Library.Item item, String from) {
+        // Without an account Substack can't answer for this post, so what is on the phone opens instead.
+        if (app.owner() == null) {
+            if (shelf.copies.has(item.link)) {
+                Panel.closeAll();
+                app.readKept(android.net.Uri.parse(item.link).getPath());
+            } else copy(item, false);
+            return;
+        }
         app.savedVisit = new MainActivity.SavedVisit(shelf.owner, android.net.Uri.parse(item.link).getPath(), from, false);
         Panel.closeAll();
         app.link(item.link);
@@ -440,7 +448,7 @@ final class Saved {
         open("Saved copy", page -> {
             Kit kit = kit();
             fill(page.top, kit.header("Saved copy", () -> page.panel.cancel(),
-                gone ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
+                gone || app.owner() == null ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
             LinearLayout box = kit.column();
             box.addView(kit.banner("info", gone ? "The original is gone from substack.com. This is the text you saved." : "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
             TextView title = kit.text(headline(item), 24, 700, kit.p.heading);

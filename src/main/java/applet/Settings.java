@@ -224,9 +224,9 @@ final class Settings {
     private void storage() {
         LinearLayout box = kit.column();
         Runnable[] draw = new Runnable[1];
-        draw[0] = () -> {
+        draw[0] = () -> app.savedBytes(saved -> {
             box.removeAllViews();
-            long episodes = app.shelf == null ? 0 : app.shelf.downloads.bytes(), saved = app.savedBytes(), pictures = reader.artwork.cachedBytes();
+            long episodes = app.shelf == null ? 0 : app.shelf.downloads.bytes(), pictures = reader.artwork.cachedBytes();
             TextView total = kit.title(size(episodes + saved + pictures));
             total.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), 0);
             box.addView(total);
@@ -238,7 +238,7 @@ final class Settings {
             View temporary = kit.line((String) null, "Temporary files", "Pictures loaded while you read", kit.count(size(pictures)), () -> clear(pictures, draw[0]));
             Kit.enable(temporary, pictures > 0);
             box.addView(temporary);
-        };
+        });
         draw[0].run();
         page("Storage", box);
     }

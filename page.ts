@@ -1258,6 +1258,23 @@ startAgent(definePageModule({
         return {status: 'unknown'};
       return {status: 'unrecognized'};
     },
+    // Says that nobody is signed in only when the page shows it. No answer about an account is not that.
+    accountState(_args: Record<string, never>, doc: Document) {
+      if (doc.location.origin !== 'https://substack.com' || doc.readyState !== 'complete') return 'unknown';
+      if (/^\/(?:sign-in|account)(?:\/|$)/.test(doc.location.pathname) || owner(doc)) return 'unknown';
+      if (doc.querySelector('a[href="/activity"],a[href="/chat"],a[href^="/@"][aria-label="Profile"],[contenteditable="true"]')) return 'unknown';
+      try {
+        const text = doc.querySelector('script#preloads-json[type="application/json"]')?.textContent;
+        let data = text ? JSON.parse(text) : undefined;
+        if (typeof data === 'string') data = JSON.parse(data);
+        if (data?.user?.id || data?.user_id || data?.currentUser?.id) return 'unknown';
+      } catch { return 'unknown'; }
+      const offered = [...doc.querySelectorAll<HTMLElement>('a[href],button')].some(item =>
+        item.getClientRects().length > 0 && !item.closest('article,[role="article"],iframe') &&
+        /^(?:sign in|log in)$/i.test(item.textContent?.trim() ?? '') &&
+        (!(item instanceof HTMLAnchorElement) || item.origin === 'https://substack.com' && item.pathname === '/sign-in'));
+      return offered ? 'signedOut' : 'unknown';
+    },
     revealSetting(args: {title: string}, doc: Document) {
       if (doc.location.pathname !== '/settings' || !owner(doc)) return false;
       const section = settingsSections(doc).get(args.title);

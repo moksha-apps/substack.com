@@ -21,7 +21,8 @@ final class Shelf {
     private final Saved pages;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     Library book;
-    private boolean closed;
+    private boolean closed, damaged;
+    private final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
     final Downloads downloads;
     final Copies copies;
     private int write;
@@ -36,7 +37,7 @@ final class Shelf {
         this.worker = worker;
         pages = new Saved(this);
         downloads = app.downloads(owner);
-        copies = new Copies(app.getNoBackupFilesDir(), owner, worker, handler);
+        copies = new Copies(app.getNoBackupFilesDir(), owner, worker);
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "shelf-" + owner));
         worker.execute(() -> {
             try {
@@ -51,18 +52,38 @@ final class Shelf {
                     if (closed) return;
                     book = result;
                     copies.tidy(book.items.keySet());
+                    answer(true);
+                    if (closed) return;
                     app.libraryReady(this, owner, result.checkAtLaunch);
                 });
             } catch (IOException | SecurityException invalid) {
-                handler.post(() -> { if (!closed) reader.notice("Saved posts didn't open. The file was left as it is."); });
+                handler.post(() -> {
+                    if (closed) return;
+                    damaged = true;
+                    reader.notice("Saved posts didn't open. The file was left as it is.");
+                    answer(false);
+                });
             }
         });
+    }
+
+    /** Runs once it is known which posts are saved. False when the list can't be read. */
+    void whenOpen(java.util.function.Consumer<Boolean> then) {
+        if (closed) return;
+        if (book != null || damaged) then.accept(book != null); else waiting.add(then);
+    }
+
+    private void answer(boolean opened) {
+        List<java.util.function.Consumer<Boolean>> all = new ArrayList<>(waiting);
+        waiting.clear();
+        for (var one : all) one.accept(opened);
     }
 
     void close() {
         if (copying && !closed) persist();
         closed = true;
         handler.removeCallbacksAndMessages(null);
+        waiting.clear();
         pages.close();
         downloads.watcher = null;
         book = null;
@@ -71,13 +92,16 @@ final class Shelf {
     boolean loaded() { return book != null; }
 
     boolean ready() {
-        if (!closed && book == null) reader.notice("Saved posts are still opening. Try again in a moment.");
+        if (!closed && book == null) reader.notice(damaged ? "Saved posts can't be read. The file was left as it is." : "Saved posts are still opening. Try again in a moment.");
         return !closed && book != null;
     }
 
     boolean opened() { return !closed && book != null; }
 
-    private void persist() {
+    private void persist() { persist(null); }
+
+    /** Runs what follows on the main thread, only after the list is safely on the phone. */
+    private void persist(Runnable then) {
         int ticket = ++write;
         Library snapshot = book.snapshot();
         worker.execute(() -> {
@@ -87,6 +111,10 @@ final class Shelf {
                 BufferedOutputStream buffer = new BufferedOutputStream(out);
                 snapshot.write(buffer, true, true);
                 file.finishWrite(out);
+                // Finishing reports nothing, so the file is looked at before anything depends on it.
+                File base = file.getBaseFile();
+                if (then != null && base.isFile() && !new File(base.getPath() + ".new").exists() && !new File(base.getPath() + ".bak").exists())
+                    app.main.execute(then);
             } catch (IOException failure) {
                 if (out != null) file.failWrite(out);
                 handler.post(() -> {
@@ -97,9 +125,11 @@ final class Shelf {
     }
 
     /** Writes the library and brings every open page and bookmark up to date. */
-    void changed() {
+    void changed() { changed(null); }
+
+    private void changed(Runnable then) {
         if (!ready()) return;
-        persist();
+        persist(then);
         reader.cards.savesChanged();
         reader.bars.draw();
         pages.redraw();
@@ -152,14 +182,21 @@ final class Shelf {
             if (item != null) gone.add(item);
         }
         if (gone.isEmpty()) return;
-        changed();
+        List<String> left = new ArrayList<>();
+        for (Library.Item item : gone) left.add(item.link);
+        boolean[] back = {false};
+        changed(() -> { if (!back[0]) copies.removeAfter(left, Snack.time(app, true) + 1000L); });
         reader.notice(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", () -> {
-            if (!ready()) return;
+            // Another page may have opened its own shelf for this account since.
+            Shelf now = app.shelf;
+            if (now == null || !now.owner.equals(owner) || !now.ready()) return;
+            back[0] = true;
             for (Library.Item item : gone) {
-                item.tags.retainAll(book.categories);
-                book.save(item, "");
+                item.tags.retainAll(now.book.categories);
+                now.book.save(item, "");
             }
-            changed();
+            now.copies.restored(left);
+            now.changed();
         });
     }
 
@@ -189,8 +226,10 @@ final class Shelf {
         book.colors.clear();
         book.checkAtLaunch = false;
         book.importTag = book.defaultTag = "";
-        changed();
-        reader.notice("Everything saved on this phone was deleted");
+        changed(() -> {
+            copies.clear();
+            if (app.shelf != null && app.shelf.owner.equals(owner)) reader.notice("Everything saved on this phone was deleted");
+        });
     }
 
     // Up next

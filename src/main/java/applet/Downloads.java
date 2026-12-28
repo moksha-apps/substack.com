@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -41,20 +42,35 @@ final class Downloads {
     private final LinkedHashMap<String, JSONObject> kept = new LinkedHashMap<>();
     private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
     private Thread running;
-    private boolean closed;
+    private boolean closed, loaded;
     /** Redraws whatever shows the list. */
     Runnable watcher;
 
-    Downloads(Reader reader, String owner) {
+    /** The index and its files are compared on a worker. Until then nothing counts as downloaded. */
+    Downloads(Reader reader, String owner, Executor worker) {
         this.reader = reader;
         this.owner = owner;
         index = reader.app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE);
         folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
-        for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
-            if (file(entry.getKey()).isFile()) kept.put(entry.getKey(), new JSONObject((String) entry.getValue()));
-        } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
-        File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
-        if (parts != null) for (File part : parts) part.delete();
+        worker.execute(() -> {
+            LinkedHashMap<String, JSONObject> found = new LinkedHashMap<>();
+            for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
+                if (file(entry.getKey()).isFile()) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
+            } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
+            File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
+            if (parts != null) for (File part : parts) part.delete();
+            // A file that arrived while the applet closed was never listed, so nothing could play or remove it.
+            File[] whole = folder.listFiles((at, name) -> name.endsWith(".audio"));
+            if (whole != null) for (File one : whole)
+                if (!index.contains(one.getName().replaceFirst("[.]audio$", ""))) one.delete();
+            handler.post(() -> {
+                if (closed) return;
+                kept.putAll(found);
+                loaded = true;
+                if (!found.isEmpty()) reader.downloaded();
+                changed();
+            });
+        });
     }
 
     static String id(JSONObject row) {
@@ -80,7 +96,8 @@ final class Downloads {
 
     void start(JSONObject row, boolean quietly) {
         String id = id(row);
-        if (closed || has(row) || busy(row) || !offered(row)) return;
+        if (closed || !loaded || has(row) || busy(row) || !offered(row)) return;
+        if (!loaded) { if (!quietly) reader.notice("Downloads are still opening. Try again in a moment."); return; }
         if (reader.app.offline()) { if (!quietly) reader.notice("You're offline. Download this when you're connected."); return; }
         JSONObject copy = new JSONObject();
         try {
@@ -159,7 +176,10 @@ final class Downloads {
     private String fetch(Job job) {
         File part = new File(folder, job.id + ".part");
         try {
-            if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
+            synchronized (Downloads.class) {
+                if (job.stopped) return "";
+                if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
+            }
             URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.row.optString("sound") + "/src");
             for (int hop = 0; ; hop++) {
                 HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
@@ -186,7 +206,10 @@ final class Downloads {
                     if (job.stopped) return "";
                     if (length > 0 && job.received != length) return "The download stopped early";
                 } finally { connection.disconnect(); }
-                return part.renameTo(file(job.id)) ? "" : "This phone couldn't keep the episode";
+                synchronized (Downloads.class) {
+                    if (job.stopped) return "";
+                    return part.renameTo(file(job.id)) ? "" : "This phone couldn't keep the episode";
+                }
             }
         } catch (IOException | RuntimeException failure) {
             return job.stopped ? "" : "The download didn't finish";

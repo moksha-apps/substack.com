@@ -337,6 +337,9 @@ final class Bars {
         if (!route.equals(reader.destination)) app.navigate(route); else reader.toTop();
     }
 
+    /** The dot belongs to the account that was open. */
+    void forget() { if (badges[4] != null) badges[4].setVisibility(View.GONE); }
+
     private void footer() {
         Kit kit = reader.kit;
         boolean show = !reader.article && (reader.page != null || reader.confirmed || app.owner() != null);

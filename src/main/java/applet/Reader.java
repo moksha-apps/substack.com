@@ -250,22 +250,35 @@ final class Reader {
     }
 
     void verifyOwner(String owner) {
-        if (anchorOwner != null && !anchorOwner.equals(owner)) {
-            localQuery = "";
-            newest = false;
-            category = "All";
-            recent.clear();
-            previous.clear();
-            anchors.clear();
-            kept.clear();
-            origins.clear();
-            position = offset = articlePosition = articleOffset = 0;
-            listPath = "";
-            myFace = myName = myPath = "";
-            artwork.clear();
-        }
+        if (anchorOwner != null && !anchorOwner.equals(owner)) forget();
         if (!owner.equals(anchorOwner)) loadMarks(owner);
         anchorOwner = owner;
+    }
+
+    /** Drops everything remembered about the account that was open. What it saved on the phone is not touched. */
+    void forget() {
+        saveProgress();
+        anchorOwner = null;
+        markStore = null;
+        readHere = archived = hidden = null;
+        episodeProgress = null;
+        progressChanged = false;
+        localQuery = "";
+        newest = false;
+        category = "All";
+        recent.clear();
+        previous.clear();
+        anchors.clear();
+        kept.clear();
+        origins.clear();
+        expected = null;
+        card = null;
+        position = offset = articlePosition = articleOffset = 0;
+        listPath = gone = asked = unreadable = "";
+        myFace = myName = myPath = "";
+        bars.forget();
+        artwork.clear();
+        artwork.from(null);
     }
 
     // Marks that live on the phone
@@ -714,6 +727,7 @@ final class Reader {
 
     void arrive(Stage.Move move, String target, String leaving) {
         Rect from = null;
+        unreadable = "";
         if (move == Stage.Move.PUSH && card != null) {
             origins.remove(target);
             origins.put(target, card);
@@ -774,6 +788,8 @@ final class Reader {
     /** Takes everything private off the screen at once. */
     void wipe() {
         clear();
+        // The next page may belong to someone else, so its placeholder may not name this one.
+        expected = null;
         Panel.closeAll();
         places.clear();
         Snack.clear(app);
@@ -787,6 +803,8 @@ final class Reader {
 
     /** The address Substack says holds nothing, and the last one asked about. */
     private String gone = "", asked = "";
+    /** The saved copy that could not be read, so it is not tried again on its own. */
+    private String unreadable = "";
 
     private JSONObject copied() { return page != null && page.has("copied") ? page : null; }
 
@@ -794,14 +812,19 @@ final class Reader {
     boolean openCopy() {
         Shelf shelf = app.shelf;
         String link = currentLink();
-        if (shelf == null || !shelf.copies.has(link) || shelf.opened() && !shelf.has(link)) return false;
+        if (shelf == null || link.equals(unreadable) || !shelf.copies.has(link) || shelf.opened() && !shelf.has(link)) return false;
         message(LOADING, false);
-        shelf.copies.read(link, copy -> {
+        // A copy whose post was taken out of Saved may still be on its way out. The list decides.
+        shelf.whenOpen(opened -> {
             if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
-            if (copy == null) { message("The copy on this phone can't be read", true); return; }
-            artwork.clear();
-            artwork.from(shelf.copies.pictures(link));
-            show(copy);
+            if (!opened || !shelf.has(link)) { unreadable = link; message("The copy on this phone can't be read", true); return; }
+            shelf.copies.read(link, copy -> {
+                if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
+                if (copy == null) { unreadable = link; message("The copy on this phone can't be read", true); return; }
+                artwork.clear();
+                artwork.from(shelf.copies.pictures(link));
+                show(copy);
+            });
         });
         return true;
     }
@@ -952,18 +975,38 @@ final class Reader {
             "Back to account " + from, from == 0 ? null : () -> app.switchAccount(from)));
     }
 
-    void signedOut(boolean erased) {
+    enum Left { KEPT, REMOVING, REMOVED, PARTLY }
+
+    /** Substack said nobody is signed in. Tells what became of the files here, and never more than was checked. */
+    void signedOut(Left left, Runnable again) {
         clear();
         destination("/");
         lastMessage = "Signed out";
         bars.draw();
         boolean kept = app.shelf != null;
         int from = app.cameFrom();
-        stage.show(kit.scroll(kit.empty(false, "Signed out", erased ? "Saved posts, drafts and downloads were removed from this phone."
-            : kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.",
-            kit.button("Sign in", Kit.Look.FILLED, () -> app.site("/sign-in")),
+        String words = switch (left) {
+            case KEPT -> kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.";
+            case REMOVING -> "Removing saved posts, drafts and downloads…";
+            case REMOVED -> "Saved posts, drafts and downloads were removed from this phone.";
+            case PARTLY -> "Some saved posts, drafts or downloads couldn't be removed from this phone. The applet tries again when it next opens.";
+        };
+        stage.show(kit.scroll(kit.empty(left == Left.PARTLY, "Signed out", words,
+            left == Left.PARTLY ? kit.button("Try again", "refresh", Kit.Look.FILLED, false, again) : null,
+            left == Left.REMOVING ? null : kit.button("Sign in", left == Left.PARTLY ? Kit.Look.OUTLINED : Kit.Look.FILLED, () -> app.site("/sign-in")),
             kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null) app.shelf.browse(); }) : null,
-            from == 0 ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
+            from == 0 || left == Left.REMOVING ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
+    }
+
+    /** Neither an account nor a signed-out page was seen after the person went to sign out. */
+    void unsure(boolean erase) {
+        clear();
+        lastMessage = "Unsure";
+        bars.draw();
+        stage.show(kit.scroll(kit.empty(true, "Can't tell if you signed out",
+            erase ? "Substack didn't say. Nothing was removed from this phone." : "Substack didn't say. Your saved posts and drafts are still on this phone.",
+            kit.button("Try again", "refresh", Kit.Look.FILLED, false, app::reload),
+            kit.button("Open Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site("/")))));
     }
 
     /** How each part of the site read the last time it was opened here. */
@@ -1094,11 +1137,14 @@ final class Reader {
 
     /** New content for the page already on screen. */
     private void update(String path, JSONObject data, JSONArray rows) {
-        String first = rows.optJSONObject(0).optString("target"), shown = rows().optJSONObject(0).optString("target");
-        if (Topics.feed(path) && (scrolling || list.canScrollVertically(-1)) && !first.equals(shown)) {
-            pendingHome = data;
-            offerNew(rows, shown);
-            return;
+        // An empty tab has no first row to compare. It takes the new content as it is.
+        if (Topics.feed(path) && (scrolling || list.canScrollVertically(-1)) && rows.length() > 0 && rows().length() > 0) {
+            String shown = rows().optJSONObject(0).optString("target");
+            if (!rows.optJSONObject(0).optString("target").equals(shown)) {
+                pendingHome = data;
+                offerNew(rows, shown);
+                return;
+            }
         }
         pendingHome = null;
         hidePill();
@@ -1411,7 +1457,11 @@ final class Reader {
         String link = currentLink();
         if (!shelf.has(link) && !shelf.hold(item())) return;
         notice("Keeping this post…");
-        shelf.copies.keep(link, post, kept -> notice(kept ? "Kept on this phone" : "Your phone is full, so that wasn't kept."));
+        shelf.copies.keep(link, post, kept -> {
+            // The person may have moved on, or left the account, before the pictures arrived.
+            if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(shelf.owner)) return;
+            notice(kept ? "Kept on this phone" : "Your phone is full, so that wasn't kept.");
+        });
     }
     void alerts() { you.alerts(); }
 

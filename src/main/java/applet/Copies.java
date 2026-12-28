@@ -1,11 +1,15 @@
 package applet;
 
 import android.os.Handler;
+import android.os.Looper;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -13,21 +17,34 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Whole posts one account chose to keep on this phone, with their pictures. Only posts open to everyone. */
+/**
+ * Whole posts one account chose to keep on this phone, with their pictures. Only posts open to everyone, and only
+ * what anybody could read there. A post being written belongs to the process, so leaving the page doesn't stop it.
+ */
 final class Copies {
     private static final int PICTURES = 40;
+    private static final String WORDS = "post", OLD_WORDS = "page";
+    private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied"},
+        ABOUT = {"headline", "text", "deck", "author", "by", "avatar", "face", "pub", "home", "logo", "cover", "date", "minutes", "seconds"},
+        ROW = {"kind", "text", "rich", "anchors", "src", "alt", "ratio", "author", "avatar", "when", "stamp"};
+
+    /** One post being written. Every change to its files happens under the class lock. */
+    private static final class Job { boolean cancelled; }
+    private static final Map<String, Job> JOBS = new HashMap<>();
+    /** Copies of posts just taken out of Saved. They go when Undo is no longer offered. */
+    private static final Map<String, Object> LEAVING = new HashMap<>();
+    private static int writes;
+
     private final File folder;
     private final Executor worker;
-    private final Handler handler;
-    private final Set<String> writing = new LinkedHashSet<>();
-    /** When an account's files were last erased. A copy begun before that is never put in place. */
-    static volatile long erased = System.nanoTime();
+    private final Handler handler = new Handler(Looper.getMainLooper());
 
-    Copies(File home, String owner, Executor worker, Handler handler) {
-        folder = new File(home, "copies-" + owner);
+    Copies(File home, String owner, Executor worker) {
+        folder = folder(home, owner);
         this.worker = worker;
-        this.handler = handler;
     }
+
+    private static File folder(File home, String owner) { return new File(home, "copies-" + owner); }
 
     static boolean allowed(JSONObject page) {
         return page != null && !page.optString("offlineText").isBlank() && !page.optBoolean("truncated");
@@ -46,63 +63,107 @@ final class Copies {
 
     boolean has(String link) {
         File place = place(link);
-        return place != null && new File(place, "page").isFile();
+        return place != null && new File(place, WORDS).isFile();
     }
 
-    boolean busy(String link) { return writing.contains(link); }
+    boolean busy(String link) {
+        File place = place(link);
+        synchronized (Copies.class) { return place != null && JOBS.containsKey(place.getPath()); }
+    }
+
+    // What a copy may hold
+
+    private static JSONObject only(JSONObject from, String[] names) throws JSONException {
+        JSONObject out = new JSONObject();
+        for (String name : names) if (from.has(name)) out.put(name, from.get(name));
+        return out;
+    }
+
+    /** The article itself. Who was signed in, what they liked and what others answered stay out. */
+    private static JSONObject open(JSONObject page) throws JSONException {
+        JSONArray rows = page.getJSONArray("rows"), own = new JSONArray();
+        // Comments follow the actions. They belong to other people and stay on Substack.
+        for (int i = 0; i < rows.length() && !rows.getJSONObject(i).optString("kind").equals("actions"); i++)
+            own.put(only(rows.getJSONObject(i), ROW));
+        JSONObject about = page.optJSONObject("about"), out = only(page, PAGE).put("rows", own);
+        if (about != null) out.put("about", only(about, ABOUT));
+        return out;
+    }
 
     /** Writes the post with the pictures it shows. A copy without some pictures still counts. */
     void keep(String link, JSONObject page, Consumer<Boolean> done) {
         File place = place(link);
-        if (place == null || !allowed(page) || !writing.add(link)) return;
-        String words;
+        if (place == null || !allowed(page)) return;
+        Job job = new Job();
+        synchronized (Copies.class) { if (JOBS.putIfAbsent(place.getPath(), job) != null) return; }
+        File part;
+        synchronized (Copies.class) { part = new File(place.getPath() + "-" + ++writes + ".part"); }
+        byte[] words;
         Set<String> pictures = new LinkedHashSet<>();
         try {
-            JSONObject about = page.optJSONObject("about");
+            JSONObject post = open(page), about = post.optJSONObject("about");
             if (about != null) for (String name : new String[]{"cover", "logo", "face", "avatar"}) pictures.add(about.optString(name));
-            // Comments follow the actions. They belong to other people and stay on Substack.
-            JSONArray rows = page.getJSONArray("rows"), own = new JSONArray();
-            for (int i = 0; i < rows.length() && !rows.getJSONObject(i).optString("kind").equals("actions"); i++) {
-                own.put(rows.getJSONObject(i));
-                if (pictures.size() < PICTURES) for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
-            }
-            words = new JSONObject(page.toString()).put("rows", own).put("more", false).put("copied", System.currentTimeMillis()).toString();
+            JSONArray rows = post.getJSONArray("rows");
+            for (int i = 0; i < rows.length() && pictures.size() < PICTURES; i++)
+                for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
+            words = post.put("copied", System.currentTimeMillis()).toString().getBytes(StandardCharsets.UTF_8);
             pictures.remove("");
-        } catch (JSONException damaged) { writing.remove(link); done.accept(false); return; }
-        long started = System.nanoTime();
+        } catch (JSONException damaged) { finish(place, job); done.accept(false); return; }
         // Pictures come over the network, so they never hold up the line that writes saved posts.
         Thread thread = new Thread(() -> {
-            boolean ready = false;
-            File part = new File(folder, place.getName() + ".part");
+            boolean kept = false;
             try {
-                delete(part);
-                if (!part.mkdirs()) throw new IOException("No room");
+                synchronized (Copies.class) {
+                    if (job.cancelled) return;
+                    delete(part);
+                    if (!part.mkdirs()) throw new IOException("No room");
+                }
                 for (String src : pictures) {
+                    synchronized (Copies.class) { if (job.cancelled) return; }
                     byte[] image = Artwork.bytes(src);
                     if (image != null) Files.write(new File(part, Artwork.name(src)).toPath(), image);
                 }
-                Files.write(new File(part, "page").toPath(), words.getBytes(StandardCharsets.UTF_8));
-                ready = true;
-            } catch (IOException full) { /* Reported below. */ }
-            boolean whole = ready;
-            worker.execute(() -> {
-                if (whole && started - erased > 0) delete(place);
-                boolean kept = whole && started - erased > 0 && part.renameTo(place);
-                if (!kept) delete(part);
-                handler.post(() -> { writing.remove(link); done.accept(kept); });
-            });
+                Files.write(new File(part, WORDS).toPath(), words);
+                synchronized (Copies.class) { kept = !job.cancelled && replace(place, part); }
+            } catch (IOException | RuntimeException full) { /* Reported below. */ }
+            finally {
+                boolean stopped;
+                synchronized (Copies.class) {
+                    stopped = job.cancelled;
+                    if (!kept) delete(part);
+                    finish(place, job);
+                }
+                boolean whole = kept;
+                if (!stopped) handler.post(() -> done.accept(whole));
+            }
         }, "offline-copy");
         thread.setDaemon(true);
         thread.start();
     }
 
-    /** Null when the copy can't be read. It is then removed, so nobody is sent to it again. */
+    private static void finish(File place, Job job) {
+        synchronized (Copies.class) { JOBS.remove(place.getPath(), job); }
+    }
+
+    /** The earlier copy stays until the new one is in its place. */
+    private static boolean replace(File place, File part) {
+        File spare = new File(place.getPath() + ".old");
+        if (place.exists()) {
+            delete(spare);
+            if (!place.renameTo(spare)) return false;
+        }
+        if (!part.renameTo(place)) { spare.renameTo(place); return false; }
+        delete(spare);
+        return true;
+    }
+
+    /** Null when the copy can't be read. The file is left as it is. */
     void read(String link, Consumer<JSONObject> done) {
         File place = place(link);
         worker.execute(() -> {
             JSONObject page = null;
-            try { page = new JSONObject(new String(Files.readAllBytes(new File(place, "page").toPath()), StandardCharsets.UTF_8)); }
-            catch (IOException | JSONException damaged) { delete(place); }
+            try { page = open(new JSONObject(new String(Files.readAllBytes(new File(place, WORDS).toPath()), StandardCharsets.UTF_8))); }
+            catch (IOException | JSONException damaged) { /* Null says so. */ }
             JSONObject found = page;
             handler.post(() -> done.accept(found));
         });
@@ -112,19 +173,85 @@ final class Copies {
 
     void remove(String link) {
         File place = place(link);
-        if (place != null) worker.execute(() -> delete(place));
+        if (place == null) return;
+        synchronized (Copies.class) { stop(place.getPath()); }
+        worker.execute(() -> { synchronized (Copies.class) { delete(place); } });
     }
 
-    /** Drops copies whose saved post is gone. */
+    /** Removes the copies after this long, unless their posts come back first. */
+    void removeAfter(Collection<String> links, long wait) {
+        Object ticket = new Object();
+        synchronized (Copies.class) { for (String link : links) if (place(link) != null) LEAVING.put(place(link).getPath(), ticket); }
+        handler.postDelayed(() -> new Thread(() -> {
+            synchronized (Copies.class) {
+                for (String link : links) if (place(link) != null && LEAVING.remove(place(link).getPath(), ticket)) {
+                    stop(place(link).getPath());
+                    delete(place(link));
+                }
+            }
+        }, "offline-copy-removal").start(), wait);
+    }
+
+    void restored(Collection<String> links) {
+        synchronized (Copies.class) { for (String link : links) if (place(link) != null) LEAVING.remove(place(link).getPath()); }
+    }
+
+    /** Every copy, at once. For a confirmed Delete all. */
+    void clear() {
+        synchronized (Copies.class) { LEAVING.keySet().removeIf(path -> path.startsWith(folder.getPath() + "/")); }
+        tidy(Set.of());
+    }
+
+    private static void stop(String path) {
+        Job job = JOBS.remove(path);
+        if (job != null) job.cancelled = true;
+    }
+
+    /** Drops copies whose saved post is gone, and what an interrupted write left behind. */
     void tidy(Set<String> links) {
         Set<String> names = new LinkedHashSet<>();
         for (String link : links) names.add(id(link));
         worker.execute(() -> {
-            File[] places = folder.listFiles();
-            if (places != null) for (File place : places) if (!names.contains(place.getName())) delete(place);
+            synchronized (Copies.class) {
+                File[] places = folder.listFiles();
+                if (places != null) for (File at : places) {
+                    String name = at.getName().replaceFirst("(?:-[0-9]+)?\\.(?:part|old)$", "");
+                    File place = new File(folder, name);
+                    if (LEAVING.containsKey(place.getPath())) continue;
+                    boolean active = JOBS.containsKey(place.getPath());
+                    if (!names.contains(name)) { stop(place.getPath()); delete(at); }
+                    else if (active) continue;
+                    else if (at.getName().endsWith(".old") && !place.exists()) { if (at.renameTo(place)) narrow(place); }
+                    else if (!at.equals(place)) delete(at);
+                    else narrow(place);
+                }
+            }
         });
     }
 
+    /** Earlier versions kept the whole page they read. Rewrites such a copy with the article alone. */
+    private static void narrow(File place) {
+        File old = new File(place, OLD_WORDS);
+        if (!old.isFile()) return;
+        File next = new File(place, WORDS + ".new");
+        try {
+            JSONObject post = open(new JSONObject(new String(Files.readAllBytes(old.toPath()), StandardCharsets.UTF_8)));
+            Files.write(next.toPath(), post.toString().getBytes(StandardCharsets.UTF_8));
+            if (next.renameTo(new File(place, WORDS))) old.delete();
+        } catch (IOException | JSONException damaged) { delete(place); }
+    }
+
+    /** Stops every write for this account and removes its copies. True when nothing is left. */
+    static boolean erase(File home, String owner) {
+        File folder = folder(home, owner);
+        synchronized (Copies.class) {
+            LEAVING.keySet().removeIf(path -> path.startsWith(folder.getPath() + "/"));
+            for (String path : new java.util.ArrayList<>(JOBS.keySet())) if (path.startsWith(folder.getPath() + "/")) stop(path);
+            return Erasure.gone(folder);
+        }
+    }
+
+    /** Counts files, so it runs on a worker. */
     long bytes() { return size(folder); }
 
     private static long size(File at) {

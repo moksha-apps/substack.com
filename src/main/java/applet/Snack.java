@@ -51,11 +51,15 @@ final class Snack {
         host.addView(bar, place);
         label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         Motion.fadeIn(bar);
-        int wait = action == null ? 3000 : 5000;
+        bar.postDelayed(() -> drop(bar), time(app, action != null));
+    }
+
+    /** How long a notice stays, so work that waits for Undo knows when the offer has ended. */
+    static int time(Activity app, boolean action) {
+        int wait = action ? 5000 : 3000;
         AccessibilityManager access = app.getSystemService(AccessibilityManager.class);
-        if (access != null && android.os.Build.VERSION.SDK_INT >= 29) wait = access.getRecommendedTimeoutMillis(wait,
-            AccessibilityManager.FLAG_CONTENT_TEXT | (action == null ? 0 : AccessibilityManager.FLAG_CONTENT_CONTROLS));
-        bar.postDelayed(() -> drop(bar), wait);
+        return access == null || android.os.Build.VERSION.SDK_INT < 29 ? wait : access.getRecommendedTimeoutMillis(wait,
+            AccessibilityManager.FLAG_CONTENT_TEXT | (action ? AccessibilityManager.FLAG_CONTENT_CONTROLS : 0));
     }
 
     static void clear(Activity app) {
