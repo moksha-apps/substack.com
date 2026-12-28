@@ -96,6 +96,9 @@ final class Tape {
     private int request, from;
     /** Tells one stay in the player from the next, also when the same episode comes back. */
     private int turn;
+    /** The last place that was heard and when, to notice a stream that no longer moves. */
+    private int movedTo;
+    private long movedAt;
     private long sleepAt;
     private boolean lastEpisode;
     /** The choice in the sleep list that is on. */
@@ -349,11 +352,18 @@ final class Tape {
         }
         if (sleepAt > 0 && audio.running() && SystemClock.elapsedRealtime() >= sleepAt) { doze(); return; }
         if (audio.ready() && wanted && !held && !audio.running()) start();
+        if (audio != null && audio.running()) {
+            int now = audio.elapsed();
+            if (now != movedTo) { movedTo = now; movedAt = SystemClock.elapsedRealtime(); }
+            // A stream that stands still would keep the phone awake for nothing. Play tries again from here.
+            else if (SystemClock.elapsedRealtime() - movedAt > PATIENCE) { broke(); return; }
+        }
         report();
         if (audio != null && (audio.running() || audio.waiting())) handler.postDelayed(beat, screen == null ? 5000 : 500);
     }
 
     private void start() {
+        movedTo = -1;
         if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) { doze(); return; }
         if (!audio.start()) {
             callOff();
