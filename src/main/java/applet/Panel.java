@@ -57,7 +57,7 @@ final class Panel {
         layer = new Layer();
         body = build();
         layer.addView(body, frame());
-        spring = new Motion.Spring(520, 0, at -> { body.setTranslationY((float) at); layer.invalidate(); });
+        spring = new Motion.Spring(layer, 520, 0, at -> { body.setTranslationY((float) at); layer.invalidate(); });
         dismissed = spec.dismissed;
     }
 

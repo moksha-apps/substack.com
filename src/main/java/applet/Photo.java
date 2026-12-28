@@ -56,7 +56,7 @@ final class Photo extends FrameLayout {
         image.setImageDrawable(small);
         addView(image, -1, -1);
         reader.artwork.bind(image, src, getResources().getDisplayMetrics().widthPixels);
-        back = new Motion.Spring(420, 0, value -> { pull = (float) value; place(); });
+        back = new Motion.Spring(this, 420, 0, value -> { pull = (float) value; place(); });
         pinch = new ScaleGestureDetector(reader.app, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override public boolean onScale(ScaleGestureDetector of) {
                 zoom(scale * of.getScaleFactor());

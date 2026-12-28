@@ -33,6 +33,7 @@ final class Motion {
 
     /** Critically damped. A drag hands its own speed to {@link #to}, so a release never jolts. */
     static final class Spring implements Choreographer.FrameCallback {
+        private final View view;
         private final double omega;
         private final DoubleConsumer frame;
         private double value, speed, target;
@@ -40,7 +41,13 @@ final class Motion {
         private boolean running;
         private Runnable rest;
 
-        Spring(double stiffness, double start, DoubleConsumer frame) {
+        /** The view keeps the spring alive. Once it leaves the window nothing is scheduled. */
+        Spring(View view, double stiffness, double start, DoubleConsumer frame) {
+            this.view = view;
+            view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View shown) { }
+                @Override public void onViewDetachedFromWindow(View gone) { stop(); }
+            });
             omega = Math.sqrt(stiffness);
             value = target = start;
             this.frame = frame;
@@ -63,6 +70,11 @@ final class Motion {
         }
 
         void to(double end, double velocity, Runnable settled) {
+            if (!on(view.getContext()) || !view.isAttachedToWindow()) {
+                snap(end);
+                if (settled != null) settled.run();
+                return;
+            }
             target = end;
             speed = velocity;
             rest = settled;
@@ -126,7 +138,7 @@ final class Motion {
         view.animate().cancel();
         view.setScaleX(.72f);
         view.setScaleY(.72f);
-        Spring spring = new Spring(700, 72, at -> {
+        Spring spring = new Spring(view, 700, 72, at -> {
             view.setScaleX((float) at / 100);
             view.setScaleY((float) at / 100);
         });
