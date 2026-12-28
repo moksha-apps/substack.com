@@ -39,7 +39,7 @@ final class Crowd {
     }
 
     void open(JSONObject row, boolean restacks) {
-        key = Changes.key(row.optString("target"));
+        key = Reaction.key(row.optString("target"));
         if (key == null) { app.verifiedVisit(null, "Choose the like or restack count to see who"); return; }
         Kit kit = reader.kit;
         tab = restacks ? RESTACKS : LIKES;

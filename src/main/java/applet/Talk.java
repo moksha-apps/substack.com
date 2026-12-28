@@ -124,7 +124,7 @@ final class Talk {
 
     /** The page lists the first comments. The public list has the whole thread, faces and counts. */
     private void readAll(Panel opened) {
-        String key = Changes.key(reader.destination);
+        String key = Reaction.key(reader.destination);
         if (key == null || !key.startsWith("p-")) return;
         String id = key.substring(2);
         Wire.read("https://substack.com/api/v1/posts/by-id/" + id, reply -> {
@@ -308,7 +308,7 @@ final class Talk {
             .item("link", "Copy link", () -> reader.menus.copy(link, "Link copied"));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, find + "Delete"));
         else {
-            if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row, Changes.key(target), reader.cards.state(Changes.Kind.RESTACK, Changes.key(target), row)));
+            if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row));
             sheet.item("belloff", "Mute " + author, () -> app.verifiedVisit(target, find + "Mute"))
                 .item("warn", "Report", null, null, true, () -> app.verifiedVisit(target, find + "Report"));
         }

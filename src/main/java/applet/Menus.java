@@ -219,16 +219,11 @@ final class Menus {
         app.startActivity(Intent.createChooser(send, "Share"));
     }
 
-    void restack(JSONObject row, String key, Boolean on) {
-        String target = row.optString("target"), link = Shelf.link(row);
-        Panel.Builder sheet = sheet(Boolean.TRUE.equals(on) ? "You restacked this" : "Restack");
-        if (on == null || key == null) sheet.item("repeat", "Restack on Substack", "The page doesn't say if you already did", null, false,
-            () -> app.verifiedVisit(target, "Choose Restack below the post"));
-        else if (!Changes.offered(Changes.Kind.RESTACK, row)) sheet.item("repeat", on ? "Remove restack on Substack" : "Restack on Substack",
-            null, null, false, () -> reader.there(Changes.Kind.RESTACK, target));
-        else if (on) sheet.item("repeat", "Remove restack", null, null, true, () -> reader.change(Changes.Kind.RESTACK, key, target, false, null));
-        else sheet.item("repeat", "Restack", "Your followers see it now", null, false, () -> reader.change(Changes.Kind.RESTACK, key, target, true,
-            () -> reader.notice("Restacked", "Undo", () -> reader.change(Changes.Kind.RESTACK, key, target, false, null))));
+    void restack(JSONObject row) {
+        String link = Shelf.link(row);
+        boolean on = Boolean.TRUE.equals(Reaction.RESTACK.on(row));
+        Panel.Builder sheet = sheet(on ? "You restacked this" : "Restack")
+            .item("repeat", on ? "Remove restack" : "Restack", "On Substack", null, false, () -> reader.there(Reaction.RESTACK, row));
         sheet.item("edit", "Restack with a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link));
         sheet.item("user", "See who restacked", () -> new Crowd(reader).open(row, true));
         show(sheet);

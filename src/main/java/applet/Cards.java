@@ -22,7 +22,6 @@ import org.json.JSONObject;
 final class Cards {
     private final Reader reader;
     private final MainActivity app;
-    private final Set<Act> live = Collections.newSetFromMap(new WeakHashMap<>());
 
     Cards(Reader reader, MainActivity app) {
         this.reader = reader;
@@ -549,8 +548,7 @@ final class Cards {
         LinearLayout bar = kit.row();
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, 0, kit.dp(8), 0);
-        String key = Changes.key(row.optString("target"));
-        bar.addView(new Act(kit, Changes.Kind.LIKE, key, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
+        bar.addView(new Act(kit, Reaction.LIKE, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
         TextView words = pair(kit, "comment", reader.hideCounts() ? "" : amount(row.optInt("comments")));
         words.setContentDescription("Comments" + (row.optInt("comments") > 0 ? ", " + row.optInt("comments") : ""));
         kit.tap(words, () -> {
@@ -558,7 +556,7 @@ final class Cards {
             else open(row, null);
         });
         bar.addView(words, new LinearLayout.LayoutParams(-2, kit.dp(48)));
-        bar.addView(new Act(kit, Changes.Kind.RESTACK, key, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
+        bar.addView(new Act(kit, Reaction.RESTACK, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
         bar.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
         if (full) {
             bar.addView(new Keep(kit, row), kit.dp(48), kit.dp(48));
@@ -588,11 +586,6 @@ final class Cards {
         return view;
     }
 
-    /** Redraws the buttons for one note or post wherever it shows. */
-    void moved(String key) {
-        for (Act act : new ArrayList<>(live)) if (key == null || key.equals(act.key)) act.draw(true);
-    }
-
     /**
      * Whether this person is followed, as Substack said it. The page's own buttons don't carry the person's number,
      * so following happens on Substack's profile, where the person sees whom they follow.
@@ -608,78 +601,30 @@ final class Cards {
         return button;
     }
 
-    private static Boolean page(Changes.Kind kind, JSONObject row) { return row.has(kind.field) ? row.optBoolean(kind.field) : null; }
-
-    /** Whether this person liked or restacked the item. Null when neither the page nor an own change says so. */
-    Boolean state(Changes.Kind kind, String key, JSONObject row) {
-        Boolean page = page(kind, row);
-        if (app.changes == null || key == null) return page;
-        app.changes.seen(kind, key, page, row.optLong(kind.field + "At"));
-        return app.changes.on(kind, key, page);
-    }
-
-    /** A heart or a restack. The icon answers the finger at once and the number rolls. */
+    /** A heart or a restack with what Substack said about it. Choosing one happens on Substack. */
     final class Act extends LinearLayout {
-        private final Changes.Kind kind;
-        private final String key;
-        private final JSONObject row;
-        private final Kit kit;
-        private final ImageView icon;
-        private final TextView label;
-        private Boolean on;
-        /** What is known about this person's own like or restack. Null when the page didn't say. */
-        private Boolean state;
-
-        Act(Kit kit, Changes.Kind kind, String key, JSONObject row) {
+        Act(Kit kit, Reaction kind, JSONObject row) {
             super(app);
-            this.kit = kit;
-            this.kind = kind;
-            this.key = key;
-            this.row = row;
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(kit.dp(4), 0, kit.dp(app.getResources().getConfiguration().fontScale > 1.3f ? 7 : 14), 0);
             setMinimumWidth(kit.dp(48));
             setBackground(kit.touch(null, 22));
-            icon = kit.glyph(kind == Changes.Kind.LIKE ? "heart" : "repeat", kit.p.muted, 20);
-            label = kit.capped(kit.text("", 13, 500, kit.p.muted), 13, 1.5f);
+            boolean like = kind == Reaction.LIKE;
+            Boolean state = kind.on(row);
+            boolean on = Boolean.TRUE.equals(state);
+            int count = row.optInt(kind.count), color = on ? like ? kit.p.red : kit.p.accent : kit.p.muted;
+            ImageView icon = kit.glyph(like ? "heart" : "repeat", color, 20);
+            if (like && on) ((Glyph) icon.getDrawable()).fill(color);
+            String words = reader.hideCounts() ? "" : amount(count);
+            TextView label = kit.capped(kit.text(words, 13, 500, color), 13, 1.5f);
             label.setPadding(kit.dp(6), 0, 0, 0);
             addView(icon);
             addView(label);
             Kit.role(this, android.widget.Button.class);
-            kit.tap(this, this::tap);
-            draw(false);
-        }
-
-        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); live.add(this); draw(false); }
-        @Override protected void onDetachedFromWindow() { live.remove(this); super.onDetachedFromWindow(); }
-
-        void draw(boolean moving) {
-            Changes changes = app.changes;
-            state = state(kind, key, row);
-            boolean now = Boolean.TRUE.equals(state);
-            int count = changes == null || key == null ? row.optInt(kind.count) : changes.count(kind, key, row.optInt(kind.count), page(kind, row));
-            int color = now ? kind == Changes.Kind.LIKE ? kit.p.red : kit.p.accent : kit.p.muted;
-            Glyph glyph = (Glyph) icon.getDrawable();
-            glyph.color(color);
-            if (kind == Changes.Kind.LIKE) glyph.fill(now ? color : 0);
-            label.setTextColor(color);
-            String words = reader.hideCounts() ? "" : amount(count);
-            if (moving && on != null && on != now) {
-                Motion.pop(icon);
-                Motion.roll(label, words, now);
-            } else if (!words.contentEquals(label.getText())) label.setText(words);
-            on = now;
-            String name = kind == Changes.Kind.LIKE ? now ? "Liked" : "Like" : now ? "Restacked" : "Restack";
-            setContentDescription(name + (words.isEmpty() ? "" : ", " + count) + (state == null ? ". Not known if you did" : ""));
-            setSelected(now);
-        }
-
-        private void tap() {
-            if (kind == Changes.Kind.RESTACK) { reader.restack(row, key, state); return; }
-            if (!Changes.offered(kind, row)) { reader.there(kind, row.optString("target")); return; }
-            if (state == null || key == null) { reader.unknown(kind, row.optString("target")); return; }
-            if (!reader.change(kind, key, row.optString("target"), !state, null)) return;
-            Motion.commit(this);
+            String name = like ? on ? "Liked" : "Like" : on ? "Restacked" : "Restack";
+            setContentDescription(name + (words.isEmpty() ? "" : ", " + count) + (state == null ? ". Not known if you did" : "") + (like ? ". Opens Substack" : ""));
+            setSelected(on);
+            kit.tap(this, () -> { if (like) reader.there(kind, row); else reader.restack(row); });
         }
     }
 

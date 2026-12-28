@@ -484,8 +484,8 @@ let reader = '', readerSince = 0;
 function bindReader(account: string | null) {
   if (!account || account === reader) return;
   if (reader) {
-    for (const store of [facts, people, handles, publications, memberships, askedAt]) store.clear();
-    blocks = listing = change = undefined;
+    for (const store of [facts, people, handles, publications, memberships]) store.clear();
+    blocks = listing = undefined;
     readerSince = Date.now();
   }
   reader = account;
@@ -511,12 +511,9 @@ function count(number: unknown) {
 const choices: Record<string, string> = {liked: 'likes', restacked: 'restacks', follows: 'followers'};
 /** When the request for the data being learned went out, by the clock. */
 let readAt = 0;
-/** When this page last asked the site to change a choice. What was asked for earlier says nothing about it. */
-const askedAt = new Map<string, number>();
-
 /** Whether something sent at this moment is too old to say what the choice is now. */
-function outdated(fact: Fact, key: string, name: string, sent: number) {
-  return !(sent >= Math.max(Number(fact[name + 'At'] ?? 0), askedAt.get(key + ':' + name) ?? 0));
+function outdated(fact: Fact, name: string, sent: number) {
+  return sent < Number(fact[name + 'At'] ?? 0);
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
@@ -526,7 +523,7 @@ const stated = ['open', 'sound', 'paid', 'liked', 'restacked'];
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
   const fact = store.get(key) ?? {};
   const older = readAt < Number(fact.at ?? 0);
-  const late = Object.keys(choices).filter(name => outdated(fact, key, name, readAt));
+  const late = Object.keys(choices).filter(name => outdated(fact, name, readAt));
   for (const [name, item] of Object.entries(next)) {
     if (older && (name in fact || stated.includes(name))) continue;
     if (late.some(choice => name === choice || name === choices[choice])) continue;
@@ -668,10 +665,8 @@ function readFacts(doc: Document) {
 const entity = (target: unknown) => typeof target === 'string'
   ? target.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1].replace(/^/, 'p-') ?? target.match(/\/note\/(c-\d+)$/)?.[1] ?? '' : '';
 
-function enrich(doc: Document, row: Json) {
-  const key = entity(row.target), offered = key && acts(doc, key);
-  if (offered) row.acts = offered;
-  const fact = facts.get(key);
+function enrich(row: Json) {
+  const fact = facts.get(entity(row.target));
   if (!fact) return;
   const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
@@ -683,73 +678,6 @@ function enrich(doc: Document, row: Json) {
   if (seconds && !row.seconds) row.seconds = seconds;
   if (paid) row.paid = true;
 }
-
-// One confirmed change at a time: a like or a restack. The site's own reply is
-// the only proof. A changed icon can be a guess that the site later takes back.
-type Change = {op: string; key: string; target: string; submissionId: string; attemptId: string; owner: string;
-  /** When the click that asks the site was let through. Zero until then. */
-  sent: number; done: boolean};
-let change: Change | undefined;
-let changeRevision = 1;
-
-/** Whether a button is on. Undefined when neither the button nor the site's data says so. */
-function pressed(button: Element, op: string, key: string): boolean | undefined {
-  const state = button.getAttribute('aria-pressed');
-  if (state === 'true' || state === 'false') return state === 'true';
-  const label = button.getAttribute('aria-label') || button.textContent?.trim() || '';
-  if (/^(?:Unlike|Undo restack)\b/.test(label) || [...button.classList].some(name => name.startsWith('active-'))) return true;
-  // A name such as "12 Likes" is the same whether or not this person is one of them.
-  const known = facts.get(key)?.[op.endsWith('like') ? 'liked' : 'restacked'];
-  return typeof known === 'boolean' ? known : undefined;
-}
-
-const shownMenus = (doc: Document) => [...doc.querySelectorAll<HTMLElement>('[role="menu"]')].filter(menu => menu.getClientRects().length);
-
-/** The one open menu, only when the menu and this button name each other. */
-function ownMenu(doc: Document, opener: HTMLElement) {
-  const [menu, ...others] = shownMenus(doc);
-  if (!menu || others.length || !opener.isConnected) return undefined;
-  const controls = opener.getAttribute('aria-controls'), named = menu.getAttribute('aria-labelledby');
-  if (controls && controls !== menu.id || named && named !== opener.id) return undefined;
-  return controls || named ? menu : undefined;
-}
-
-/** Boxes that hold another item, or a preview of one. */
-const nested = 'article,[role="article"],blockquote,a,[data-comment-id],[data-post-id],.comment,.comments-page,.available-content,' +
-  ['embed', 'preview', 'quote', 'attachment'].map(name => '[class*="' + name + '" i]').join(',');
-
-/** Whether a box holds only controls and their counts. */
-function bar(box: Element) {
-  const text = box.ownerDocument.createTreeWalker(box, NodeFilter.SHOW_TEXT);
-  while (text.nextNode()) if (/[^\s\d.,KM]/.test(text.currentNode.nodeValue ?? '') && !text.currentNode.parentElement?.closest('button')) return false;
-  return !box.querySelector('img,video,audio,iframe');
-}
-
-/** Whether this button's bar is the item's own: every box between the two holds the whole item, never a part of it. */
-function belongs(button: Element, item: Element) {
-  let box = button.parentElement;
-  while (box && box !== item && bar(box) && !box.matches(nested)) box = box.parentElement;
-  const whole = item.textContent;
-  while (box && box !== item && box.textContent === whole && !box.matches(nested)) box = box.parentElement;
-  return box === item;
-}
-
-/**
- * The button for this exact item, or nothing. The site's ID has to be on the element whose own bar holds the button.
- * Without it the person goes to Substack's page before anything is clicked.
- */
-function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
-  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length);
-  const cards = visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]'));
-  if (cards.length !== 1) return undefined;
-  const label = op.endsWith('like') ? /^(?:Like|Unlike|\d[\d,.KM]* Likes?)\b/ : /^(?:Restack|Undo restack|\d[\d,.KM]* Restacks?)\b/;
-  const found = visible(cards[0].querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
-    label.test(button.getAttribute('aria-label')!) && belongs(button, cards[0]));
-  return found.length === 1 && !found[0].matches('[disabled],[aria-disabled="true"]') ? found[0] : undefined;
-}
-
-/** The changes this page can prove it would make to the right item. */
-const acts = (doc: Document, key: string) => ['like', 'restack'].filter(op => changeButton(doc, op, key)).join(',');
 
 // Home's two feeds and the feed of one topic share one layout.
 const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
@@ -786,42 +714,34 @@ function suggested() {
   });
 }
 
-/** Applies a change the site accepted, whoever asked for it. Returns what was changed, or nothing for an answer to an earlier request. */
+/** Learns a like, restack or follow the person made on the site itself. Returns whether it was news. */
 function accept(url: string, method: string, sent: number, request?: string) {
-  if (sent < readerSince) return '';
+  if (sent < readerSince) return false;
   const path = new URL(url).pathname;
   const on = method === 'POST';
   const reaction = path.match(/^\/api\/v1\/(comment|post)\/(\d+)\/reaction$/);
-  if (reaction) return toggle((reaction[1] === 'post' ? 'p-' : 'c-') + reaction[2], 'liked', on, sent, on ? ':like' : ':unlike');
+  if (reaction) return toggle((reaction[1] === 'post' ? 'p-' : 'c-') + reaction[2], 'liked', on, sent);
   if (path === '/api/v1/restack/feed' && request) {
     const body = JSON.parse(request);
     const key = body.commentId ? 'c-' + body.commentId : body.postId ? 'p-' + body.postId : '';
-    return key && toggle(key, 'restacked', on, sent, on ? ':restack' : ':unrestack');
+    return !!key && toggle(key, 'restacked', on, sent);
   }
   const follow = path.match(/^\/api\/v1\/feed\/(\d+)\/follow$/);
   const person = follow && people.get(follow[1]);
-  if (!person || outdated(person, follow[1], 'follows', sent)) return '';
+  if (!person || outdated(person, 'follows', sent)) return false;
   person.follows = on;
   person.followsAt = sent;
-  return follow[1] + (on ? ':follow' : ':unfollow');
+  return true;
 }
 
-function toggle(key: string, name: string, on: boolean, sent: number, done: string) {
+function toggle(key: string, name: string, on: boolean, sent: number) {
   const fact = facts.get(key) ?? {}, total = choices[name];
-  if (outdated(fact, key, name, sent)) return '';
+  if (outdated(fact, name, sent)) return false;
   if (typeof fact[total] === 'number' && fact[name] !== on) fact[total] = Math.max(0, Number(fact[total]) + (on ? 1 : -1));
   fact[name] = on;
   fact[name + 'At'] = sent;
   facts.set(key, fact);
-  return key + done;
-}
-
-function actEvidence(doc: Document) {
-  const request = change;
-  if (!request?.done || request.owner !== owner(doc)) return {revision: String(changeRevision)};
-  change = undefined;
-  return {revision: String(++changeRevision), target: request.target, submissionId: request.submissionId,
-    attemptId: request.attemptId, accepted: true};
+  return true;
 }
 
 /** Wakes the readers after a reply that may not change the document. */
@@ -1058,7 +978,7 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   }
   readFacts(doc);
-  for (const row of data.rows) enrich(doc, row);
+  for (const row of data.rows) enrich(row);
   if (feedPath.test(path) && listing?.path === path) {
     const near = suggested().filter(person => !person.follows).slice(0, 12);
     if (near.length) Object.assign(data, {people: near});
@@ -1068,8 +988,7 @@ function extract(doc: Document, profile: string, visible: number) {
   if (person && listing?.path === path && listing.end && !listing.read && !data.rows.length) data.empty = 'There is nothing on this tab.';
   const about = facts.get(entity(path)) ?? (person && personOf(path.split('/')[1].slice(1)));
   if (about) {
-    const {at, ...known} = about, offered = !person && acts(doc, entity(path));
-    if (offered) known.acts = offered;
+    const {at, ...known} = about;
     Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...known, blocked: true} : known});
   }
   // Offer continuation only when the signed-in document contains another row.
@@ -1156,52 +1075,8 @@ function draftEvidence(doc: Document) {
 
 let commentRequest: {target: string; submissionId: string; attemptId: string} | undefined;
 let commentRevision = 1;
-let watching = false;
 startAgent(definePageModule({
   commands: {
-    act({document: doc}, args) {
-      const [, op, key] = args.target.match(/^(like|unlike|restack|unrestack):([cp]-\d{1,18})$/) ?? [];
-      const account = owner(doc);
-      const button = op && changeButton(doc, op, key);
-      const on = op === 'like' || op === 'restack';
-      if (!account || !button || !watching) throw new Error('Control unavailable');
-      const state = pressed(button, op, key);
-      if (state === undefined) throw new Error('State unknown');
-      if (state === on) throw new Error('Already changed');
-      const restack = op.endsWith('restack');
-      // A menu left open belongs to something else.
-      if (restack && shownMenus(doc).length) throw new Error('Another menu is open');
-      // Only a button that can name its menu lets the next click be checked.
-      if (restack && (button.getAttribute('aria-haspopup') !== 'menu' || !button.id && !button.getAttribute('aria-controls')))
-        throw new Error('Control unavailable');
-      const request: Change = change = {op, key, target: args.target, submissionId: args.submissionId, attemptId: args.attemptId, owner: account, sent: 0, done: false};
-      window.setTimeout(() => { if (change === request) change = undefined; }, 15000);
-      button.setAttribute('data-act', args.submissionId);
-      const css = '[data-act="' + CSS.escape(args.submissionId) + '"]';
-      const choice = on ? 'Restack' : 'Undo restack';
-      const steps: any[] = [{op: 'click', target: {css}}];
-      if (restack) steps.push({op: 'click', target: {role: 'menuitem', name: choice}, timeoutMs: 2500});
-      return {
-        steps,
-        guard(element: Element | null, completed: number) {
-          if (!element || change !== request || owner(doc) !== account || changeButton(doc, op, key) !== button) return false;
-          if (completed === 0) {
-            if (element !== button || pressed(button, op, key) !== !on || restack && shownMenus(doc).length) return false;
-          } else {
-            const menu = ownMenu(doc, button);
-            const items = [...menu?.querySelectorAll('[role="menuitem"]:not([disabled],[aria-disabled="true"])') ?? []].filter(item => (item.getAttribute('aria-label') || item.textContent)?.trim() === choice);
-            if (items.length !== 1 || items[0] !== element) return false;
-          }
-          if (completed === steps.length - 1) {
-            request.sent = Date.now();
-            askedAt.set(key + ':' + (restack ? 'restacked' : 'liked'), request.sent);
-          }
-          return true;
-        },
-        until: () => request.done,
-        deadlineMs: 9000,
-      };
-    },
     openComments({document: doc}, args) {
       if (args.target !== doc.location.pathname || !doc.querySelector(viewer + ' article') ||
           doc.querySelector(threadSelector) || doc.querySelectorAll(commentsButton).length !== 1) {
@@ -1264,7 +1139,6 @@ startAgent(definePageModule({
     }, true);
     page.net.holdMedia(true);
     if (page.net.supported) {
-      watching = true;
       page.net.tap(['/api/v1/'], response => {
         const url = new URL(response.url);
         if (url.origin !== 'https://substack.com' || response.status < 200 || response.status > 299) return;
@@ -1277,10 +1151,7 @@ startAgent(definePageModule({
           learnList(doc.location.pathname, url, reply);
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
-          const done = accept(response.url, response.method, Number(response.sentAt), response.requestBody);
-          // An answer to an earlier tap can arrive late. It says nothing about this one, and changes nothing.
-          if (!done) return;
-          if (change?.sent && done === change.key + ':' + change.op && Number(response.sentAt) >= change.sent) change.done = true;
+          if (!accept(response.url, response.method, Number(response.sentAt), response.requestBody)) return;
         } else return;
         refreshReaders(doc);
       }, {requestBody: true});
@@ -1411,7 +1282,6 @@ startAgent(definePageModule({
   readers: {
     owner: value(owner),
     draftEvidence: value(draftEvidence),
-    actEvidence: value(actEvidence),
     commentsEvidence: value(doc => {
       if (!commentRequest || doc.location.pathname !== commentRequest.target || !doc.querySelector(threadSelector))
         return {revision: String(commentRevision)};

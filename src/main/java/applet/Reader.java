@@ -1391,39 +1391,9 @@ final class Reader {
 
     // Likes and restacks
 
-    boolean change(Changes.Kind kind, String key, String where, boolean on, Runnable confirmed) {
-        Changes changes = app.changes;
-        if (changes == null && app.heldBack()) return false;
-        if (changes == null) { notice(app.offline() ? "You're offline. Try again when you're connected." : "Still checking your account"); return false; }
-        if (changes.unsettled()) {
-            notice("The last change got no answer. Check it on Substack first.", "Open", () -> app.check(changes));
-            return false;
-        }
-        if (!changes.set(kind, key, where, on, confirmed)) { notice("One moment, the last change is still being sent"); return false; }
-        return true;
-    }
-
-    void moved(Changes.Kind kind, String key) {
-        cards.moved(key);
-    }
-
-    void refused(Changes.Kind kind, String where, boolean unsure) {
-        String word = switch (kind) { case LIKE -> "like"; case RESTACK -> "restack"; };
-        notice(unsure ? "Substack didn't confirm the " + word + ". Check it there." : "The " + word + " wasn't changed here. You can do it on Substack's page.",
-            "Open", () -> {
-                if (unsure && app.changes != null && app.changes.unsettled()) app.check(app.changes);
-                else app.verifiedVisit(where, "Choose " + word + " here, then close");
-            });
-    }
-
-    /** The page can't prove which item its button belongs to, so the person chooses it on Substack. */
-    void there(Changes.Kind kind, String target) {
-        app.verifiedVisit(target, "Choose " + (kind == Changes.Kind.LIKE ? "Like" : "Restack") + " here, then close");
-    }
-
-    /** Nothing is sent while it isn't known what a tap would do. */
-    void unknown(Changes.Kind kind, String target) {
-        notice("This page doesn't say if you already " + (kind == Changes.Kind.LIKE ? "liked" : "restacked") + " this", "Open", () -> app.verifiedVisit(target, "Close to return to your reader"));
+    /** The person chooses it on Substack, at this very item. */
+    void there(Reaction kind, JSONObject row) {
+        app.verifiedVisit(row.optString("target"), "Choose " + (kind == Reaction.LIKE ? "Like" : "Restack") + " here, then close");
     }
 
     // Shortcuts to the menus
@@ -1433,7 +1403,7 @@ final class Reader {
     void placeMenu(JSONObject row) { menus.place(row); }
     void chatMenu(JSONObject row) { menus.chat(row); }
     void shareRow(JSONObject row) { menus.share(row); }
-    void restack(JSONObject row, String key, Boolean on) { menus.restack(row, key, on); }
+    void restack(JSONObject row) { menus.restack(row); }
     /** The publication of the page on screen. */
     void publication(Publication pub) { menus.publication(pub, page == null ? null : page.optJSONObject("about")); }
     void create() { menus.create(); }
