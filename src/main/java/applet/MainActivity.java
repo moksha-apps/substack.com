@@ -707,7 +707,6 @@ public final class MainActivity extends ComponentActivity {
                                     public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
                                     public void refused(Changes.Kind kind, String key, boolean unsure) { reader.refused(kind, key, unsure); }
                                 });
-                            changes.recover();
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
@@ -1427,14 +1426,19 @@ public final class MainActivity extends ComponentActivity {
         } else reader.notice("Check your sign-in before writing a Note.");
     }
 
-    void verifiedVisit(String target, String hint) {
+    void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null); }
+
+    /** Shows the item an unanswered change was for. Only seeing that page lets the next change go. */
+    void check(Changes changes) { verifiedVisit(changes.where(), "See if your change is there, then close", changes.look()); }
+
+    private void verifiedVisit(String target, String hint, Runnable shown) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope,error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            site(target,hint);
+            site(target, hint, shown);
         },main);
     }
 
@@ -1584,7 +1588,9 @@ public final class MainActivity extends ComponentActivity {
         site(target, "Close to return to your reader");
     }
 
-    void site(String target, String detail) {
+    void site(String target, String detail) { site(target, detail, null); }
+
+    private void site(String target, String detail, Runnable shown) {
         if (session == null || website) return;
         forgetKeeper();
         signing = "/sign-in".equals(target);
@@ -1599,6 +1605,7 @@ public final class MainActivity extends ComponentActivity {
             if (failure != null || !ok) { fail(ticket); return; }
             visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent));
             visit.whenCompleteAsync((opened, error) -> {
+                if (error == null && opened && shown != null) shown.run();
                 if (current(ticket) && (error != null || !opened)) read(true);
             }, main);
         }, main);

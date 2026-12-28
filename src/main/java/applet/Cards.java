@@ -404,7 +404,7 @@ final class Cards {
         String kind = row.optString("category"), title = row.optString("title");
         boolean person = "profile".equals(kind);
         Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
-        View end = row.optBoolean("follow") ? followButton(row)
+        View end = row.optBoolean("follow") && row.has("follows") ? followButton(row)
             : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
@@ -623,9 +623,9 @@ final class Cards {
 
         private void tap() {
             if (on()) reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, key, false)).show();
-            else if (reader.change(Changes.Kind.FOLLOW, key, true,
-                    () -> reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, false)))) {
+                .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, key, null, false, null)).show();
+            else if (reader.change(Changes.Kind.FOLLOW, key, null, true,
+                    () -> reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, null, false, null)))) {
                 Motion.commit(button);
                 Motion.pop(button);
             }
@@ -640,6 +640,16 @@ final class Cards {
         }
     }
 
+    private static Boolean page(Changes.Kind kind, JSONObject row) { return row.has(kind.field) ? row.optBoolean(kind.field) : null; }
+
+    /** Whether this person liked or restacked the item. Null when neither the page nor an own change says so. */
+    Boolean state(Changes.Kind kind, String key, JSONObject row) {
+        Boolean page = page(kind, row);
+        if (app.changes == null || key == null) return page;
+        app.changes.seen(kind, key, page);
+        return app.changes.on(kind, key, page);
+    }
+
     /** A heart or a restack. The icon answers the finger at once and the number rolls. */
     final class Act extends LinearLayout {
         private final Changes.Kind kind;
@@ -649,6 +659,8 @@ final class Cards {
         private final ImageView icon;
         private final TextView label;
         private Boolean on;
+        /** What is known about this person's own like or restack. Null when the page didn't say. */
+        private Boolean state;
 
         Act(Kit kit, Changes.Kind kind, String key, JSONObject row) {
             super(app);
@@ -674,11 +686,10 @@ final class Cards {
         @Override protected void onDetachedFromWindow() { live.remove(this); super.onDetachedFromWindow(); }
 
         void draw(boolean moving) {
-            boolean page = row.optBoolean(kind.field);
             Changes changes = app.changes;
-            if (changes != null && key != null) changes.seen(kind, key, page);
-            boolean now = changes == null || key == null ? page : changes.on(kind, key, page);
-            int count = changes == null || key == null ? row.optInt(kind.count) : changes.count(kind, key, row.optInt(kind.count), page);
+            state = state(kind, key, row);
+            boolean now = Boolean.TRUE.equals(state);
+            int count = changes == null || key == null ? row.optInt(kind.count) : changes.count(kind, key, row.optInt(kind.count), page(kind, row));
             int color = now ? kind == Changes.Kind.LIKE ? kit.p.red : kit.p.accent : kit.p.muted;
             Glyph glyph = (Glyph) icon.getDrawable();
             glyph.color(color);
@@ -691,13 +702,14 @@ final class Cards {
             } else if (!words.contentEquals(label.getText())) label.setText(words);
             on = now;
             String name = kind == Changes.Kind.LIKE ? now ? "Liked" : "Like" : now ? "Restacked" : "Restack";
-            setContentDescription(name + (words.isEmpty() ? "" : ", " + count));
+            setContentDescription(name + (words.isEmpty() ? "" : ", " + count) + (state == null ? ". Not known if you did" : ""));
             setSelected(now);
         }
 
         private void tap() {
-            if (kind == Changes.Kind.RESTACK) { reader.restack(row, key, Boolean.TRUE.equals(on)); return; }
-            if (!reader.change(kind, key, !Boolean.TRUE.equals(on))) return;
+            if (kind == Changes.Kind.RESTACK) { reader.restack(row, key, state); return; }
+            if (state == null || key == null) { reader.unknown(kind, row.optString("target")); return; }
+            if (!reader.change(kind, key, row.optString("target"), !state, null)) return;
             Motion.commit(this);
         }
     }

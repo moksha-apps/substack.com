@@ -56,6 +56,7 @@ final class Changes {
     private final Listener listener;
     private final Map<String, Boolean> shown = new HashMap<>();
     private String sending;
+    private boolean settling;
 
     Changes(Context context, String owner, Session session, Executor main, Executor worker, BooleanSupplier live, Listener listener) {
         this.session = session;
@@ -67,36 +68,44 @@ final class Changes {
         if (store.contains("pending")) recover();
     }
 
-    /** What to draw: a change still being sent or just confirmed, else what the page says. */
-    boolean on(Kind kind, String key, boolean page) {
+    /** What to draw: a change still being sent or just confirmed, else what the page says. Null when nobody knows. */
+    Boolean on(Kind kind, String key, Boolean page) {
         Boolean value = shown.get(kind + key);
         return value == null ? page : value;
     }
 
-    int count(Kind kind, String key, int count, boolean page) {
-        return Math.max(0, count + (on(kind, key, page) ? 1 : 0) - (page ? 1 : 0));
+    int count(Kind kind, String key, int count, Boolean page) {
+        return page == null ? count : Math.max(0, count + (on(kind, key, page) ? 1 : 0) - (page ? 1 : 0));
     }
 
     boolean sending(Kind kind, String key) { return (kind + key).equals(sending); }
 
     /** The page has caught up, so its own value can be drawn again. */
-    void seen(Kind kind, String key, boolean page) {
-        if (!sending(kind, key) && Boolean.valueOf(page).equals(shown.get(kind + key))) shown.remove(kind + key);
+    void seen(Kind kind, String key, Boolean page) {
+        if (page == null || sending(kind, key)) return;
+        if (page.equals(shown.get(kind + key))) shown.remove(kind + key);
+        // Substack now shows what an unanswered change asked for, so that one is settled.
+        Submission waiting = settling || sending != null || !store.contains("pending") ? null : pending();
+        if (waiting != null && waiting.getTarget().equals((page ? kind.on : kind.off) + ":" + key)) {
+            settling = true;
+            finish(waiting);
+        }
     }
 
     /** False when another change is still waiting for Substack. The last argument runs once Substack has answered yes. */
-    boolean set(Kind kind, String key, boolean on, Runnable confirmed) {
+    boolean set(Kind kind, String key, String where, boolean on, Runnable confirmed) {
         if (sending != null || store.contains("pending") || !live.getAsBoolean()) return false;
         Boolean before = shown.get(kind + key);
         sending = kind + key;
         shown.put(sending, on);
+        settling = false;
         listener.moved(kind, key);
         String target = (on ? kind.on : kind.off) + ":" + key;
         session.actionRevision("main", "act", target).whenCompleteAsync((revision, failure) -> {
             if (!live.getAsBoolean()) return;
             if (failure != null) { undo(kind, key, before, false); return; }
             String id = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
-            write(String.join(",", target, id, attempt, revision), false).whenCompleteAsync((saved, error) -> {
+            write(String.join(",", target, id, attempt, revision), where).whenCompleteAsync((saved, error) -> {
                 if (!live.getAsBoolean()) return;
                 if (error != null || !saved) { undo(kind, key, before, false); return; }
                 Submission action = new Submission("main", "act", target, id, attempt, revision);
@@ -122,23 +131,41 @@ final class Changes {
 
     /** Settles an earlier change that got no answer. It only reads the result. */
     void recover() {
-        String[] part = store.getString("pending", "").split(",", -1);
-        if (part.length != 4) { store.edit().clear().apply(); return; }
-        Submission action = new Submission("main", "act", part[0], part[1], part[2], part[3]);
+        Submission action = pending();
+        if (action == null) { store.edit().clear().apply(); return; }
         if (store.getBoolean("reviewed", false)) { finish(action); return; }
         session.lookup(action).whenCompleteAsync((receipt, error) -> {
             if (!live.getAsBoolean() || error != null) return;
-            if (receipt.isEmpty()) store.edit().clear().apply();
+            if (receipt.isEmpty()) forget(action);
             else if (!"dispatched".equals(receipt.get().getStatus())) finish(action);
         }, main);
     }
 
     boolean unsettled() { return sending == null && store.contains("pending"); }
 
-    /** The person has looked at the page, so an unanswered change no longer blocks the next one. */
-    void looked() {
+    /** Where the unanswered change can be checked. */
+    String where() {
+        String[] part = store.getString("pending", "").split("[:,]", 3);
+        String key = part.length < 2 ? "" : part[1], kept = store.getString("where", "");
+        return !kept.isEmpty() ? kept : Kind.of(part[0]) == Kind.FOLLOW ? "/@" + key : key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
+    }
+
+    /** To run once that place is on screen. The person then sees what became of the change, so it no longer blocks the next. */
+    Runnable look() {
+        String asked = store.getString("pending", "");
+        // The account is proved again after a visit. The record is closed then.
+        return () -> { if (asked.equals(store.getString("pending", ""))) store.edit().putBoolean("reviewed", true).apply(); };
+    }
+
+    private Submission pending() {
         String[] part = store.getString("pending", "").split(",", -1);
-        if (sending == null && part.length == 4) finish(new Submission("main", "act", part[0], part[1], part[2], part[3]));
+        return part.length != 4 ? null : new Submission("main", "act", part[0], part[1], part[2], part[3]);
+    }
+
+    /** Drops the record of this change only. A newer one stays. */
+    private void forget(Submission action) {
+        Submission now = pending();
+        if (now != null && now.equals(action)) store.edit().clear().apply();
     }
 
     private void undo(Kind kind, String key, Boolean before, boolean unsure) {
@@ -149,20 +176,18 @@ final class Changes {
     }
 
     private void finish(Submission action) {
-        write(null, true).whenCompleteAsync((saved, failure) -> {
-            if (!live.getAsBoolean() || failure != null || !saved) return;
-            session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
-                if (error == null && live.getAsBoolean()) store.edit().clear().apply();
+        CompletableFuture.supplyAsync(() -> action.equals(pending()) && store.edit().putBoolean("reviewed", true).commit(), worker)
+            .whenCompleteAsync((saved, failure) -> {
+                if (!live.getAsBoolean() || failure != null || !saved) return;
+                session.markReviewed(action).whenCompleteAsync((receipt, error) -> {
+                    if (error == null && live.getAsBoolean()) forget(action);
+                }, main);
             }, main);
-        }, main);
     }
 
-    private CompletableFuture<Boolean> write(String pending, boolean reviewed) {
-        return CompletableFuture.supplyAsync(() -> {
-            SharedPreferences.Editor edit = store.edit().putBoolean("reviewed", reviewed);
-            if (pending != null) edit.putString("pending", pending);
-            return edit.commit();
-        }, worker);
+    private CompletableFuture<Boolean> write(String pending, String where) {
+        return CompletableFuture.supplyAsync(() -> store.edit().putBoolean("reviewed", false).putString("pending", pending)
+            .putString("where", where == null ? "" : where).commit(), worker);
     }
 
     /** The post or note a row opens, as its change key. Null for anything else. */

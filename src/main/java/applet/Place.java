@@ -241,7 +241,7 @@ final class Place {
     private JSONObject row(JSONObject post, LocalDate day) {
         JSONObject row = new JSONObject();
         boolean episode = "podcast".equals(post.optString("type"));
-        String audience = post.optString("audience", "everyone"), sound = text(post, "podcast_upload_id");
+        String audience = text(post, "audience"), sound = text(post, "podcast_upload_id");
         put(row, "kind", episode ? "episode" : "post");
         put(row, "target", "/home/post/p-" + post.optLong("id"));
         put(row, "headline", text(post, "title"));
@@ -255,7 +255,7 @@ final class Place {
         put(row, "home", pub.home);
         put(row, "date", post.optString("post_date"));
         put(row, "when", when(day));
-        put(row, "paid", !audience.equals("everyone") && !audience.equals("only_free"));
+        if (!audience.isEmpty()) put(row, "paid", !audience.equals("everyone") && !audience.equals("only_free"));
         if (!episode && post.optInt("wordcount") > 0) put(row, "minutes", Math.max(1, Math.round(post.optInt("wordcount") / 230f)));
         if (post.optDouble("podcast_duration", 0) > 0) put(row, "seconds", (int) post.optDouble("podcast_duration"));
         if (episode && audience.equals("everyone") && sound.matches("[0-9a-f-]{36}")) put(row, "sound", sound);

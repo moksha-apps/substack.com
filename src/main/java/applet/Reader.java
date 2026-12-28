@@ -1353,16 +1353,14 @@ final class Reader {
 
     // Likes, restacks and follows
 
-    boolean change(Changes.Kind kind, String key, boolean on) { return change(kind, key, on, null); }
-
-    boolean change(Changes.Kind kind, String key, boolean on, Runnable confirmed) {
+    boolean change(Changes.Kind kind, String key, String where, boolean on, Runnable confirmed) {
         Changes changes = app.changes;
         if (changes == null) { notice(app.offline() ? "You're offline. Try again when you're connected." : "Still checking your account"); return false; }
         if (changes.unsettled()) {
-            notice("The last change got no answer. Check it on Substack first.", "Open", () -> { changes.looked(); app.site(null); });
+            notice("The last change got no answer. Check it on Substack first.", "Open", () -> app.check(changes));
             return false;
         }
-        if (!changes.set(kind, key, on, confirmed)) { notice("One moment, the last change is still being sent"); return false; }
+        if (!changes.set(kind, key, where, on, confirmed)) { notice("One moment, the last change is still being sent"); return false; }
         return true;
     }
 
@@ -1373,7 +1371,12 @@ final class Reader {
     void refused(Changes.Kind kind, String key, boolean unsure) {
         String word = switch (kind) { case LIKE -> "like"; case RESTACK -> "restack"; case FOLLOW -> "follow"; };
         notice(unsure ? "Substack didn't confirm the " + word + ". Check it there." : "Substack didn't take the " + word + ". It was put back.",
-            "Open", () -> app.site(null));
+            "Open", () -> { if (unsure && app.changes != null && app.changes.unsettled()) app.check(app.changes); else app.site(null); });
+    }
+
+    /** Nothing is sent while it isn't known what a tap would do. */
+    void unknown(Changes.Kind kind, String target) {
+        notice("This page doesn't say if you already " + (kind == Changes.Kind.LIKE ? "liked" : "restacked") + " this", "Open", () -> app.verifiedVisit(target, "Close to return to your reader"));
     }
 
     // Shortcuts to the menus
@@ -1383,7 +1386,7 @@ final class Reader {
     void placeMenu(JSONObject row) { menus.place(row); }
     void chatMenu(JSONObject row) { menus.chat(row); }
     void shareRow(JSONObject row) { menus.share(row); }
-    void restack(JSONObject row, String key, boolean on) { menus.restack(row, key, on); }
+    void restack(JSONObject row, String key, Boolean on) { menus.restack(row, key, on); }
     /** The publication of the page on screen. */
     void publication(Publication pub) { menus.publication(pub, page == null ? null : page.optJSONObject("about")); }
     void create() { menus.create(); }

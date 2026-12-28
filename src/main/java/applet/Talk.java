@@ -308,7 +308,7 @@ final class Talk {
             .item("link", "Copy link", () -> reader.menus.copy(link, "Link copied"));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, find + "Delete"));
         else {
-            if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row, Changes.key(target), false));
+            if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row, Changes.key(target), reader.cards.state(Changes.Kind.RESTACK, Changes.key(target), row)));
             sheet.item("belloff", "Mute " + author, () -> app.verifiedVisit(target, find + "Mute"))
                 .item("warn", "Report", null, null, true, () -> app.verifiedVisit(target, find + "Report"));
         }

@@ -493,6 +493,8 @@ function count(number: unknown) {
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
   const fact = store.get(key) ?? {};
   for (const [name, item] of Object.entries(next)) if (item !== undefined && item !== '') fact[name] = item;
+  // A recording stops being offered as soon as its post is known not to be open to everyone.
+  if (fact.open !== true) delete fact.sound;
   store.delete(key);
   store.set(key, fact);
   if (store.size > 600) store.delete(store.keys().next().value!);
@@ -519,6 +521,7 @@ function learnPost(post: Json, publication: Json | undefined) {
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
     // Only the address of a recording that everyone may hear. A paid one is never passed on.
+    open: post.audience ? post.audience === 'everyone' : undefined,
     sound: post.audience === 'everyone' && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
@@ -612,7 +615,7 @@ const entity = (target: unknown) => typeof target === 'string'
 function enrich(row: Json) {
   const fact = facts.get(entity(row.target));
   if (!fact) return;
-  const {body, cover, face, date, by, seconds, paid, ...rest} = fact;
+  const {body, cover, face, date, by, seconds, paid, open, ...rest} = fact;
   Object.assign(row, rest);
   if (body && row.kind === 'note' && !row.poll) row.text = body;
   if (cover && !row.src && row.kind !== 'note') row.src = cover;
@@ -625,16 +628,38 @@ function enrich(row: Json) {
 
 // One confirmed change at a time: like, restack or follow. The site's own reply is
 // the only proof. A changed icon can be a guess that the site later takes back.
-type Change = {op: string; key: string; target: string; submissionId: string; attemptId: string; owner: string; done: boolean};
+type Change = {op: string; key: string; target: string; submissionId: string; attemptId: string; owner: string;
+  /** When the click that asks the site was let through. Zero until then. */
+  sent: number; done: boolean};
 let change: Change | undefined;
 let changeRevision = 1;
 
-const pressed = (button: Element) => button.getAttribute('aria-pressed') === 'true' ||
-  /^(?:Unlike|Undo restack|Following|Unfollow)\b/.test(button.getAttribute('aria-label') || button.textContent?.trim() || '') ||
-  [...button.classList].some(name => name.startsWith('active-'));
+/** Whether a button is on. Undefined when neither the button nor the site's data says so. */
+function pressed(button: Element, op: string, key: string): boolean | undefined {
+  const state = button.getAttribute('aria-pressed');
+  if (state === 'true' || state === 'false') return state === 'true';
+  const label = button.getAttribute('aria-label') || button.textContent?.trim() || '';
+  if (/^(?:Unlike|Undo restack|Following|Unfollow)\b/.test(label) || [...button.classList].some(name => name.startsWith('active-'))) return true;
+  if (op.endsWith('follow')) return /^Follow(?: back)?$/i.test(button.textContent?.trim() ?? '') ? false : undefined;
+  // A name such as "12 Likes" is the same whether or not this person is one of them.
+  const known = facts.get(key)?.[op.endsWith('like') ? 'liked' : 'restacked'];
+  return typeof known === 'boolean' ? known : undefined;
+}
+
+const shownMenus = (doc: Document) => [...doc.querySelectorAll<HTMLElement>('[role="menu"]')].filter(menu => menu.getClientRects().length);
+
+/** The one open menu, only when it says it belongs to this button. */
+function ownMenu(doc: Document, opener: HTMLElement) {
+  const menus = shownMenus(doc);
+  if (menus.length !== 1 || !opener.isConnected) return undefined;
+  const controls = opener.getAttribute('aria-controls'), named = menus[0].getAttribute('aria-labelledby');
+  if (controls && menus[0].id && controls !== menus[0].id || named && opener.id && named !== opener.id) return undefined;
+  return opener.getAttribute('aria-expanded') === 'true' || controls && controls === menus[0].id || named && named === opener.id ? menus[0] : undefined;
+}
 
 function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
-  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled]'));
+  const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled],[aria-disabled="true"]'));
+  const only = <T>(list: T[]) => list.length === 1 ? list[0] : undefined;
   if (op.endsWith('follow')) {
     if (doc.location.pathname.split('/')[1]?.toLowerCase() !== '@' + key) {
       // In a list, the button must share a card with this person and nobody else.
@@ -655,22 +680,31 @@ function changeButton(doc: Document, op: string, key: string): HTMLElement | und
     return found.length === 1 ? found[0] : undefined;
   }
   const label = op.endsWith('like') ? /^(?:Like|Unlike|\d[\d,.KM]* Likes?)\b/ : /^(?:Restack|Undo restack|\d[\d,.KM]* Restacks?)\b/;
-  const within = (area: Element, skip = '') => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
-    label.test(button.getAttribute('aria-label')!) && (!skip || !button.closest(skip)));
-  const card = [...doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]')].find(item => item.getClientRects().length);
-  if (card) return within(card)[0];
+  // A button counts for the item it sits in most closely, so a quoted post inside a note keeps its own.
+  const within = (area: Element, skip = '') => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button => {
+    const holder = button.closest('[data-entity-key]');
+    return label.test(button.getAttribute('aria-label')!) && (!skip || !button.closest(skip)) &&
+      (!holder || holder.getAttribute('data-entity-key') === key || !area.contains(holder));
+  });
+  const cards = visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]'));
+  if (cards.length) return only([...new Set(cards.flatMap(card => within(card)))]);
   // A comment under a post carries its number on an anchor.
   const comment = key.startsWith('c-') && doc.getElementById('comment-' + key.slice(2))?.closest('.comment')?.querySelector(':scope > .comment-content');
-  if (comment) return within(comment)[0];
+  if (comment) return only(within(comment));
   if (key.startsWith('p-')) {
     const article = entity(doc.location.pathname) === key ? doc.querySelector(viewer + ' article') ?? doc.querySelector('article') : null;
-    return article ? within(article.closest(viewer) ?? article, '.comments-page,.comment,[data-entity-key]')[0] : undefined;
+    if (!article) return undefined;
+    // Posts quoted in the text have buttons of their own. They are never this post's.
+    const found = within(article.closest(viewer) ?? article, '.comments-page,.comment,.available-content,.body.markup');
+    // Substack shows the same bar above and below a post. Any other repeat is unclear.
+    return found.length > 1 && found.every(button => button.closest('.post-ufi')) &&
+      found.every(button => pressed(button, op, key) === pressed(found[0], op, key)) ? found[0] : only(found);
   }
-  const link = [...doc.querySelectorAll<HTMLAnchorElement>('a[href$="/note/' + key + '"]')].find(a => a.getClientRects().length);
+  const link = visible(doc.querySelectorAll<HTMLAnchorElement>('a[href$="/note/' + key + '"]'))[0];
   for (let area = link?.parentElement, depth = 0; area && depth < 9; area = area.parentElement, depth++) {
     if (area.querySelectorAll('.FeedProseMirror').length > 1) return undefined;
     const buttons = within(area);
-    if (buttons.length) return buttons.length === 1 ? buttons[0] : undefined;
+    if (buttons.length) return only(buttons);
   }
   return undefined;
 }
@@ -705,7 +739,7 @@ function suggested() {
   return [...listing?.people ?? []].map(([key, handle]): Json => {
     const person = people.get(key) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
-      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows === true};
+      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows};
   });
 }
 
@@ -1080,17 +1114,33 @@ startAgent(definePageModule({
       const button = op && changeButton(doc, op, key);
       const on = op === 'like' || op === 'restack' || op === 'follow';
       if (!account || !button || !watching) throw new Error('Control unavailable');
-      if (pressed(button) === on) throw new Error('Already changed');
-      const request: Change = change = {op, key, target: args.target, submissionId: args.submissionId, attemptId: args.attemptId, owner: account, done: false};
+      const state = pressed(button, op, key);
+      if (state === undefined) throw new Error('State unknown');
+      if (state === on) throw new Error('Already changed');
+      const restack = op.endsWith('restack');
+      // A menu left open belongs to something else.
+      if (restack && shownMenus(doc).length) throw new Error('Another menu is open');
+      const request: Change = change = {op, key, target: args.target, submissionId: args.submissionId, attemptId: args.attemptId, owner: account, sent: 0, done: false};
       window.setTimeout(() => { if (change === request) change = undefined; }, 15000);
       button.setAttribute('data-act', args.submissionId);
       const css = '[data-act="' + CSS.escape(args.submissionId) + '"]';
+      const choice = on ? 'Restack' : 'Undo restack';
       const steps: any[] = [{op: 'click', target: {css}}];
-      if (op.endsWith('restack')) steps.push({op: 'click', target: {role: 'menuitem', name: on ? 'Restack' : 'Undo restack'}, timeoutMs: 2500});
+      if (restack) steps.push({op: 'click', target: {role: 'menuitem', name: choice}, timeoutMs: 2500});
       return {
         steps,
-        guard: (element: Element | null, completed: number) => !!element && change === request && owner(doc) === account &&
-          (completed > 0 || element.matches(css) && element === changeButton(doc, op, key) && pressed(element) !== on),
+        guard(element: Element | null, completed: number) {
+          if (!element || change !== request || owner(doc) !== account || changeButton(doc, op, key) !== button) return false;
+          if (completed === 0) {
+            if (element !== button || pressed(button, op, key) !== !on || restack && shownMenus(doc).length) return false;
+          } else {
+            const menu = ownMenu(doc, button);
+            const items = [...menu?.querySelectorAll('[role="menuitem"]') ?? []].filter(item => (item.getAttribute('aria-label') || item.textContent)?.trim() === choice);
+            if (items.length !== 1 || items[0] !== element) return false;
+          }
+          if (completed === steps.length - 1) request.sent = Date.now();
+          return true;
+        },
         until: () => request.done,
         deadlineMs: 9000,
       };
@@ -1170,7 +1220,8 @@ startAgent(definePageModule({
         } else if (response.method === 'POST' || response.method === 'DELETE') {
           const done = accept(response.url, response.method, response.requestBody);
           if (!done) return;
-          if (change && done === change.key + ':' + change.op) change.done = true;
+          // An answer to an earlier tap can arrive late. It says nothing about this one.
+          if (change?.sent && done === change.key + ':' + change.op && Number(response.sentAt) >= change.sent) change.done = true;
         } else return;
         refreshReaders(doc);
       }, {requestBody: true});

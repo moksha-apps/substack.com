@@ -170,7 +170,7 @@ final class Topics {
         words.addView(about, -1, -2);
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
         wide.topMargin = kit.dp(10);
-        words.addView(reader.cards.followButton(row), wide);
+        words.addView(row.has("follows") ? reader.cards.followButton(row) : kit.button("View", null, Kit.Look.OUTLINED, true, () -> reader.cards.openPlace(row)), wide);
         card.addView(words, new FrameLayout.LayoutParams(kit.dp(168), -1));
         card.addView(kit.icon("x", "Remove " + name + " from suggestions", kit.p.muted, () -> reader.dismiss(row, card)),
             new FrameLayout.LayoutParams(kit.dp(44), kit.dp(44), Gravity.TOP | Gravity.END));
