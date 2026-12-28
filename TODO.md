@@ -4,6 +4,7 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 
 ## 1. Sign-in and first use
 
+- [x] ✅ On a Samsung phone with WebView, confirm the Dev welcome screen offers "Sign in on substack.com" and "Look around first".
 - [ ] Sign in with an email code.
 - [ ] Sign in with a password.
 - [ ] Sign in with the link in the email.
