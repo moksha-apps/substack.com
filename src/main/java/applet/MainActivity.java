@@ -768,7 +768,7 @@ public final class MainActivity extends ComponentActivity {
                             changes = new Changes(this, owner, session, main, worker,
                                 () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
                                     public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
-                                    public void refused(Changes.Kind kind, String key, boolean unsure) { reader.refused(kind, key, unsure); }
+                                    public void refused(Changes.Kind kind, String key, String where, boolean unsure) { reader.refused(kind, where, unsure); }
                                 });
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                             if (owner.equals(failedDraft)) {

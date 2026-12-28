@@ -648,65 +648,49 @@ function pressed(button: Element, op: string, key: string): boolean | undefined 
 
 const shownMenus = (doc: Document) => [...doc.querySelectorAll<HTMLElement>('[role="menu"]')].filter(menu => menu.getClientRects().length);
 
-/** The one open menu, only when it says it belongs to this button. */
+/** The one open menu, only when the menu and this button name each other. */
 function ownMenu(doc: Document, opener: HTMLElement) {
-  const menus = shownMenus(doc);
-  if (menus.length !== 1 || !opener.isConnected) return undefined;
-  const controls = opener.getAttribute('aria-controls'), named = menus[0].getAttribute('aria-labelledby');
-  if (controls && menus[0].id && controls !== menus[0].id || named && opener.id && named !== opener.id) return undefined;
-  return opener.getAttribute('aria-expanded') === 'true' || controls && controls === menus[0].id || named && named === opener.id ? menus[0] : undefined;
+  const [menu, ...others] = shownMenus(doc);
+  if (!menu || others.length || !opener.isConnected) return undefined;
+  const controls = opener.getAttribute('aria-controls'), named = menu.getAttribute('aria-labelledby');
+  if (controls && controls !== menu.id || named && named !== opener.id) return undefined;
+  return controls || named ? menu : undefined;
 }
 
+/**
+ * The button for this exact item. The item's own container is found by its ID first, and the button must sit in it.
+ * Undefined for everything else, so the person is sent to Substack's page before anything is clicked.
+ */
 function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
   const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled],[aria-disabled="true"]'));
   const only = <T>(list: T[]) => list.length === 1 ? list[0] : undefined;
   if (op.endsWith('follow')) {
-    if (doc.location.pathname.split('/')[1]?.toLowerCase() !== '@' + key) {
-      // In a list, the button must share a card with this person and nobody else.
-      const link = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/@"],a[href^="https://substack.com/@"]')].find(item =>
-        item.pathname.toLowerCase() === '/@' + key && item.getClientRects().length && !item.closest('[data-entity-key]'));
-      for (let card = link?.parentElement; card && card !== doc.body; card = card.parentElement) {
-        const others = [...card.querySelectorAll<HTMLAnchorElement>('a[href*="/@"]')].some(item => item.pathname.split('/')[1].toLowerCase() !== '@' + key);
-        if (others) return undefined;
-        const buttons = visible(card.querySelectorAll<HTMLElement>('button')).filter(button =>
-          /^(?:Follow|Follow back|Following|Unfollow)$/i.test(button.textContent?.trim() ?? ''));
-        if (buttons.length) return buttons.length === 1 ? buttons[0] : undefined;
-      }
-      return undefined;
-    }
-    const area = doc.querySelector('main,[role="main"]');
-    const found = visible(area?.querySelectorAll<HTMLElement>('button') ?? []).filter(button =>
-      !button.closest('[data-entity-key],aside,[role="dialog"]') && /^(?:Follow|Following|Unfollow)$/.test(button.textContent?.trim() ?? ''));
-    return found.length === 1 ? found[0] : undefined;
+    const label = /^(?:Follow|Follow back|Following|Unfollow)$/i;
+    return only(visible(doc.querySelectorAll<HTMLElement>('main button,[role="main"] button')).filter(button => {
+      if (!label.test(button.textContent?.trim() ?? '') || button.closest('[data-entity-key],aside,nav,[role="dialog"]')) return false;
+      // The closest box with any link in it must link to this person and to nothing else.
+      let card = button.parentElement;
+      while (card && !card.querySelector('a[href]')) card = card.parentElement;
+      if (!card || card.matches('main,[role="main"],body')) return false;
+      return [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].every(link =>
+        link.origin === 'https://substack.com' && link.pathname.split('/')[1]?.toLowerCase() === '@' + key);
+    }));
   }
   const label = op.endsWith('like') ? /^(?:Like|Unlike|\d[\d,.KM]* Likes?)\b/ : /^(?:Restack|Undo restack|\d[\d,.KM]* Restacks?)\b/;
-  // A button counts for the item it sits in most closely, so a quoted post inside a note keeps its own.
-  const within = (area: Element, skip = '') => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button => {
-    const holder = button.closest('[data-entity-key]');
-    return label.test(button.getAttribute('aria-label')!) && (!skip || !button.closest(skip)) &&
-      (!holder || holder.getAttribute('data-entity-key') === key || !area.contains(holder));
-  });
-  const cards = visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]'));
-  if (cards.length) return only([...new Set(cards.flatMap(card => within(card)))]);
+  const within = (area: Element) => visible(area.querySelectorAll<HTMLElement>('button[aria-label]')).filter(button =>
+    label.test(button.getAttribute('aria-label')!));
+  const card = only(visible(doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]')));
+  if (card) {
+    // What the item quotes, and the replies below it, have buttons of their own.
+    const found = within(card).filter(button => button.closest('[data-entity-key]') === card &&
+      !button.closest('.comments-page,.comment,.available-content,.body.markup,blockquote,article article'));
+    // Substack shows the same bar above and below a post. Any other repeat is unclear.
+    return found.length > 1 && found.every(button => button.closest('.post-ufi') && pressed(button, op, key) === pressed(found[0], op, key))
+      ? found[0] : only(found);
+  }
   // A comment under a post carries its number on an anchor.
   const comment = key.startsWith('c-') && doc.getElementById('comment-' + key.slice(2))?.closest('.comment')?.querySelector(':scope > .comment-content');
-  if (comment) return only(within(comment));
-  if (key.startsWith('p-')) {
-    const article = entity(doc.location.pathname) === key ? doc.querySelector(viewer + ' article') ?? doc.querySelector('article') : null;
-    if (!article) return undefined;
-    // Posts quoted in the text have buttons of their own. They are never this post's.
-    const found = within(article.closest(viewer) ?? article, '.comments-page,.comment,.available-content,.body.markup');
-    // Substack shows the same bar above and below a post. Any other repeat is unclear.
-    return found.length > 1 && found.every(button => button.closest('.post-ufi')) &&
-      found.every(button => pressed(button, op, key) === pressed(found[0], op, key)) ? found[0] : only(found);
-  }
-  const link = visible(doc.querySelectorAll<HTMLAnchorElement>('a[href$="/note/' + key + '"]'))[0];
-  for (let area = link?.parentElement, depth = 0; area && depth < 9; area = area.parentElement, depth++) {
-    if (area.querySelectorAll('.FeedProseMirror').length > 1) return undefined;
-    const buttons = within(area);
-    if (buttons.length) return only(buttons);
-  }
-  return undefined;
+  return comment ? only(within(comment)) : undefined;
 }
 
 // Home's two feeds and the feed of one topic share one layout.
@@ -1120,6 +1104,9 @@ startAgent(definePageModule({
       const restack = op.endsWith('restack');
       // A menu left open belongs to something else.
       if (restack && shownMenus(doc).length) throw new Error('Another menu is open');
+      // Only a button that can name its menu lets the next click be checked.
+      if (restack && (button.getAttribute('aria-haspopup') !== 'menu' || !button.id && !button.getAttribute('aria-controls')))
+        throw new Error('Control unavailable');
       const request: Change = change = {op, key, target: args.target, submissionId: args.submissionId, attemptId: args.attemptId, owner: account, sent: 0, done: false};
       window.setTimeout(() => { if (change === request) change = undefined; }, 15000);
       button.setAttribute('data-act', args.submissionId);
@@ -1135,7 +1122,7 @@ startAgent(definePageModule({
             if (element !== button || pressed(button, op, key) !== !on || restack && shownMenus(doc).length) return false;
           } else {
             const menu = ownMenu(doc, button);
-            const items = [...menu?.querySelectorAll('[role="menuitem"]') ?? []].filter(item => (item.getAttribute('aria-label') || item.textContent)?.trim() === choice);
+            const items = [...menu?.querySelectorAll('[role="menuitem"]:not([disabled],[aria-disabled="true"])') ?? []].filter(item => (item.getAttribute('aria-label') || item.textContent)?.trim() === choice);
             if (items.length !== 1 || items[0] !== element) return false;
           }
           if (completed === steps.length - 1) request.sent = Date.now();

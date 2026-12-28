@@ -1392,10 +1392,13 @@ final class Reader {
         cards.moved(key);
     }
 
-    void refused(Changes.Kind kind, String key, boolean unsure) {
+    void refused(Changes.Kind kind, String where, boolean unsure) {
         String word = switch (kind) { case LIKE -> "like"; case RESTACK -> "restack"; case FOLLOW -> "follow"; };
-        notice(unsure ? "Substack didn't confirm the " + word + ". Check it there." : "Substack didn't take the " + word + ". It was put back.",
-            "Open", () -> { if (unsure && app.changes != null && app.changes.unsettled()) app.check(app.changes); else app.site(null); });
+        notice(unsure ? "Substack didn't confirm the " + word + ". Check it there." : "The " + word + " wasn't changed here. You can do it on Substack's page.",
+            "Open", () -> {
+                if (unsure && app.changes != null && app.changes.unsettled()) app.check(app.changes);
+                else app.verifiedVisit(where, "Choose " + word + " here, then close");
+            });
     }
 
     /** Nothing is sent while it isn't known what a tap would do. */

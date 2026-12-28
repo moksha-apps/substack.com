@@ -41,7 +41,7 @@ final class Changes {
 
     interface Listener {
         void moved(Kind kind, String key);
-        void refused(Kind kind, String key, boolean unsure);
+        void refused(Kind kind, String key, String where, boolean unsure);
     }
 
     private static final Codec<String> TEXT = new Codec<>() {
@@ -103,11 +103,11 @@ final class Changes {
         String target = (on ? kind.on : kind.off) + ":" + key;
         session.actionRevision("main", "act", target).whenCompleteAsync((revision, failure) -> {
             if (!live.getAsBoolean()) return;
-            if (failure != null) { undo(kind, key, before, false); return; }
+            if (failure != null) { undo(kind, key, where, before, false); return; }
             String id = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
             write(String.join(",", target, id, attempt, revision), where).whenCompleteAsync((saved, error) -> {
                 if (!live.getAsBoolean()) return;
-                if (error != null || !saved) { undo(kind, key, before, false); return; }
+                if (error != null || !saved) { undo(kind, key, where, before, false); return; }
                 Submission action = new Submission("main", "act", target, id, attempt, revision);
                 session.perform(action, "{}", TEXT).getOutcome().whenCompleteAsync((receipt, problem) -> {
                     if (!live.getAsBoolean()) return;
@@ -117,9 +117,9 @@ final class Changes {
                         listener.moved(kind, key);
                         finish(action);
                         if (confirmed != null) confirmed.run();
-                    } else if ("dispatched".equals(status)) undo(kind, key, before, true);
+                    } else if ("dispatched".equals(status)) undo(kind, key, where, before, true);
                     else {
-                        undo(kind, key, before, false);
+                        undo(kind, key, where, before, false);
                         if ("cancelled".equals(status)) recover();
                         else finish(action);
                     }
@@ -147,7 +147,11 @@ final class Changes {
     String where() {
         String[] part = store.getString("pending", "").split("[:,]", 3);
         String key = part.length < 2 ? "" : part[1], kept = store.getString("where", "");
-        return !kept.isEmpty() ? kept : Kind.of(part[0]) == Kind.FOLLOW ? "/@" + key : key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
+        return !kept.isEmpty() ? kept : place(Kind.of(part[0]), key);
+    }
+
+    private static String place(Kind kind, String key) {
+        return kind == Kind.FOLLOW ? "/@" + key : key.startsWith("p-") ? "/home/post/" + key : "/note/" + key;
     }
 
     /** To run once that place is on screen. The person then sees what became of the change, so it no longer blocks the next. */
@@ -168,11 +172,11 @@ final class Changes {
         if (now != null && now.equals(action)) store.edit().clear().apply();
     }
 
-    private void undo(Kind kind, String key, Boolean before, boolean unsure) {
+    private void undo(Kind kind, String key, String where, Boolean before, boolean unsure) {
         sending = null;
         if (before == null) shown.remove(kind + key); else shown.put(kind + key, before);
         listener.moved(kind, key);
-        listener.refused(kind, key, unsure);
+        listener.refused(kind, key, where == null ? place(kind, key) : where, unsure);
     }
 
     private void finish(Submission action) {
