@@ -235,6 +235,57 @@ function replyBlocked(container: Element) {
     !!container.querySelector('[data-replies-disabled="true"],button[aria-label="Reply"][disabled],button[aria-label="Reply"][aria-disabled="true"]');
 }
 
+const replyContainer = '.comment,[role="treeitem"],[data-comment-id],[data-parent-comment-id],[data-parent-id]';
+type NoteReply = {
+  container: Element | null;
+  row: {kind: 'reply'; text: string; target: string; closed: boolean; author?: string};
+};
+
+function appendNoteThreads(replies: NoteReply[], rows: object[]) {
+  // Match only explicit relationships inside this permalink. Adjacent replies,
+  // quotes in the text and visual offsets provide no evidence of parentage.
+  const ids = new Map<string, NoteReply | null>();
+  const containers = new Map<Element, NoteReply | null>();
+  for (const reply of replies) {
+    const id = reply.row.target.split('/note/c-')[1];
+    ids.set(id, ids.has(id) ? null : reply);
+    if (reply.container) containers.set(reply.container, containers.has(reply.container) ? null : reply);
+  }
+  const children = new Map<NoteReply, NoteReply[]>();
+  const parents = new Map<NoteReply, NoteReply>();
+  for (const reply of replies) {
+    const host = reply.container;
+    const ancestor = host?.parentElement?.closest(replyContainer);
+    const nested = ancestor && containers.get(ancestor);
+    if (!host || containers.get(host) !== reply) continue;
+    const references = new Set([host.getAttribute('data-parent-comment-id'), host.getAttribute('data-parent-id')]
+      .filter((id): id is string => id != null).map(id => id.replace(/^c-/, '')));
+    if (references.size > 1) continue;
+    const parent = references.size ? ids.get([...references][0]) : nested;
+    if (parent && parent !== reply && (!nested || nested === parent)) parents.set(reply, parent);
+  }
+  // The input is capped at forty replies. Follow each chain before adding
+  // any edges so a cycle cannot reorder the affected rows or hide them.
+  const roots: NoteReply[] = [];
+  for (const reply of replies) {
+    const parent = parents.get(reply);
+    let steps = 0;
+    for (let cursor = parent; cursor && steps < replies.length; cursor = parents.get(cursor)) steps++;
+    if (!parent || steps === replies.length) {
+      roots.push(reply);
+      continue;
+    }
+    const group = children.get(parent) ?? [];
+    group.push(reply);
+    children.set(parent, group);
+  }
+  function append(reply: NoteReply, depth: number, parent?: string) {
+    rows.push({...reply.row, depth: Math.min(3, depth), parent: depth > 3 ? parent : undefined});
+    for (const child of children.get(reply) ?? []) append(child, depth + 1, reply.row.author);
+  }
+  for (const root of roots) append(root, 0);
+}
+
 function discussion(doc: Document, path: string, rows: object[]) {
   // The underlying timeline stays mounted. Only read the permalink and its reply column.
   const header = [...doc.querySelectorAll('[class*="permalinkHeader-"]')].find(el =>
@@ -261,24 +312,32 @@ function discussion(doc: Document, path: string, rows: object[]) {
   if (poll) rows.push(poll);
   rows.push({ kind: 'actions' });
   const seen = new Set([path]);
+  const replies: NoteReply[] = [];
   for (const reply of header.parentElement.querySelectorAll('.FeedProseMirror')) {
     if (header.contains(reply) || reply.closest('[data-entity-key]')) continue;
     let card = reply.parentElement;
     for (let depth = 0; card && depth < 9 && card !== header.parentElement; depth++, card = card.parentElement) {
       if (card.querySelectorAll('.FeedProseMirror').length !== 1) break;
-      const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].find(a =>
+      const links = [...card.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].filter(a =>
         !reply.contains(a) && a.origin === 'https://substack.com' && notePath.test(a.pathname));
+      const link = links[0];
       if (!link || !card.querySelector('button[aria-label*="Like"]')) continue;
+      if (links.some(other => other.pathname !== link.pathname)) break;
       if (!seen.has(link.pathname)) {
         const text = ((reply as HTMLElement).innerText || reply.textContent || '').trim();
-        if (text) rows.push({kind: 'reply', ...byline(card, link.pathname), text: text.length > 900 ? text.slice(0, 900) + '…' : text,
-          target: link.pathname, closed: replyBlocked(card)});
+        const container = card.closest(replyContainer);
+        if (text) replies.push({
+          container: container && header.parentElement.contains(container) ? container : null,
+          row: {kind: 'reply', ...byline(card, link.pathname), text: text.length > 900 ? text.slice(0, 900) + '…' : text,
+            target: link.pathname, closed: replyBlocked(card)},
+        });
         seen.add(link.pathname);
       }
       break;
     }
     if (seen.size > 40) break;
   }
+  appendNoteThreads(replies, rows);
   return replyBlocked(header);
 }
 
@@ -491,6 +550,9 @@ function extract(doc: Document, profile: string, visible: number) {
       }
     }
   }
+  // Only after the selected tab has been recognized. The app rechecks account
+  // proof before opening any local draft, including on a profile with no posts.
+  if (person && '/' + path.split('/')[1] === profile) Object.assign(data, {ownProfile: true});
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
@@ -769,6 +831,29 @@ startAgent(definePageModule({
     }
   },
   controls: {
+    // Check the mounted document without navigating, clicking or returning any content.
+    checkSite(args: {route: string}, doc: Document) {
+      if (doc.location.origin !== 'https://substack.com' || args.route.split('?')[0] !== doc.location.pathname)
+        return {status: 'moved'};
+      if (doc.readyState === 'loading') return {status: 'loading'};
+      const profile = owner(doc);
+      if (!profile) return {status: 'account'};
+      const page = JSON.parse(extract(doc, profile, 24));
+      if (page.unsupported) return {status: 'unsupported'};
+      if (page.path !== args.route) return {status: 'moved'};
+      if (page.pendingTab || doc.querySelector('main[aria-busy="true"],[role="main"][aria-busy="true"]'))
+        return {status: 'loading'};
+      if (page.empty) return {status: 'empty'};
+      if (page.truncated) return {status: 'partial'};
+      if (page.rows?.some((row: {kind: string}) => !['actions','byline','title','deck','hr'].includes(row.kind)))
+        return {status: 'readable'};
+      // A blank list may be empty or still loading. Only report a possible
+      // layout change if visible site content failed to produce reader rows.
+      const area = doc.querySelector<HTMLElement>('main,[role="main"]');
+      if (doc.readyState !== 'complete' || !area?.getClientRects().length || !area.innerText.trim())
+        return {status: 'unknown'};
+      return {status: 'unrecognized'};
+    },
     revealSetting(args: {title: string}, doc: Document) {
       if (doc.location.pathname !== '/settings' || !owner(doc)) return false;
       const section = settingsSections(doc).get(args.title);
@@ -896,7 +981,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);

@@ -6,7 +6,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 
 - [x] ✅ On a Samsung phone with WebView, the Dev welcome screen offered "Sign in on substack.com" and "Look around first".
 - [x] ✅ An earlier Dev check opened Explore as a guest, returned with Back and reached the email and password choices. An earlier emulator session completed the website email challenge.
-- [x] ✅ An earlier Dev APK check confirmed the packaged trust file matched the generated file.
+- [x] ✅ The welcome screen pairs the horizon illustration with "Your letters, all in one place." The sign-in and guest buttons stay in the scrollable view.
+- [x] ✅ The default Dev APK's trust file, applet script and manifest match their generated copies. Its browser Reader script at `res/raw/moksha_reader.js` matches the platform source.
 - [x] ✅ The app sends sign-in to Substack, offers Retry on failed loads and keeps Moksha Settings reachable during startup and recovery.
 - [x] ✅ After account verification, the app offers a skippable choice of interests on Substack, discovery or phone alerts.
 - [ ] Check code, password and email-link sign-in separately on the current build. Close the site, interrupt a challenge and reconnect after expiration.
@@ -19,8 +20,9 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The For you / Following button opens Substack with instructions to use its feed selector. Cards offer separate routes for a recognized writer, Note and attached article.
 - [ ] Confirm the selected feed on return, distinguish chronological Following from recommendations, show suggested writers and mark the end of new items.
 - [x] ✅ An earlier emulator check opened a Note and returned from its website options to the same detail.
-- [x] ✅ The app lists linked Note replies in site order or sorts dated replies newest first. It offers private drafts for the original and individual replies unless it detects closed replies.
-- [ ] Group Note replies by thread, indent up to three levels and name the parent beyond that. Check sorting, restrictions and manual replies on a populated thread.
+- [x] ✅ Note replies stay with their parent when the page supplies a matching parent ID or nested comment container. Newest first sorts whole threads by the first reply. The app indents three levels and names the parent on deeper replies when the author is available.
+- [x] ✅ Host tests cover both parent signals, deep replies, duplicate links, missing parents, conflicting signals, cycles and closed replies. The app offers private drafts for the original and eligible replies.
+- [ ] Check which parent signals appear on live Notes. On Android, switch sort orders, check indentation and parent names and verify the destination and permission before replying manually.
 - [x] ✅ Host tests cover visible poll choices, ambiguous or hidden choices and explicit reply restrictions. The app points to Substack for voting.
 - [x] ✅ The app offers a preview and PNG export at the displayed resolution for a loaded public photo or attributed Note excerpt. It can share a Note link through Android.
 - [ ] Check photo export and video Notes on Android. Verify poll eligibility, voting and results on Substack.
@@ -33,9 +35,9 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The keyboard and magnifier submit a Top search. The scrolling row also offers Posts, Publications, People and Podcasts. While a page is loaded, the app keeps up to eight recent terms in memory. Each term has a remove button and Clear removes the list.
 - [x] ✅ The app filters Top to Notes and searches or sorts loaded Posts. It keeps separate in-memory positions for Top and Notes.
 - [x] ✅ Android Layoutlib rendered the updated [Search screen](docs/screenshots/search.png) with a sample history in the Moksha theme.
-- [ ] Hide the Recent heading and Clear action when the last term is removed individually.
+- [x] ✅ Removing the last term or tapping Clear removes the Recent heading and its controls without resetting the search field. Host tests cover the history limit, duplicates, ordering, removal and clearing.
 - [ ] Add search suggestions.
-- [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check Back and focus at large text sizes in each theme.
+- [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check the last removal and Clear with a query still in the field. Check Back and focus at large text sizes in each theme.
 - [ ] Verify all six result views retain position after filtering, paging, opening a result and returning. Check live topic lists and rankings.
 
 ## 4. Subscription inbox
@@ -124,7 +126,8 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 ## 11. People
 
 - [x] ✅ Profile tabs offer Activity, Posts, Reads, Replies and Likes. Readers can filter loaded rows and share a profile. Full profile opens Substack for additional options.
-- [ ] Link the verified owner's profile to their drafts. Keep private drafts off other profiles.
+- [x] ✅ The verified owner's profile offers Article drafts beside Posts. The picker checks the account again before reading local drafts. Host tests cover a matching profile with no posts, a different writer, a pending tab and an account change.
+- [ ] On Android, open and close the picker from the owner's profile. Check that the shortcut stays off other profiles and that losing account proof hides private text.
 - [ ] Check privacy, post search and reading lists on the reader's own profile and another writer's profile. Verify editing, followers, following and messages on Substack.
 - [ ] Verify follow, unfollow, mute, block and reversal with populated lists. Keep paid subscription controls distinct from following a writer.
 
@@ -137,9 +140,11 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 - [x] ✅ The app shows the size of its in-memory image cache and offers Clear cache when it contains images.
 - [ ] Clear the cache during loading on Android. Confirm visible images remain, requests finish and drafts, saves and exported files stay intact.
 - [x] ✅ About explains local storage and site actions, displays the version or Development build and links to Terms. Sign out on Substack opens the site with instructions.
-- [ ] Make Check site report compatibility problems. It currently reloads the page.
-- [x] ✅ The Dev APK included three weights of Zen Maru Gothic, IBM Plex Mono and both font license notices.
-- [ ] On Android, open both notices in Moksha Settings and check readability offline. Verify About, version, Terms and the return to the signed-out reader after website sign-out.
+- [x] ✅ Check site examines the current page without reloading it. It reports what the reader recognizes on that page and offers the original on Substack.
+- [x] ✅ Host tests distinguish readable content, an explicit empty list, loading, an unknown or unrecognized layout, missing account proof, unsupported filters and a different route. The result contains only a status.
+- [ ] Check the dialog on Android while offline, during a timeout and after leaving the page. Compare the result with live content and website changes.
+- [x] ✅ The Dev APK defines `LicenseNoticesKt` in DEX. Its three Zen Maru Gothic weights, IBM Plex Mono and both Open Font License files match the source files byte for byte.
+- [ ] On Android, open both notices offline in Moksha Settings and scroll to the end of each. Verify About, version, Terms and the return to the signed-out reader after website sign-out.
 
 ## Interaction and library details
 
@@ -152,6 +157,7 @@ Use the [product specification](SPEC.md) for scope. A check covers only the resu
 ## Preferences
 
 - [x] ✅ Moksha is the default. The app remembers Moksha, Classic Light or Classic Dark, text size, line spacing and screen wake across slots. Category prompts and defaults belong to the verified owner's library.
+- [x] ✅ The Moksha theme uses Zen Maru Gothic for interface text and IBM Plex Mono for small labels. Classic Light and Classic Dark use system fonts. Article paragraphs use a serif face in all three themes.
 - [x] ✅ A local switch hides grouped like totals and loaded comment and reply counts. It leaves website privacy settings alone.
 - [ ] On Android, switch themes and counts, reopen Activity and a discussion, then restart and verify the choices. Check playback speed and captions across episodes.
 - [ ] Check publication alerts, replies, mentions, likes, restacks, followers, messages, subscriber chats and quiet hours. Verify email digest and opt-out independently of phone alerts.

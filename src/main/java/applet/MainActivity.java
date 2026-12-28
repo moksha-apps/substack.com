@@ -146,6 +146,7 @@ public final class MainActivity extends ComponentActivity {
     private boolean commentsBusy, waitingForComments;
     private LinearLayout player;
     private String observedScope;
+    private boolean ownProfile;
     private String composeOnHome;
     private boolean controlling;
     private final java.util.ArrayDeque<String> queuedControls = new java.util.ArrayDeque<>();
@@ -328,6 +329,7 @@ public final class MainActivity extends ComponentActivity {
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
+        ownProfile = false;
         composeOnHome = null;
         generation++;
         epoch = null;
@@ -538,6 +540,7 @@ public final class MainActivity extends ComponentActivity {
                 long sequence = ++delivery;
                 String actual = page.optString("path");
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
+                    ownProfile = false;
                     reader.artwork.clear();
                     reader.message(page.optBoolean("unsupported") ? "Open this filter on Substack"
                         : "Waiting for this profile tab…", true, true);
@@ -545,6 +548,7 @@ public final class MainActivity extends ComponentActivity {
                     return;
                 }
                 if (!samePage(path, actual)) {
+                    ownProfile = false;
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
                     recoverRoute(ticket);
@@ -559,6 +563,7 @@ public final class MainActivity extends ComponentActivity {
                         boolean firstProof = observedScope == null;
                         observedScope = owner;
                         path = actual;
+                        ownProfile = page.optBoolean("ownProfile");
                         // Only a verified replacement retires the previous site's players.
                         // An outside sheet can outlive the main document.
                         if (dirty && player == null) exposedMedia = false;
@@ -1090,6 +1095,10 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    boolean canOpenProfileDrafts() {
+        return ownProfile && isProfile(path) && observedScope != null && current(generation);
+    }
+
     void writeArticle() { writeArticle(-1); }
 
     private void writeArticle(int index) {
@@ -1204,6 +1213,38 @@ public final class MainActivity extends ComponentActivity {
                     site(null);
                 }, main);
         }, main);
+    }
+
+    void checkSite(java.util.function.Consumer<String> report) {
+        long ticket = generation;
+        String route = path;
+        if (offline()) { report.accept("You’re offline. Reconnect before checking this page."); return; }
+        if (!current(ticket)) { report.accept("The browser isn’t ready. Reconnect and try again."); return; }
+        String args = "{\"route\":" + JSONObject.quote(route) + "}";
+        CompletableFuture<String> result = new CompletableFuture<>();
+        Runnable timeout = () -> result.complete("Checking took too long. Try again after the page loads.");
+        handler.postDelayed(timeout, 8000);
+        session.control("main", "checkSite", args, JSON, raw -> {
+            try { return new JSONObject(raw).optString("status"); }
+            catch (Exception malformed) { return ""; }
+        }).whenCompleteAsync((status, failure) -> {
+            handler.removeCallbacks(timeout);
+            result.complete(switch (failure != null || status == null ? "" : status) {
+                case "readable" -> "The reader recognizes content on this page.";
+                case "partial" -> "The reader recognizes this page but can show only part of it.";
+                case "empty" -> "The reader recognizes this page. Substack reports an empty list.";
+                case "unsupported" -> "The reader doesn’t support this filter. Open it on Substack.";
+                case "account" -> "Couldn’t verify your account. Check your sign-in on Substack.";
+                case "loading" -> "This page is still loading. Try again when it finishes.";
+                case "moved" -> "Substack is showing a different page. Reopen the section and try again.";
+                case "unrecognized" -> "The reader couldn’t identify items on this page. The layout may have changed. Check the original on Substack.";
+                case "unknown" -> "No readable items yet. This page may be empty or still loading.";
+                default -> "Couldn’t check this page. Try again or open it on Substack.";
+            });
+        }, main);
+        result.thenAccept(message -> {
+            if (current(ticket) && route.equals(path)) report.accept(message);
+        });
     }
 
     boolean offline() {

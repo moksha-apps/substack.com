@@ -54,6 +54,139 @@ function fixture(path) {
   return {module,profile,document,link,load,batches,signal,Media,update:()=>observer([]),expire:()=>timers.splice(0).forEach(fn=>fn())};
 }
 
+test('only a matching owner and loaded profile tab offer local drafts, even without posts', () => {
+  const profile = (route, selected) => {
+    const f = fixture(route);
+    f.document.querySelector('main,[role="main"]').querySelector = () => ({textContent:selected});
+    f.load();
+    return f;
+  };
+  const own = profile('/@synthetic/posts','Posts');
+  assert.equal(own.batches[0].ownProfile, true);
+  assert.deepEqual(own.batches[0].rows, []);
+  own.profile.pathname='/@newowner';
+  own.update();
+  assert.equal(own.batches[1], null);
+  assert.equal(profile('/@synthetic','Activity').batches[0].ownProfile, true);
+  assert.equal(profile('/@synthetic2/posts','Posts').batches[0].ownProfile, undefined);
+  assert.equal(profile('/@synthetic/posts','Likes').batches[0].ownProfile, undefined);
+});
+
+test('Check site reports only the current page status without visiting a route or returning text', () => {
+  const f = fixture('/inbox/paid');
+  const main = f.document.querySelector('main,[role="main"]');
+  main.getClientRects = () => [{}];
+  const check = (status, route='/inbox/paid') => {
+    const result = f.module.controls.checkSite({route}, f.document);
+    assert.deepEqual({...result}, {status});
+    assert.equal(f.document.location.pathname, '/inbox/paid');
+  };
+  f.document.readyState='loading';
+  check('loading');
+  f.document.readyState='complete';
+  check('unknown');
+  main.innerText='You’re all caught up.';
+  check('empty');
+  main.innerText='Synthetic layout with no recognized articles';
+  check('unrecognized');
+  main.getClientRects = () => [];
+  check('unknown');
+  f.link('/home/post/p-10','Synthetic item');
+  check('readable');
+  const query=f.document.querySelector;
+  f.document.querySelector=s=>s.includes('aria-busy') ? main : query(s);
+  check('loading');
+  f.document.querySelector=query;
+  check('moved','/chat');
+  f.profile.pathname='/sign-in';
+  check('account');
+  const search = fixture('/search/term');
+  search.document.location.search='?searching=unsupported';
+  assert.equal(search.module.controls.checkSite({route:'/search/term'},search.document).status,'unsupported');
+  search.document.location.search='?searching=profile';
+  assert.equal(search.module.controls.checkSite({route:'/search/term'},search.document).status,'moved');
+});
+
+function noteFixture() {
+  const path='/@synthetic/note/c-1';
+  const f=fixture(path);
+  const origin=f.document.location.origin;
+  const bodies=[];
+  const column={querySelectorAll:()=>bodies, contains:()=>true};
+  const header={
+    parentElement:column, contains:()=>false, matches:()=>false,
+    querySelectorAll:s=>s.includes('/note/') ? [{origin,pathname:path}] : [],
+    querySelector:s=>s==='.FeedProseMirror' ? {children:[]} : null,
+  };
+  const query=f.document.querySelectorAll;
+  f.document.querySelectorAll=s=>s.includes('permalinkHeader') ? [header] : query(s);
+  function reply(id, parent, nested, closed=false) {
+    const profile='/profile/'+id+'-reader';
+    const link={origin,pathname:profile+'/note/c-'+id};
+    const author={origin,pathname:profile,textContent:'Writer '+id,querySelector:()=>null};
+    const body={innerText:'Reply '+id,contains:()=>false,closest:()=>null};
+    const container={
+      getAttribute:name=>name==='data-parent-comment-id' ? parent ?? null : null,
+      parentElement:{closest:()=>nested ?? null}
+    };
+    body.parentElement={
+      closest:()=>container, matches:()=>closed,
+      querySelectorAll:s=>s==='.FeedProseMirror' ? [body] : s.includes('/note/') ? [link] : s==='a[href]' ? [author] : [],
+      querySelector:s=>s.includes('Like') ? {} : null,
+    };
+    bodies.push(body);
+    return container;
+  }
+  function rows() {
+    f.load();
+    return f.batches[0].rows.filter(row=>row.kind==='reply');
+  }
+  return {reply,rows};
+}
+
+test('Note replies follow the identified parent, retain restrictions and cap indentation at three', () => {
+  const f=noteFixture();
+  const root=f.reply(2);
+  f.reply(7);
+  f.reply(4,'c-3');
+  f.reply(3,null,root,true);
+  f.reply(5,'4');
+  f.reply(6,'5');
+  f.reply(6,'5');
+  const rows=f.rows();
+  assert.deepEqual(rows.map(row=>row.depth),[0,1,2,3,3,0]);
+  assert.deepEqual(rows.map(row=>row.text),[2,3,4,5,6,7].map(id=>'Reply '+id));
+  assert.equal(rows[4].parent,'Writer 5');
+  assert.equal(rows[3].parent,undefined);
+  assert.equal(rows[1].closed,true);
+  assert.equal(rows[2].closed,false);
+  assert.equal(rows[1].target,'/profile/3-reader/note/c-3');
+});
+
+test('Note replies without a unique parent stay flat and each reply appears once', () => {
+  const f=noteFixture();
+  const first=f.reply(2);
+  f.reply(3,'missing');
+  f.reply(4,'3',first);
+  f.reply(5,'5');
+  f.reply(6,'7');
+  f.reply(7,'6');
+  const last=f.reply(8);
+  last.getAttribute=name=>name==='data-parent-id' ? '2' : '3';
+  const rows=f.rows();
+  assert.deepEqual(rows.map(row=>row.text),[2,3,4,5,6,7,8].map(id=>'Reply '+id));
+  assert.ok(rows.every(row=>row.depth===0 && !row.parent));
+});
+
+test('deep Note threads stop at forty replies and retain the last visible parent', () => {
+  const f=noteFixture();
+  for (let i=2;i<45;i++) f.reply(i,String(i-1));
+  const rows=f.rows();
+  assert.equal(rows.length,40);
+  assert.equal(rows.at(-1).depth,3);
+  assert.equal(rows.at(-1).parent,'Writer 40');
+});
+
 test('chat keeps valid thread links, drops duplicates and clears rows when proof changes', () => {
   const f = fixture('/chat');
   f.link('/chat/thread/2','Example','subscriber',true);

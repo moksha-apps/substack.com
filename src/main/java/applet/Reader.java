@@ -68,7 +68,7 @@ final class Reader {
         }
     }
     private final java.util.LinkedHashMap<String,Filters> previous = new java.util.LinkedHashMap<>();
-    private final java.util.ArrayDeque<String> recent = new java.util.ArrayDeque<>();
+    private final RecentSearches recent = new RecentSearches();
     private String localQuery = "", category = "All";
     private boolean newest;
     private JSONObject pendingHome;
@@ -92,7 +92,7 @@ final class Reader {
                 if ("reply".equals(block.optString("kind"))) replies.add(block);
                 else visibleRows.put(block);
             }
-            replies.sort((a,b) -> Long.compare(b.optLong("stamp"),a.optLong("stamp")));
+            newestThreadsFirst(replies);
             for (JSONObject reply : replies) visibleRows.put(reply);
             return;
         }
@@ -581,6 +581,10 @@ final class Reader {
                 Button tab = button(label, () -> { if (!destination.equals(route)) app.navigate(route); });
                 selection(tab, destination.equals(route));
                 tabs.addView(tab);
+                if (label.equals("Posts") && app.canOpenProfileDrafts())
+                    tabs.addView(button("Article drafts", () -> {
+                        if (app.canOpenProfileDrafts()) app.writeArticle();
+                    }));
                 if (tab.isSelected()) tab.post(() -> filters.scrollTo(Math.max(0, tab.getLeft() - dp(24)), 0));
             }
             tabs.addView(button("Full profile", () -> app.site(destination)));
@@ -1179,6 +1183,11 @@ final class Reader {
         boolean publication = "publication".equals(row.optString("kind"));
         boolean post = publication || "post".equals(row.optString("kind"));
         boolean reply = "reply".equals(row.optString("kind"));
+        if (reply) {
+            box.setPaddingRelative(dp(20 + row.optInt("depth") * 12), dp(10), dp(20), dp(12));
+            String parent = row.optString("parent");
+            if (!parent.isBlank()) box.addView(text("Reply to " + parent, 13, muted, Typeface.DEFAULT));
+        }
         boolean episode = "episode".equals(row.optString("kind"));
         String author = row.optString("author");
         if (!author.isBlank()) {
@@ -1568,18 +1577,23 @@ final class Reader {
     private boolean newestComments;
     private final java.util.ArrayList<JSONObject> orderedComments = new java.util.ArrayList<>();
 
+    private static void newestThreadsFirst(java.util.List<JSONObject> rows) {
+        java.util.ArrayList<java.util.ArrayList<JSONObject>> threads = new java.util.ArrayList<>();
+        for (JSONObject row : rows) {
+            if (threads.isEmpty() || row.optInt("depth") == 0) threads.add(new java.util.ArrayList<>());
+            threads.get(threads.size() - 1).add(row);
+        }
+        threads.sort((a,b) -> Long.compare(b.get(0).optLong("stamp"), a.get(0).optLong("stamp")));
+        rows.clear();
+        for (var thread : threads) rows.addAll(thread);
+    }
+
     private void updateComments() {
         orderedComments.clear();
         JSONArray source = page.optJSONArray("comments");
         if (source != null) {
-            java.util.ArrayList<java.util.ArrayList<JSONObject>> threads = new java.util.ArrayList<>();
-            for (int i=0; i<source.length(); i++) {
-                JSONObject item = source.optJSONObject(i);
-                if (threads.isEmpty() || item.optInt("depth") == 0) threads.add(new java.util.ArrayList<>());
-                threads.get(threads.size()-1).add(item);
-            }
-            if (newestComments) threads.sort((a,b) -> Long.compare(b.get(0).optLong("stamp"), a.get(0).optLong("stamp")));
-            for (var thread : threads) orderedComments.addAll(thread);
+            for (int i=0; i<source.length(); i++) orderedComments.add(source.optJSONObject(i));
+            if (newestComments) newestThreadsFirst(orderedComments);
         }
         int count = commentAdapter.getCount();
         if (count > 0) commentStatus.setText(prefs.getBoolean("hideCounts",false)
@@ -2356,7 +2370,17 @@ final class Reader {
         contents = readerDialog().setTitle("Substack · " + (version == null || version.isBlank() ? "Development build" : version))
             .setMessage("Read and draft on this device. Substack handles your account, payments and publishing. Browser profiles have separate sign-ins. Uninstalling removes local saves and drafts.")
             .setPositiveButton("Close",null).setNeutralButton("Terms",(d,i) -> app.site("/tos"))
-            .setNegativeButton("Check site",(d,i) -> app.reload()).show();
+            .setNegativeButton("Check site",(d,i) -> checkSite()).show();
+    }
+
+    private void checkSite() {
+        AlertDialog check = readerDialog().setTitle("Check site").setMessage("Checking this page…")
+            .setPositiveButton("Done",null)
+            .setNeutralButton("Open Substack",(d,i) -> app.site(null)).show();
+        contents = check;
+        app.checkSite(message -> {
+            if (contents == check && check.isShowing()) check.setMessage(message);
+        });
     }
 
     void firstUse(String owner) {
@@ -2428,11 +2452,7 @@ final class Reader {
             String value = query.getText().toString().trim();
             if (value.isEmpty()) { query.setError("Enter a search"); return; }
             if (value.equals(".") || value.equals("..") || value.length() > 180) { query.setError("Try a shorter search"); return; }
-            if (page != null) {
-                recent.remove(value);
-                recent.addFirst(value);
-                if (recent.size() > 8) recent.removeLast();
-            }
+            if (page != null) recent.record(value);
             contents.dismiss();
             app.navigate("/search/" + Uri.encode(value) + suffix[index]);
         };
@@ -2506,16 +2526,21 @@ final class Reader {
         rule(body);
 
         // Recent searches: left-aligned history rows with accessible remove.
-        if (page != null && !recent.isEmpty()) {
+        if (page != null && recent.hasTerms()) {
+            LinearLayout historyRows = column();
+            body.addView(historyRows);
             LinearLayout head = bar();
             head.setPadding(dp(16), dp(14), dp(8), dp(6));
             TextView label = text("RECENT", 11, accent, Typeface.MONOSPACE);
             label.setAllCaps(true);
             label.setLetterSpacing(.12f);
             head.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-            head.addView(button("Clear", () -> { recent.clear(); contents.dismiss(); search(); }));
-            body.addView(head);
-            for (String value : recent) {
+            head.addView(button("Clear", () -> {
+                recent.clear();
+                body.removeView(historyRows);
+            }));
+            historyRows.addView(head);
+            for (String value : recent.terms()) {
                 LinearLayout item = column();
                 LinearLayout line = bar();
                 line.setPadding(dp(16), dp(2), dp(8), dp(2));
@@ -2528,12 +2553,16 @@ final class Reader {
                 term.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                 term.setPadding(0, dp(8), dp(10), dp(8));
                 line.addView(term, new LinearLayout.LayoutParams(0, -2, 1));
-                ImageButton drop = icon("Close", muted, () -> { recent.remove(value); body.removeView(item); });
+                ImageButton drop = icon("Close", muted, () -> {
+                    recent.remove(value);
+                    if (recent.hasTerms()) historyRows.removeView(item);
+                    else body.removeView(historyRows);
+                });
                 drop.setContentDescription("Remove " + value);
                 line.addView(drop);
                 item.addView(line);
                 rule(item);
-                body.addView(item);
+                historyRows.addView(item);
             }
         }
 
