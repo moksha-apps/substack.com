@@ -762,7 +762,7 @@ public final class MainActivity extends ComponentActivity {
                             }, 450);
                         } else reader.show(page);
                         if (path.equals("/") && draft == null && !shut) {
-                            draft = new NoteDraft(this, reader, session, owner, main, worker, () -> failedDraft = owner,
+                            draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
                         if (firstProof) {
@@ -840,7 +840,7 @@ public final class MainActivity extends ComponentActivity {
         else if (draft != null && state.getBoolean("note", false)) {
             draft.edit(null);
             if (draft.editing()) state.edit().remove("note").apply();
-        } else if (draft != null) draft.recover();
+        }
     }
 
     private void commentsSettled(boolean resolved) {
@@ -891,6 +891,18 @@ public final class MainActivity extends ComponentActivity {
             }, main);
     }
 
+    /**
+     * The commands that may reach Substack's page. A command joins once the exact markup it needs has been seen there.
+     * Everything else a person can do on Substack opens the site at that item.
+     */
+    private static final java.util.Set<String> SEEN = java.util.Set.of("openComments");
+
+    /** The only way a command leaves for the page. */
+    private computer.nirvana.moksha.javasdk.ActionHandle send(Submission action) {
+        if (!SEEN.contains(action.getCommand())) throw new IllegalStateException("Not enabled");
+        return session.perform(action, "{}", JSON);
+    }
+
     void openComments() {
         if (observedScope == null || !current(generation)) return;
         if (heldBack()) { reader.talk.unavailable(); return; }
@@ -918,7 +930,7 @@ public final class MainActivity extends ComponentActivity {
                         reader.talk.unavailable();
                         return;
                     }
-                    session.perform(action, "{}", JSON).getOutcome().whenCompleteAsync((receipt, problem) -> {
+                    send(action).getOutcome().whenCompleteAsync((receipt, problem) -> {
                         if (!current(ticket)) return;
                         commentsBusy = false;
                         if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {

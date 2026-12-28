@@ -149,7 +149,7 @@ final class Drafts {
     private List<Row> noteRows() {
         List<Row> rows = new ArrayList<>();
         for (NoteDraft.Kept note : NoteDraft.kept(notes)) rows.add(new Row(first(note.text()),
-            (query == null ? "" : "Note · ") + when(note.time()), note.time(), note.text().toLowerCase(java.util.Locale.ROOT),
+            (query == null ? "" : "Note · ") + when(note.time()) + (note.sent() ? " · May be on Substack" : ""), note.time(), note.text().toLowerCase(java.util.Locale.ROOT),
             () -> worker.execute(() -> {
                 boolean ready = NoteDraft.resume(notes, note);
                 body.post(() -> {
