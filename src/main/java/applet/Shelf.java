@@ -471,35 +471,39 @@ final class Shelf {
     }
 
     void copy(JSONArray rows) {
-        if (!ready()) return;
+        if (!ready() || copying) return;
         ArrayList<Library.Item> items = new ArrayList<>();
         for (int i=0;i<rows.length();i++) {
-            Library.Item item = item(rows.optJSONObject(i));
-            if (Library.allowed(item.link)) items.add(item);
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null) items.add(item(row));
         }
         if (items.isEmpty()) { toast("No loaded saves to copy."); return; }
+        Library.Import batch = book.new Import(items);
         show(reader.readerDialog().setTitle("Copy website saves").setMessage("Preparing…")
             .setNegativeButton("Stop",null));
         copying = true;
         AlertDialog progress = dialog;
+        Button button = progress.getButton(AlertDialog.BUTTON_NEGATIVE);
         Runnable task = new Runnable() {
-            int index, added, duplicates;
             public void run() {
                 if (!ready() || !progress.isShowing()) return;
-                Library.Item item = items.get(index++);
-                if (book.items.containsKey(item.link)) duplicates++;
-                else if (book.save(item, book.importTag)) added++;
-                progress.setMessage(index + " of " + items.size() + " · " + added + " new · " + duplicates + " duplicates");
-                if (index < items.size()) handler.postDelayed(this, 70);
-                else progress.getButton(AlertDialog.BUTTON_NEGATIVE).setText("Done");
+                boolean more = batch.advance();
+                progress.setMessage(batch.summary());
+                if (more) {
+                    // Give input a turn before copying the next group.
+                    button.postOnAnimation(this);
+                } else {
+                    if (batch.added > 0) persist();
+                    button.setText("Done");
+                }
             }
         };
         progress.setOnDismissListener(d -> {
-            handler.removeCallbacks(task);
+            button.removeCallbacks(task);
             copying = false;
-            if (ready()) persist();
+            if (ready() && batch.processed < items.size() && batch.added > 0) persist();
         });
-        handler.post(task);
+        button.postOnAnimation(task);
     }
 
     private void export() {

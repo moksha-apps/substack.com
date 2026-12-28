@@ -74,8 +74,31 @@ public class LibraryTest {
             assert !text.contains("Private note");
             assert csv ? text.contains("\"'=synthetic\"") : text.contains("&lt;script&gt;") && !text.contains("<script>");
         }
+        var loaded = new java.util.ArrayList<Library.Item>();
+        for (int i=1; i<=24; i++) loaded.add(item(i));
+        loaded.add(item(2));
+        loaded.add(new Library.Item("https://substack.com/chat/123", "", "Unavailable", 1));
+        Library collection = new Library();
+        assert collection.category(null, "Weekend", 1);
+        collection.importTag = "Weekend";
+        Library.Import partial = collection.new Import(loaded);
+        assert partial.advance();
+        assert partial.added > 0 && partial.added < 24;
+        assert collection.items.get(item(1).link).tags.contains("Weekend");
+        collection.items.get(item(1).link).note = "Keep this";
+        Library resumed = Library.read(new ByteArrayInputStream(encode(collection,true,true)),true);
+        Library.Import rest = resumed.new Import(loaded);
+        while (rest.advance()) {}
+        assert rest.added == 24 - partial.added && rest.duplicates == partial.added + 1;
+        assert rest.skipped == 1 && rest.full == 0 && rest.processed == loaded.size();
+        assert resumed.items.get(item(1).link).note.equals("Keep this");
+        assert resumed.items.get(item(24).link).tags.contains("Weekend");
+        assert !rest.advance() && rest.processed == loaded.size();
         for (int id = 3; id <= Library.LIMIT; id++) assert book.save(item(id),"");
         assert !book.save(item(9999),"");
+        Library.Import overflow = book.new Import(Arrays.asList(item(1), item(9999)));
+        assert !overflow.advance() && overflow.full == 1 && overflow.duplicates == 1 && overflow.added == 0;
+        assert overflow.summary().contains("library is full");
         System.out.println("Library checks passed");
     }
 }

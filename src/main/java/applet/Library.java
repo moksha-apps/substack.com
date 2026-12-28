@@ -58,6 +58,34 @@ final class Library {
         return true;
     }
 
+    /** One bounded pass over the loaded page. A new pass after Stop skips saved links. */
+    final class Import {
+        private static final int BATCH = 8;
+        private final List<Item> rows;
+        private final String category = importTag;
+        int processed, added, duplicates, full, skipped;
+
+        Import(List<Item> rows) { this.rows = rows; }
+
+        boolean advance() {
+            int end = Math.min(processed + BATCH, rows.size());
+            while (processed < end) {
+                Item item = rows.get(processed++);
+                if (items.containsKey(item.link)) duplicates++;
+                else if (items.size() >= LIMIT) full++;
+                else if (save(item, category)) added++;
+                else skipped++;
+            }
+            return processed < rows.size();
+        }
+
+        String summary() {
+            return processed + " of " + rows.size() + " · " + added + " new · " + duplicates + " duplicates"
+                + (skipped == 0 ? "" : " · " + skipped + " unavailable")
+                + (full == 0 ? "" : " · " + full + " skipped because the library is full");
+        }
+    }
+
     boolean category(String old, String name, int color) {
         name = name.trim();
         if (name.isBlank() || name.length() > 40 || color < 0 || color >= COLORS.length) return false;
