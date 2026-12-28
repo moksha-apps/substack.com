@@ -1258,7 +1258,8 @@ startAgent(definePageModule({
         return {status: 'unknown'};
       return {status: 'unrecognized'};
     },
-    // Says that nobody is signed in only when the page shows it. No answer about an account is not that.
+    // Says that nobody is signed in only when Substack's own session data says so outright.
+    // A Sign in button proves nothing: it can be drawn before the account is, or stand in a sheet.
     accountState(_args: Record<string, never>, doc: Document) {
       if (doc.location.origin !== 'https://substack.com' || doc.readyState !== 'complete') return 'unknown';
       if (/^\/(?:sign-in|account)(?:\/|$)/.test(doc.location.pathname) || owner(doc)) return 'unknown';
@@ -1267,13 +1268,9 @@ startAgent(definePageModule({
         const text = doc.querySelector('script#preloads-json[type="application/json"]')?.textContent;
         let data = text ? JSON.parse(text) : undefined;
         if (typeof data === 'string') data = JSON.parse(data);
-        if (data?.user?.id || data?.user_id || data?.currentUser?.id) return 'unknown';
+        const named = [data?.user_id, data?.currentUser].some(value => value !== undefined && value !== null);
+        return data && Object.hasOwn(data, 'user') && data.user === null && !named ? 'signedOut' : 'unknown';
       } catch { return 'unknown'; }
-      const offered = [...doc.querySelectorAll<HTMLElement>('a[href],button')].some(item =>
-        item.getClientRects().length > 0 && !item.closest('article,[role="article"],iframe') &&
-        /^(?:sign in|log in)$/i.test(item.textContent?.trim() ?? '') &&
-        (!(item instanceof HTMLAnchorElement) || item.origin === 'https://substack.com' && item.pathname === '/sign-in'));
-      return offered ? 'signedOut' : 'unknown';
     },
     revealSetting(args: {title: string}, doc: Document) {
       if (doc.location.pathname !== '/settings' || !owner(doc)) return false;

@@ -367,10 +367,14 @@ public final class MainActivity extends ComponentActivity {
                 prefs().edit().putBoolean("suspended-" + slot, true).apply();
             }
             visit = null;
+            if (website && leaving != null && leaving.ticket >= 0) leaving = null; // Its own visit is over.
             if (website) playback.stop(); // Someone else could sign in there.
             invalidate();
-            if (!website) reload();
-            else playback.website();
+            if (!website) {
+                reload();
+                // Only the page that follows the visit can say what came of it.
+                if (leaving != null) leaving.ticket = generation;
+            } else playback.website();
         } else if (signal instanceof SessionSignal.Account account) {
             if (epoch != null && (!account.getVerified() || !epoch.equals(account.getEpoch()))) {
                 rememberEditor();
@@ -663,7 +667,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void unproved(long ticket, long deadline) {
         if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-        else if (leaving != null) { playback.leave(); reader.unsure(leaving.erase()); }
+        else if (leaving != null) unsure();
         else if (out && path.equals("/")) return;
         else {
             boolean kept = openKept();
@@ -1080,19 +1084,19 @@ public final class MainActivity extends ComponentActivity {
         } else reader.notice("Check your sign-in before writing a Note.");
     }
 
-    void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null); }
+    void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null, null); }
 
     /** Shows the item an unanswered change was for. Only seeing that page lets the next change go. */
-    void check(Changes changes) { verifiedVisit(changes.where(), "See if your change is there, then close", changes.look()); }
+    void check(Changes changes) { verifiedVisit(changes.where(), "See if your change is there, then close", changes.look(), null); }
 
-    private void verifiedVisit(String target, String hint, Runnable shown) {
+    private void verifiedVisit(String target, String hint, Runnable shown, Leaving leave) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope,error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            site(target, hint, shown);
+            site(target, hint, shown, leave);
         },main);
     }
 
@@ -1114,8 +1118,19 @@ public final class MainActivity extends ComponentActivity {
         return shelf != null;
     }
 
-    /** The account that asked to sign out, and if its files should go too. It lasts only as long as this window. */
-    private record Leaving(String owner, boolean erase) {}
+    /**
+     * One request to sign out, and if the files should go too. It belongs to the visit it opened and to the page
+     * that follows it. Any other visit, a failure, ten minutes or a restart ends it.
+     */
+    private static final class Leaving {
+        final String owner;
+        final boolean erase;
+        /** The page that came after the visit, or -1 while Substack is still open. */
+        long ticket = -1, until;
+        boolean opened;
+        Leaving(String owner, boolean erase) { this.owner = owner; this.erase = erase; }
+        boolean answers(long page) { return opened && ticket == page && SystemClock.elapsedRealtime() < until; }
+    }
     private Leaving leaving;
     /** Substack said nobody is signed in, and nothing since could have changed that. */
     private boolean out;
@@ -1125,8 +1140,15 @@ public final class MainActivity extends ComponentActivity {
 
     void signOut(boolean erase) {
         if (observedScope == null) return;
-        leaving = new Leaving(observedScope, erase);
-        verifiedVisit("/", "Open your profile menu and choose Sign out");
+        verifiedVisit("/", "Open your profile menu and choose Sign out", null, new Leaving(observedScope, erase));
+    }
+
+    /** The visit ended without an answer, so everything stays. */
+    private void unsure() {
+        boolean erase = leaving.erase;
+        leaving = null;
+        playback.leave();
+        reader.unsure(erase);
     }
 
     /** An account is proved, so the one that asked to leave either stayed or was replaced. */
@@ -1134,10 +1156,11 @@ public final class MainActivity extends ComponentActivity {
         Leaving left = leaving;
         leaving = null;
         if (left == null) return;
-        if (left.owner().equals(owner)) reader.notice(left.erase() ? "You're still signed in. Nothing was removed." : "You're still signed in");
+        if (left.owner.equals(owner)) reader.notice(left.erase ? "You're still signed in. Nothing was removed." : "You're still signed in");
         else {
             worker.execute(() -> dropShares(shared(), 0));
-            if (left.erase()) erase(left.owner(), true);
+            if (left.erase && left.answers(generation)) erase(left.owner, true);
+            else if (left.erase) reader.notice("The other account's saved posts and drafts are still on this phone");
         }
     }
 
@@ -1151,7 +1174,7 @@ public final class MainActivity extends ComponentActivity {
     /** Substack itself says that nobody is signed in. */
     private void signedOut() {
         Leaving left = leaving;
-        boolean unfinished = signing;
+        boolean unfinished = signing, remove = left != null && left.erase && left.answers(generation);
         leaving = null;
         signing = false;
         out = true;
@@ -1167,7 +1190,7 @@ public final class MainActivity extends ComponentActivity {
         reader.forget();
         worker.execute(() -> dropShares(shared(), 0));
         prefs().edit().remove("suspended-" + slot).apply();
-        if (left != null && left.erase()) erase(left.owner(), true);
+        if (remove) erase(left.owner, true);
         else {
             if (left != null) outcome = Reader.Left.KEPT;
             if (unfinished) { openKept(); reader.message(Reader.UNFINISHED, true); } else drawOut();
@@ -1305,10 +1328,11 @@ public final class MainActivity extends ComponentActivity {
         site(target, "Close to return to your reader");
     }
 
-    void site(String target, String detail) { site(target, detail, null); }
+    void site(String target, String detail) { site(target, detail, null, null); }
 
-    private void site(String target, String detail, Runnable shown) {
+    private void site(String target, String detail, Runnable shown, Leaving leave) {
         if (session == null || website) return;
+        leaving = leave;
         signing = "/sign-in".equals(target);
         playback.stop();
         invalidate();
@@ -1320,9 +1344,16 @@ public final class MainActivity extends ComponentActivity {
         ready.whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
+            if (leave != null) leave.until = SystemClock.elapsedRealtime() + 600_000;
             visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent));
             visit.whenCompleteAsync((opened, error) -> {
-                if (error == null && opened && shown != null) shown.run();
+                boolean open = error == null && opened;
+                if (open && leave != null) leave.opened = true;
+                if (!open && leave != null && leaving == leave) {
+                    if (current(ticket)) { invalidate(); unsure(); return; }
+                    leaving = null;
+                }
+                if (open && shown != null) shown.run();
                 if (current(ticket) && (error != null || !opened)) read(true);
             }, main);
         }, main);
@@ -1358,8 +1389,8 @@ public final class MainActivity extends ComponentActivity {
         rememberEditor();
         invalidate();
         // Without a connection the last account is still the one here. Otherwise nothing proves it any more.
-        if (leaving != null || !offline() || !openKept()) playback.leave();
-        if (leaving != null) { reader.unsure(leaving.erase()); return; }
+        if (leaving != null) { unsure(); return; }
+        if (!offline() || !openKept()) playback.leave();
         reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
     }
 
