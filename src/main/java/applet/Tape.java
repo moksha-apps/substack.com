@@ -96,8 +96,8 @@ final class Tape {
     /** Wanted is what the person asked for. Sound follows it whenever the episode is ready. */
     private boolean wanted, held, begun, broken, asked, listening;
     private int request, from;
-    /** Tells one stay in the player from the next, also when the same episode comes back. */
-    private int turn;
+    /** Tells one stay in the player from every other, also after the applet was closed in between. */
+    private String turn = "";
     /** The last place that was heard and when, to notice a stream that no longer moves. */
     private int movedTo;
     private long movedAt;
@@ -111,7 +111,7 @@ final class Tape {
     boolean on() { return row != null; }
     JSONObject row() { return row; }
     boolean playing(String id) { return on() && !id.isEmpty() && id.equals(Downloads.id(row)); }
-    int turn() { return turn; }
+    String turn() { return turn; }
     String key() { return on() ? "local-" + Downloads.id(row) : ""; }
 
     // One Play and everything that follows from it
@@ -225,7 +225,7 @@ final class Tape {
         try { row.put("target", episode.optString("target")); }
         catch (JSONException impossible) { throw new AssertionError(impossible); }
         from = at;
-        turn++;
+        turn = java.util.UUID.randomUUID().toString();
         begun = broken = away = false;
         stored = kept != null;
         open = false;
@@ -306,7 +306,7 @@ final class Tape {
         ahead.clear();
         ahead.addAll(links.subList(1, links.size()));
         page = List.of();
-        turn++;
+        turn = java.util.UUID.randomUUID().toString();
         from = at;
         begun = broken = stored = open = asked = wanted = false;
         away = true;
