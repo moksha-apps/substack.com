@@ -34,7 +34,8 @@ function fixture(path) {
   class Media {}
   runInNewContext(source, {
     document, ...page, HTMLMediaElement:Media, crypto:{randomUUID:()=>"synthetic-key"},
-    URLSearchParams, TextEncoder, URL, window:{setTimeout: fn => fn(),clearTimeout(){}},
+    URLSearchParams, TextEncoder, URL, NodeFilter:{SHOW_TEXT:4},
+    getComputedStyle:element=>({visibility:element.visibility}), window:{setTimeout: fn => fn(),clearTimeout(){}},
     MutationObserver:class { constructor(fn) { observer=fn; } observe(){} disconnect(){} }
   });
   function link(target,title,kind='',unread=false) {
@@ -83,12 +84,108 @@ test('activity filters links and drops a late delivery after navigation', () => 
   assert.equal(f.batches.length,2);
 });
 
+test('activity keeps unread likes separate, preserves mentions and limits profile links', () => {
+  const f = fixture('/activity');
+  f.link('/home/post/p-1','First liked your post');
+  f.link('/home/post/p-1','Second liked your post','',true);
+  f.link('/home/post/p-1','Third liked your post','',true);
+  f.link('/home/post/p-1','Third liked your post','',true);
+  f.link('/home/post/p-2','Another liked your post','',true);
+  f.link('/@reader','Example started following you');
+  f.link('/@ignore','Profile');
+  f.link('/home/post/p-3','Example mentioned you');
+  f.load();
+  const {rows,activityBadge} = f.batches[0];
+  assert.equal(activityBadge,true);
+  assert.deepEqual(rows.map(row=>row.category),['Likes','Likes','Likes','Followers','Replies']);
+  assert.deepEqual(rows.map(row=>row.unread),[true,true,false,false,false]);
+  assert.deepEqual(rows[0].others,['Third liked your post']);
+  assert.equal(rows[4].mention,true);
+  assert.equal(rows[3].target,'/@reader');
+  f.profile.pathname='/@other';
+  f.update();
+  assert.equal(f.batches[1],null);
+});
+
+test('folded likes count against the loaded window before grouping', () => {
+  const f = fixture('/activity');
+  for (let i=0;i<25;i++) f.link('/home/post/p-7','Example '+i+' liked your post','',i===24);
+  f.load();
+  const {rows,more,activityBadge} = f.batches[0];
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].others.length,23);
+  assert.equal(more,true);
+  assert.equal(activityBadge,false);
+});
+
 test('pagination reserves the next visible row without exposing it', () => {
   const f = fixture('/chat');
   for (let i=0;i<25;i++) f.link('/chat/'+i,'Example '+i);
   f.load();
   assert.equal(f.batches[0].more,true);
   assert.equal(f.batches[0].rows.length,24);
+});
+
+test('settings exposes only visible headings and reveals a uniquely named section on request', () => {
+  const f = fixture('/settings');
+  let scrolled = 0;
+  const item = (textContent,hidden=false,editor=false) => ({
+    textContent, parentElement:{
+      closest:()=>editor, getClientRects:()=>[{}],visibility:hidden?'hidden':'visible',
+      scrollIntoView() { scrolled++; }
+    }
+  });
+  const items = [item('Privacy'),item('Privacy'),item('Subscriptions',true),item('Email settings',false,true),
+    item('Synthetic field value'),item('Security')];
+  f.document.createTreeWalker = () => {
+    let index=0;
+    return {nextNode:()=>items[index++]};
+  };
+  f.load();
+  assert.deepEqual(f.batches[0].rows.map(row=>row.title),['Privacy','Security']);
+  assert.equal(scrolled,0);
+  const reveal=title=>f.module.controls.revealSetting({title},f.document);
+  assert.equal(reveal('Subscriptions'),false);
+  assert.equal(reveal('Privacy'),true);
+  f.document.location.pathname='/';
+  assert.equal(reveal('Privacy'),false);
+  assert.equal(scrolled,1);
+});
+
+test('Inbox canonicalizes duplicate post links and clears stale rows after owner proof disappears', () => {
+  const f = fixture('/inbox');
+  f.link('/inbox/post/7','Synthetic article');
+  f.link('/home/post/p-7','Same article');
+  f.link('/inbox/post/8','Next article');
+  f.link('/chat/8','Wrong section');
+  f.load();
+  assert.deepEqual(f.batches[0].rows.map(row=>row.target),['/home/post/p-7','/home/post/p-8']);
+  f.profile.pathname = '/settings';
+  f.update();
+  assert.equal(f.batches[1],null);
+});
+
+test('Explore preserves topic order and a replaced query cannot repaint the search', () => {
+  const f = fixture('/explore');
+  f.link('/discover/books','Books');
+  f.link('/discover/books','Already shown');
+  f.link('/discover/news','News');
+  f.load();
+  assert.deepEqual(f.batches[0].rows.map(row=>row.title),['Books','News']);
+  const search=fixture('/search/books');
+  search.document.location.search='?searching=profile';
+  const query=search.document.querySelectorAll;
+  const link = (url,innerText)=>Object.assign(new URL(url),{innerText});
+  search.document.querySelectorAll = selector => selector.includes('searchResultRow') ? [
+    link('https://substack.com/@sample','Synthetic profile'),
+    link('https://example.org/@sample','Outside profile'),
+    link('https://substack.com/@sample','Duplicate')
+  ] : query(selector);
+  search.load();
+  assert.deepEqual(search.batches[0].rows.map(row=>row.target),['https://substack.com/@sample']);
+  search.document.location.search='?searching=publication';
+  search.update();
+  assert.equal(search.batches[1],null);
 });
 
 test('commands refuse an ambiguous or missing editor and discussion', () => {

@@ -113,6 +113,7 @@ final class Reader {
             }
             if (!query.isEmpty()) {
                 String value = row.optString("author") + " " + row.optString("title") + " " + row.optString("text");
+                if (row.has("others")) value += " " + row.optString("others");
                 if (!value.toLowerCase(java.util.Locale.ROOT).contains(query)) continue;
             }
             boolean include = switch (category) {
@@ -125,6 +126,8 @@ final class Reader {
             if (include) matches.add(row);
         }
         if (newest) matches.sort((a,b) -> Long.compare(b.optLong("stamp"),a.optLong("stamp")));
+        if (newest && destination.equals("/activity"))
+            matches.sort((a,b) -> Boolean.compare(b.optBoolean("unread"),a.optBoolean("unread")));
         visibleRows = new JSONArray(matches);
     }
 
@@ -681,6 +684,10 @@ final class Reader {
             boolean active = route.equals(destination) || route.equals("/inbox/podcasts") && destination.startsWith("/inbox/podcasts/")
                 || route.equals("/inbox") && destination.startsWith("/inbox/") && !destination.startsWith("/inbox/podcasts");
             Button tab = button(names[i], () -> openSection(route));
+            if (route.equals("/activity") && page != null && page.optBoolean("activityBadge")) {
+                tab.setText("Activity •");
+                tab.setContentDescription("Activity, unread notifications");
+            }
             tab.setSelected(active);
             tab.setTextColor(active ? ink : muted);
             tab.setTextSize(12);
@@ -904,7 +911,9 @@ final class Reader {
             if (matchRow >= 0) relocateMatch(page.optJSONArray("rows"), rows);
             boolean restore = !scrolling && list.getChildCount() > 0;
             if (restore) rememberAnchor();
+            boolean badgeChanged = page.optBoolean("activityBadge") != data.optBoolean("activityBadge");
             page = data;
+            if (badgeChanged && !article) bars();
             filterRows();
             if (restore) resolveAnchor(path);
             more.setEnabled(true);
@@ -969,7 +978,7 @@ final class Reader {
             public long getItemId(int index) { return index; }
             public View getView(int index, View convert, ViewGroup parent) {
                 JSONObject row = rows().optJSONObject(index);
-                return article ? paragraph(row, convert, index) : card(row, convert);
+                return article ? paragraph(row, convert, index) : card(row, convert, index);
             }
         };
         list.setAdapter(adapter);
@@ -1006,7 +1015,7 @@ final class Reader {
         pendingPosition = -1;
     }
 
-    private View card(JSONObject row, View convert) {
+    private View card(JSONObject row, View convert, int index) {
         LinearLayout box = convert instanceof LinearLayout ? (LinearLayout) convert : column();
         box.removeAllViews();
         box.setAccessibilityDelegate(null);
@@ -1021,13 +1030,39 @@ final class Reader {
             TextView subject = text(row.optString("title"), 17, ink, Typeface.DEFAULT_BOLD);
             subject.setLineSpacing(0,1.1f);
             subject.setPadding(0, dp(6), 0, dp(6));
-            if (row.optBoolean("unread")) box.addView(text("Unread",13,accent,Typeface.DEFAULT_BOLD));
-            String category = row.optString("category");
-            if (!category.isEmpty()) box.addView(text(category,13,muted,Typeface.DEFAULT));
+            boolean unread = row.optBoolean("unread");
+            if (destination.equals("/activity") && visibleRows.optJSONObject(0).optBoolean("unread")
+                    && (index == 0 || visibleRows.optJSONObject(index-1).optBoolean("unread") != unread)) {
+                TextView section = text(unread ? "New" : "Earlier",21,ink,Typeface.DEFAULT_BOLD);
+                section.setPadding(0,dp(8),0,dp(12));
+                ViewCompat.setAccessibilityHeading(section,true);
+                box.addView(section);
+            }
+            if (unread) box.addView(text("Unread",13,accent,Typeface.DEFAULT_BOLD));
+            String kind = row.optBoolean("mention") ? "Mention" : row.optString("category");
+            JSONArray others = row.optJSONArray("others");
+            if (others != null) kind = (1 + others.length()) + " like notifications";
+            if (!row.optString("when").isEmpty()) kind += (kind.isEmpty() ? "" : " · ") + row.optString("when");
+            if (!kind.isEmpty()) box.addView(text(kind,13,muted,Typeface.DEFAULT));
             box.addView(subject);
+            if (others != null) {
+                TextView details = text("",15,ink,Typeface.DEFAULT);
+                StringBuilder lines = new StringBuilder();
+                for (int i=0; i<others.length(); i++) lines.append(others.optString(i)).append('\n');
+                details.setText(lines.toString().trim());
+                details.setVisibility(View.GONE);
+                Button expand = button("Show other likes",() -> {});
+                expand.setOnClickListener(v -> {
+                    boolean show = details.getVisibility() == View.GONE;
+                    details.setVisibility(show ? View.VISIBLE : View.GONE);
+                    expand.setText(show ? "Hide other likes" : "Show other likes");
+                });
+                box.addView(expand);
+                box.addView(details);
+            }
             String target = row.optString("target");
             String route = destination;
-            boolean articleLink = route.equals("/activity") && MainActivity.isDetail(target);
+            boolean articleLink = route.equals("/activity") && (MainActivity.isDetail(target) || MainActivity.isProfile(target));
             box.addView(text(articleLink ? "Open in reader" : "Review on Substack", 14, accent, Typeface.DEFAULT_BOLD));
             box.setOnClickListener(v -> {
                 if (!route.equals(destination) || page == null) return;
@@ -1294,7 +1329,7 @@ final class Reader {
         String kind = row.optString("kind");
         String value = row.optString("text");
         if (kind.equals("player")) return button("Open " + value.toLowerCase(java.util.Locale.ROOT), app::playMedia);
-        if (kind.equals("reply")) return card(row, convert);
+        if (kind.equals("reply")) return card(row, convert, index);
         if (kind.equals("byline") || kind.equals("actions")) {
             LinearLayout box = column();
             box.setPadding(dp(20), 0, dp(20), dp(6));

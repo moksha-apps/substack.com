@@ -139,7 +139,8 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 ## 9. Activity
 
 - [x] ✅ Filter loaded notifications by action and open the original after consent.
-- [ ] Verify populated tabs, unread markers and grouped likes.
+- [x] ✅ Show a badge for explicit unread markers, group new activity and combine likes on the same item. Include mentions in Replies.
+- [ ] Verify a populated account and non-English notification labels.
 - [x] ✅ Open Android notification settings.
 - [ ] Verify delivery of an alert.
 
@@ -183,7 +184,6 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 - [x] ✅ Resolve the intended single-account experience against existing browser slots.
 - [ ] Keep local drafts and viewing state attached to the correct owner.
-- [ ] Group activity into new and earlier events, aggregate likes and distinguish mentions, replies, restacks and new followers.
 - [x] ✅ Undo hiding Home items, phone Inbox changes and removing saves.
 - [ ] Verify Undo for relationship changes on Substack.
 - [ ] Check the audience and delivery options before final publication.

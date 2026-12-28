@@ -1072,7 +1072,7 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (path.equals("/activity") && isDetail(target)) {
+            if (path.equals("/activity") && (isDetail(target) || isProfile(target))) {
                 navigate(target);
                 return;
             }

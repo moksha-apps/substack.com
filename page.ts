@@ -300,6 +300,30 @@ function settingsSections(doc: Document) {
   return found;
 }
 
+type AccountEvent = {
+  kind: 'accountLink'; title: string; target: string; category: string; unread: boolean;
+  mention: boolean; others?: string[];
+};
+
+// Group only within the current window. Loading more must preserve the page boundary.
+function groupActivity(events: AccountEvent[]) {
+  const likes = new Map<string, AccountEvent>();
+  const rows: AccountEvent[] = [];
+  for (const event of events) {
+    if (event.category === 'Likes') {
+      const key = String(event.unread) + event.target;
+      const first = likes.get(key);
+      if (first) {
+        (first.others ??= []).push(event.title);
+        continue;
+      }
+      likes.set(key,event);
+    }
+    rows.push(event);
+  }
+  return rows.sort((a,b) => Number(b.unread) - Number(a.unread));
+}
+
 function extract(doc: Document, profile: string, visible: number) {
   const limit = visible + 1;
   const pathname = doc.location.pathname;
@@ -309,7 +333,8 @@ function extract(doc: Document, profile: string, visible: number) {
     return JSON.stringify({ path: pathname + doc.location.search, unsupported: true });
   const posts = pathname.startsWith('/search/') && filter === 'all_posts';
   const path = posts || directory ? pathname + '?searching=' + filter : pathname;
-  const data = { path, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
+  const activityBadge = !!doc.querySelector('a[href="/activity"][data-unread="true"],a[href="/activity"] [aria-label="Unread"]');
+  const data = { path, activityBadge, rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (path === '/activity' || path === '/chat' || path === '/settings') {
@@ -319,12 +344,14 @@ function extract(doc: Document, profile: string, visible: number) {
     } else if (main) {
       const seen = new Set<string>();
       const activity = path === '/activity';
+      const events: AccountEvent[] = [];
       for (const node of main.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        if (data.rows.length >= limit) break;
+        if (events.length >= limit) break;
         if (!node.getClientRects().length || node.closest('nav,footer,[hidden],[inert],[aria-hidden=true],[role=dialog]')) continue;
         if (node.origin !== 'https://substack.com' || node.username || node.password || node.search || node.hash) continue;
         const target = node.pathname;
-        if (activity && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
+        const follower = activity && /^\/@[\w.-]+$/.test(target) && /\b(?:followed you|started following you)\b/i.test(node.innerText);
+        if (activity && !follower && !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(target) && !notePath.test(target)) continue;
         if (path === '/chat' && !/^\/chat\/(?:thread\/)?[0-9]+$/.test(target)) continue;
         const lines = node.innerText.split('\n').map(x => x.trim()).filter(Boolean);
         const title = lines.slice(0, activity ? 2 : 1).join(' · ').slice(0, 150);
@@ -334,11 +361,18 @@ function extract(doc: Document, profile: string, visible: number) {
         if (seen.has(key)) continue;
         seen.add(key);
         const unread = node.matches('[data-unread="true"]') || !!node.querySelector('[aria-label="Unread"]');
-        const category = activity ? (/\brestacked\b/i.test(title) ? 'Restacks' : /\b(?:replied|mentioned)\b/i.test(title) ? 'Replies'
+        const category = activity ? (follower ? 'Followers' : /\brestacked\b/i.test(title) ? 'Restacks' : /\b(?:replied|mentioned)\b/i.test(title) ? 'Replies'
           : /\bliked\b/i.test(title) ? 'Likes' : /\bfollowed\b/i.test(title) ? 'Followers' : '')
           : node.dataset.chatType === 'direct' ? 'Direct' : node.dataset.chatType === 'subscriber' ? 'Subscriber' : '';
-        data.rows.push({kind: 'accountLink', title, target, category, unread, ...timestamp(node)});
+        events.push({kind: 'accountLink', title, target, category, unread,
+          mention: category === 'Replies' && /\bmentioned\b/i.test(title), ...timestamp(node)});
       }
+      if (events.length > visible) {
+        events.length = visible;
+        data.more = visible < 120;
+      }
+      if (activity && events.some(event => event.unread)) data.activityBadge = true;
+      data.rows = activity ? groupActivity(events) : events;
       if (!data.rows.length && activity && /you don[’']t have any activity yet/i.test((main as HTMLElement).innerText))
         data.empty = 'No activity yet';
     }
