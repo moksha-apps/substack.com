@@ -181,7 +181,7 @@ final class Tape {
         from = at;
         begun = broken = false;
         stored = kept != null;
-        open = stored && row.optBoolean("open");
+        open = false;
         page = List.of();
         this.asked = asked;
         if (asked) wanted = true;
@@ -189,8 +189,23 @@ final class Tape {
         back();
         handler.postDelayed(slow, PATIENCE);
         if (screen != null) screen.turned();
-        if (kept != null) load(Downloads.file(context, owner, id).getPath());
+        if (kept != null) {
+            establish(id);
+            load(Downloads.file(context, owner, id).getPath());
+        }
         else { report(); find(id); }
+    }
+
+    /** A download plays without asking, but its name leaves the applet only while the episode is open to everyone. */
+    private void establish(String id) {
+        boolean before = row.optBoolean("everyone");
+        if (offline()) { open = before; return; }
+        int mine = request;
+        Episode.find(id, found -> {
+            if (mine != request) return;
+            open = found.reached() ? found.row() != null : before;
+            report();
+        });
     }
 
     /** Asks Substack for the recording each time, because an episode can close after it was put in a list. */

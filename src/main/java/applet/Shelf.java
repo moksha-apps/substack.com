@@ -272,7 +272,6 @@ final class Shelf {
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) small.put(name, row.get(name));
-            if (small.has("sound")) small.put("open", true);
             all.put(link(row), small.put("kind", "episode"));
             for (String link : book.queue) if (all.has(link)) kept.put(link, all.get(link));
         } catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
@@ -285,10 +284,7 @@ final class Shelf {
     private JSONObject known(JSONObject details, String link) {
         for (JSONObject row : downloads.list()) if (link(row).equals(link)) return row;
         JSONObject row = details.optJSONObject(link);
-        if (row != null) {
-            if (!row.optBoolean("open")) row.remove("sound"); // Written before only open episodes kept their recording.
-            return row;
-        }
+        if (row != null) return row;
         String title = book == null ? "" : book.titles.getOrDefault(link, "");
         try { return title.isEmpty() ? null : new JSONObject().put("kind", "episode").put("target", link).put("headline", title); }
         catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }

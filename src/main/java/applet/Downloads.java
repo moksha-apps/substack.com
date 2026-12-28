@@ -27,7 +27,9 @@ final class Downloads {
     /** One download, waiting or running. */
     static final class Job {
         final String id;
-        final JSONObject row;
+        /** What was asked for, until Substack's current record of the episode takes its place. */
+        JSONObject row;
+        private volatile String sound;
         volatile long received, total;
         volatile boolean stopped;
         private volatile HttpsURLConnection connection;
@@ -41,7 +43,7 @@ final class Downloads {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final LinkedHashMap<String, JSONObject> kept = new LinkedHashMap<>();
     private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
-    private Thread running;
+    private Job running;
     private boolean closed, loaded;
     /** Redraws whatever shows the list. */
     Runnable watcher;
@@ -116,7 +118,7 @@ final class Downloads {
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "home", "author", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) copy.put(name, row.get(name));
-            copy.put("kind", "episode").put("open", true); // Only episodes for everyone are offered.
+            copy.put("kind", "episode");
         } catch (JSONException impossible) { return; }
         jobs.put(id, new Job(id, copy));
         if (!quietly) reader.notice("Downloading", "View", reader::downloads);
@@ -154,13 +156,27 @@ final class Downloads {
 
     private void next() {
         if (running != null || closed || jobs.isEmpty()) return;
-        Job job = jobs.values().iterator().next();
-        running = new Thread(() -> {
-            String problem = fetch(job);
-            handler.post(() -> finish(job, problem));
-        }, "episode-download");
-        running.start();
+        Job job = running = jobs.values().iterator().next();
         handler.postDelayed(this::tick, 400);
+        // An episode can close or get another recording after it was listed, so every download asks again.
+        Episode.find(job.id, found -> {
+            if (closed || job.stopped) { finish(job, ""); return; }
+            if (found.row() == null) {
+                finish(job, found.reached() ? "Substack doesn't offer this episode to everyone, so it can't be downloaded" : "Substack didn't answer. The episode wasn't downloaded.");
+                return;
+            }
+            try {
+                JSONObject row = new JSONObject(job.row.toString());
+                for (String name : new String[]{"headline", "text", "pub", "cover", "seconds", "stamp", "sound"})
+                    if (found.row().has(name)) row.put(name, found.row().get(name));
+                job.row = row.put("everyone", true);
+            } catch (JSONException impossible) { throw new AssertionError(impossible); }
+            job.sound = job.row.optString("sound");
+            new Thread(() -> {
+                String problem = fetch(job);
+                handler.post(() -> finish(job, problem));
+            }, "episode-download").start();
+        });
     }
 
     private void tick() {
@@ -193,7 +209,7 @@ final class Downloads {
                 if (job.stopped) return "";
                 if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
             }
-            URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.row.optString("sound") + "/src");
+            URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.sound + "/src");
             for (int hop = 0; ; hop++) {
                 HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
                 job.connection = connection;

@@ -501,19 +501,26 @@ function outdated(fact: Fact, key: string, name: string, sent: number) {
   return !(sent >= Math.max(Number(fact[name + 'At'] ?? 0), askedAt.get(key + ':' + name) ?? 0));
 }
 
-/** Keeps known values only, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
+/** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
+const stated = ['open', 'sound', 'paid', 'liked', 'restacked'];
+
+/** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
   const fact = store.get(key) ?? {};
   const older = readAt < Number(fact.at ?? 0);
   const late = Object.keys(choices).filter(name => outdated(fact, key, name, readAt));
   for (const [name, item] of Object.entries(next)) {
-    if (item === undefined || item === '' || older && name in fact) continue;
+    if (older && (name in fact || stated.includes(name))) continue;
     if (late.some(choice => name === choice || name === choices[choice])) continue;
+    if (item === undefined || item === '') {
+      if (stated.includes(name)) delete fact[name];
+      continue;
+    }
     fact[name] = item;
     if (name in choices) fact[name + 'At'] = readAt;
   }
   if (!older) fact.at = readAt;
-  // A recording stops being offered as soon as its post is known not to be open to everyone.
+  // A recording is only offered while its post is known to be open to everyone.
   if (fact.open !== true) delete fact.sound;
   store.delete(key);
   store.set(key, fact);
