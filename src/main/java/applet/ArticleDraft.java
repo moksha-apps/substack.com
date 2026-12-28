@@ -36,6 +36,12 @@ final class ArticleDraft {
         return -1;
     }
 
+    /** Removes the article that was shown. One written in its place since then stays. */
+    static boolean erase(SharedPreferences storage, int index, Article shown, long modified) {
+        String key = prefix(index);
+        return storage.getLong(key + "modified", 0) == modified && read(storage, key).equals(shown) && erase(storage, index);
+    }
+
     /** Removes one article with its older versions. */
     static boolean erase(SharedPreferences storage, int index) {
         String key = prefix(index);

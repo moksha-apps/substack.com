@@ -171,11 +171,12 @@ final class Drafts {
             DraftText.Article article = ArticleDraft.read(articles, key);
             // A cleared article can still have versions to bring back.
             if (article.empty() && !articles.contains(key + "version-current")) continue;
-            DraftText.Entry entry = new DraftText.Entry(i, article, articles.getLong(key + "modified", 0));
+            long modified = articles.getLong(key + "modified", 0);
+            DraftText.Entry entry = new DraftText.Entry(i, article, modified);
             String edited = entry.modified() > 0 ? "Edited " + when(entry.modified()) + " · " : "";
             rows.add(new Row(entry.title(), (query == null ? "" : "Article · ") + edited + entry.count(), entry.modified(),
                 entry.search(), () -> { panel.dismiss(); app.openArticle(index); },
-                () -> erase(() -> ArticleDraft.erase(articles, index))));
+                () -> erase(() -> ArticleDraft.erase(articles, index, article, modified))));
         }
         return rows;
     }

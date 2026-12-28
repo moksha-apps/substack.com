@@ -124,7 +124,7 @@ final class NoteDraft {
     static boolean resume(SharedPreferences prefs, Kept note) {
         String body = prefs.getString("body", "");
         boolean sent = prefs.getBoolean("transferred", false);
-        if (body.equals(note.text()) && !sent) return true;
+        if (working(prefs, note)) return true;
         if (prefs.contains("pending")) return false;
         List<Kept> notes = aside(prefs);
         if (notes == null || !notes.remove(note)) return false;
@@ -133,10 +133,16 @@ final class NoteDraft {
             .putString("kept", pack(notes)).remove("transferred").commit();
     }
 
+    /** Whether this exact note, not only its words, is still the working copy. */
+    private static boolean working(SharedPreferences prefs, Kept note) {
+        return !prefs.getBoolean("transferred", false) && prefs.getLong("edited", 0) == note.time()
+            && prefs.getString("body", "").equals(note.text());
+    }
+
     static boolean drop(SharedPreferences prefs, Kept note) {
         List<Kept> notes = aside(prefs);
         if (notes != null && notes.remove(note)) return prefs.edit().putString("kept", pack(notes)).commit();
-        if (!prefs.getString("body", "").equals(note.text()) || prefs.contains("pending")) return false;
+        if (!working(prefs, note) || prefs.contains("pending")) return false;
         return prefs.edit().remove("body").remove("edited").remove("transferred").commit();
     }
 
@@ -223,6 +229,15 @@ final class NoteDraft {
     void edit(String add) {
         if (!active() || busy || editing() || (dialog != null && dialog.isShowing())) return;
         if (prefs.contains("pending")) { recover(); return; }
+        if (add == null || !prefs.getBoolean("transferred", false) || prefs.getString("body", "").isBlank()) { open(add); return; }
+        dialog = reader.readerDialog().setTitle("Start a new note?")
+            .setMessage("Your last note is still here, and its words are in Substack’s editor. This copy goes. Drafts on Substack don’t change.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Start new", (d, which) -> {
+                if (active() && !busy && !editing() && !prefs.contains("pending")) open(add);
+            }).show();
+    }
+
+    private void open(String add) {
         editor = new Editor();
         dialog = editor.page;
         flush = editor;
@@ -244,6 +259,7 @@ final class NoteDraft {
         final TextView next = kit.button("Next", null, Kit.Look.FILLED, true, this::send);
         final LinearLayout warning;
         final Panel page;
+        Runnable after;
         boolean dirty, saving, sent = prefs.getBoolean("transferred", false);
 
         Editor() {
@@ -296,6 +312,7 @@ final class NoteDraft {
                 if (!active()) return;
                 revision++;
                 dirty = true;
+                after = null;
                 if (sent) { sent = false; Motion.expand(warning, false); }
                 input.removeCallbacks(this);
                 input.postDelayed(this, 400);
@@ -312,7 +329,7 @@ final class NoteDraft {
             bar.setBackground(kit.ruled(kit.p.paper));
             bar.addView(kit.icon("x", "Close", kit.p.ink, this::leave));
             bar.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
-            bar.addView(kit.button("Drafts", null, Kit.Look.QUIET, true, () -> { if (settle()) { page.dismiss(); app.showDrafts(0); } }));
+            bar.addView(kit.button("Drafts", null, Kit.Look.QUIET, true, () -> kept(() -> { page.dismiss(); app.showDrafts(0); })));
             LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
             gap.setMarginStart(kit.dp(6));
             bar.addView(next, gap);
@@ -344,16 +361,20 @@ final class NoteDraft {
                     if (!ok) failed.run();
                     return;
                 }
+                Runnable next = after;
+                after = null;
                 dirty = !ok;
                 draw(ok ? null : "Not saved. Copy your words, then try again.");
+                if (ok && next != null) next.run();
             }, main);
         }
 
-        /** Starts the last write before another page opens. */
-        private boolean settle() {
-            if (!active()) return false;
+        /** Goes on once the phone has the last words. The editor stays open when it can't write, or when typing goes on. */
+        private void kept(Runnable next) {
+            if (!active() || !page.isShowing()) return;
+            if (!dirty && !saving) { next.run(); return; }
+            after = next;
             run();
-            return true;
         }
 
         private void leave() {
@@ -372,9 +393,10 @@ final class NoteDraft {
             if (keep && unreadable(prefs)) {
                 // It stays the open note, because the list it would join can't be read.
                 dirty = true;
-                run();
-                page.dismiss();
-                reader.notice("Your note is saved. The other drafts can't be read.", "See drafts", () -> app.showDrafts(0));
+                kept(() -> {
+                    page.dismiss();
+                    reader.notice("Your note is saved. The other drafts can't be read.", "See drafts", () -> app.showDrafts(0));
+                });
                 return;
             }
             String body = input.getText().toString();
@@ -445,10 +467,12 @@ final class NoteDraft {
             String body = input.getText().toString();
             if (body.isBlank()) { reader.notice("Write something first."); return; }
             if (!active() || busy || sent) return;
-            run();
-            page.dismiss();
-            notice("Opening Substack’s editor…");
-            prepare(body);
+            kept(() -> {
+                if (busy) return;
+                page.dismiss();
+                notice("Opening Substack’s editor…");
+                prepare(body);
+            });
         }
     }
 
