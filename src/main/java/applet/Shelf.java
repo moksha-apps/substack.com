@@ -72,6 +72,8 @@ final class Shelf {
         return !closed && book != null;
     }
 
+    boolean opened() { return !closed && book != null; }
+
     private void persist() {
         int ticket = ++write;
         Library snapshot = book.snapshot();
@@ -192,6 +194,7 @@ final class Shelf {
         book.queue.remove(episode.link);
         book.queue.add(first ? 0 : book.queue.size(), episode.link);
         book.titles.put(episode.link, episode.text.split("\\n", 2)[0]);
+        remember(row);
         changed();
         if (reader.prefs.getBoolean("autoDownload", false)
             && !app.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()) downloads.start(row, true);
@@ -199,6 +202,40 @@ final class Shelf {
     }
 
     void queue() { if (ready()) pages.queue(); }
+
+    // The list itself holds links and titles. The rest makes a row worth looking at and saves asking Substack again.
+
+    private JSONObject details() {
+        try { return new JSONObject(reader.markStore.getString("upnext", "{}")); }
+        catch (org.json.JSONException damaged) { return new JSONObject(); }
+    }
+
+    private void remember(JSONObject row) {
+        if (reader.markStore == null) return;
+        JSONObject all = details(), kept = new JSONObject(), small = new JSONObject();
+        try {
+            for (String name : new String[]{"target", "headline", "text", "pub", "cover", "src", "seconds", "when", "stamp", "sound"})
+                if (row.has(name)) small.put(name, row.get(name));
+            all.put(link(row), small.put("kind", "episode"));
+            for (String link : book.queue) if (all.has(link)) kept.put(link, all.get(link));
+        } catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+        reader.markStore.edit().putString("upnext", kept.toString()).apply();
+    }
+
+    /** What is known about an episode in Up next or among the downloads. */
+    JSONObject episode(String link) {
+        for (JSONObject row : downloads.list()) if (link(row).equals(link)) return row;
+        JSONObject row = reader.markStore == null ? null : details().optJSONObject(link);
+        if (row != null) return row;
+        String title = book == null ? "" : book.titles.getOrDefault(link, "");
+        try { return title.isEmpty() ? null : new JSONObject().put("kind", "episode").put("target", link).put("headline", title); }
+        catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+    }
+
+    String upNext() { return book.queue.isEmpty() ? null : book.queue.get(0); }
+
+    /** An episode leaves Up next when it starts. */
+    void playing(JSONObject row) { if (book != null && book.queue.remove(link(row))) changed(); }
     void browse() { if (ready()) pages.home(); }
     void settings() { if (ready()) pages.settings(); }
     void search(String words) { if (ready()) pages.find(null, words); }

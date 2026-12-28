@@ -11,6 +11,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
+import org.json.JSONObject;
 import java.util.*;
 import java.util.function.Consumer;
 
@@ -972,6 +973,27 @@ final class Saved {
 
     // Up next
 
+    /** What is playing now, with its own pause button. */
+    private View playing(Page page) {
+        if (app.player == null) return null;
+        Kit kit = kit();
+        JSONObject row = app.player.story(), state = app.player.state();
+        LinearLayout box = kit.column();
+        box.addView(kit.eyebrow("Now playing"));
+        String cover = row.optString("cover", row.optString("src")), from = row.optString("pub");
+        int left = state.optInt("duration") - state.optInt("elapsed");
+        if (left > 0) from += (from.isEmpty() ? "" : " · ") + Cards.minutes((left + 59) / 60) + " left";
+        View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(56));
+        if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
+        boolean paused = state.optBoolean("paused", true);
+        box.addView(kit.line(art, app.player.headline(), from.isEmpty() ? null : from,
+            kit.icon(paused ? "play" : "pause", paused ? "Play" : "Pause", kit.p.accent, () -> {
+                app.mediaCommand(paused ? "resume" : "pause");
+                page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250);
+            }), kit.p.ink, () -> { Panel.closeAll(); if (app.player != null && app.player.compact) app.player.expand(); }));
+        return box;
+    }
+
     void queue() {
         open("Up next", page -> {
             Kit kit = kit();
@@ -983,23 +1005,35 @@ final class Saved {
             });
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
+            View playing = playing(page);
             if (book().queue.isEmpty()) {
+                if (playing != null) page.body.addView(playing);
                 page.body.addView(kit.scroll(kit.empty(false, "Nothing up next", "Add an episode from its menu. They play in the order you choose.",
                     kit.button("Find an episode", Kit.Look.FILLED, () -> { Panel.closeAll(); app.navigate("/podcasts"); }))), -1, -1);
                 return;
             }
             LinearLayout box = kit.column();
-            TextView all = kit.button("Play all", "play", Kit.Look.FILLED, false, () -> { List<String> links = new ArrayList<>(book().queue); Panel.closeAll(); reader.playAll(links); });
-            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
-            at.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(14));
-            box.addView(all, at);
+            if (playing != null) box.addView(playing);
+            else {
+                TextView all = kit.button("Play all", "play", Kit.Look.FILLED, false, () -> { Panel.closeAll(); app.playAll(List.of()); });
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+                at.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
+                box.addView(all, at);
+            }
+            box.addView(kit.eyebrow("Next"));
             List<View> lines = new ArrayList<>();
             List<String> names = new ArrayList<>();
             for (String link : book().queue) {
                 String name = book().titles.getOrDefault(link, "");
                 if (name.isBlank()) name = "Episode";
                 names.add(name);
-                lines.add(kit.line((View) null, name, null, kit.icon("x", "Remove " + name, kit.p.muted, () -> {
+                JSONObject known = shelf.episode(link);
+                String cover = known == null ? "" : known.optString("cover", known.optString("src"));
+                String from = known == null ? "" : known.optString("pub");
+                if (known != null && known.optInt("seconds") > 0) from += (from.isEmpty() ? "" : " · ") + Cards.minutes((known.optInt("seconds") + 59) / 60);
+                View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(48));
+                if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)));
+                lines.add(kit.line(art, name, from.isEmpty() ? null : from, kit.icon("x", "Remove " + name, kit.p.muted, () -> {
                     int spot = book().queue.indexOf(link);
                     if (spot < 0) return;
                     book().queue.remove(spot);

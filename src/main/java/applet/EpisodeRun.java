@@ -32,6 +32,15 @@ final class EpisodeRun {
     }
 
     String route() { return route; }
+
+    /** What is left to play, starting with the current episode. */
+    List<String> links() {
+        List<String> links = new java.util.ArrayList<>();
+        if (route != null) links.add("https://substack.com" + route);
+        for (String next : remaining) links.add("https://substack.com" + next);
+        return links;
+    }
+
     int count() { return route == null ? 0 : remaining.size() + 1; }
 
     boolean start(String verified, String path, long now) {

@@ -5,22 +5,21 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
-import java.io.File;
 import java.io.IOException;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Plays one downloaded episode and reports it in the same words as the player on a page. */
+/** Plays one downloaded or free episode and reports it in the same words as the player on a page. */
 final class LocalAudio {
     private final MediaPlayer media = new MediaPlayer();
     private final AudioManager sound;
     private final AudioFocusRequest focus;
     final JSONObject row;
     final String key;
-    private boolean ready, ended, failed;
+    private boolean ready, ended, failed, waiting;
     private float rate = 1;
 
-    LocalAudio(Context context, JSONObject row, File file, int from, float speed, Runnable changed) throws IOException {
+    LocalAudio(Context context, JSONObject row, String source, int from, float speed, Runnable changed) throws IOException {
         this.row = row;
         key = "local-" + Downloads.id(row);
         rate = speed;
@@ -38,8 +37,14 @@ final class LocalAudio {
         });
         media.setOnCompletionListener(player -> { ended = ready && !failed; changed.run(); });
         media.setOnErrorListener((player, what, extra) -> { failed = true; ready = false; changed.run(); return true; });
+        media.setOnInfoListener((player, what, extra) -> {
+            if (what != MediaPlayer.MEDIA_INFO_BUFFERING_START && what != MediaPlayer.MEDIA_INFO_BUFFERING_END) return false;
+            waiting = what == MediaPlayer.MEDIA_INFO_BUFFERING_START;
+            changed.run();
+            return true;
+        });
         try {
-            media.setDataSource(file.getPath());
+            media.setDataSource(source);
             media.prepareAsync();
         } catch (IOException | RuntimeException unreadable) {
             media.release();
@@ -84,7 +89,7 @@ final class LocalAudio {
         JSONObject state = new JSONObject();
         try {
             state.put("key", ended ? "" : key).put("endedKey", ended ? key : "").put("rate", Math.round(rate * 100) / 100d)
-                .put("loading", !ready && !failed).put("paused", !ready || !media.isPlaying()).put("seekable", ready)
+                .put("loading", !failed && (!ready || waiting)).put("paused", !ready || !media.isPlaying()).put("seekable", ready)
                 .put("elapsed", ready ? media.getCurrentPosition() / 1000 : 0).put("duration", ready ? media.getDuration() / 1000 : 0);
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
         return state;

@@ -92,7 +92,7 @@ final class Reader {
     private final LinkedHashMap<String, Anchor> anchors = new LinkedHashMap<>();
 
     private String anchorOwner;
-    private SharedPreferences markStore;
+    SharedPreferences markStore;
     ReadingMarks readHere, archived, hidden;
     private EpisodeProgress episodeProgress;
     private boolean progressChanged;
@@ -1152,7 +1152,7 @@ final class Reader {
     void playAll(List<String> links) {
         if (page == null) return;
         contents = readerDialog().setTitle("Play these in order?")
-            .setMessage("Opening an episode may mark it as read. Keep the applet open while it plays. If playback waits, tap Play on Substack's player.")
+            .setMessage("Free episodes play here while you read. One for paid readers opens its page, which may mark it as read, and may need a tap on Substack's player.")
             .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> app.playAll(links)).show();
     }
 
@@ -1279,6 +1279,7 @@ final class Reader {
 
     void listen() {
         if (page == null) return;
+        if (hearing()) { play(original()); return; }
         if (!page.optString("media").isEmpty()) { app.playMedia(); return; }
         menus.noRecording();
     }
@@ -1293,10 +1294,21 @@ final class Reader {
 
     void downloads() { if (app.shelf != null) new Listening(this).downloads(); }
 
-    void play(JSONObject row) {
-        if (app.shelf != null && app.shelf.downloads.has(row)) { app.playDownload(row); return; }
-        expect(row);
-        app.playAll(Collections.singletonList(Shelf.link(row)));
+    void play(JSONObject row) { play(row, -1); }
+
+    /** Plays an episode, from a time when it is not negative. A free or downloaded one needs no page. */
+    void play(JSONObject row, int from) {
+        if (app.track.playing(Downloads.id(row)) && !app.resumeKey.isEmpty()) {
+            if (from >= 0) app.seekMedia(app.resumeKey, from);
+            app.mediaCommand("resume");
+        } else if (app.shelf != null && (app.shelf.downloads.has(row) || app.shelf.downloads.offered(row))) app.track.play(row, from);
+        else if (article && Downloads.id(row).equals(Downloads.id(original()))) {
+            app.playMedia();
+            app.startAt = from;
+        } else {
+            expect(row);
+            app.playAll(Collections.singletonList(Shelf.link(row)));
+        }
     }
 
     void openAccountRow(JSONObject row) {

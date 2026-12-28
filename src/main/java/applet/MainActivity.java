@@ -36,7 +36,7 @@ public final class MainActivity extends ComponentActivity {
     private final Executor main = handler::post;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private FrameLayout root;
-    private Reader reader;
+    Reader reader;
     Shelf shelf;
     private String copyOwner, checkedAtLaunch;
     private String pickerOwner, pickerType;
@@ -172,7 +172,7 @@ public final class MainActivity extends ComponentActivity {
     private Panel articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
-    private Player player;
+    Player player;
     private String observedScope;
     private boolean ownProfile;
     private String composeOnHome;
@@ -367,7 +367,7 @@ public final class MainActivity extends ComponentActivity {
         if (!keep) Snack.clear(this); // Its words and its Undo belong to the account that was open.
         expanding = retryExpansion = false;
         if (restorePrompt != null && !website) restorePrompt.dismiss();
-        if (local == null || !keep) stopMedia();
+        if (!track.on() || !keep) stopMedia();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
         if (articleDraft != null) articleDraft.close();
@@ -737,12 +737,19 @@ public final class MainActivity extends ComponentActivity {
 
     private EpisodeRun episodes;
 
+    /** Plays a list in order. Free and downloaded episodes need no page. */
     void playAll(java.util.List<String> links) {
+        if (observedScope != null) track.begin(links);
+    }
+
+    /** Plays from Substack's own player on each episode's page. */
+    void playPages(java.util.List<String> links) {
         String owner = observedScope;
         long ticket = generation;
-        if (local != null) stopMedia();
+        if (track.on()) stopMedia();
         if (owner == null || !current(ticket) || player != null) return;
         EpisodeRun run = new EpisodeRun(owner,links);
+        run.pauseAt = sleepAt;
         if (run.count() == 0 || quiet) {
             reader.notice(quiet ? "Restore browser sound first" : "No playable episode links");
             return;
@@ -778,7 +785,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void playMedia() {
-        if (local != null) stopMedia();
+        if (track.on()) stopMedia();
         if (player != null && player.compact) { togglePlayer(); return; }
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
@@ -840,7 +847,7 @@ public final class MainActivity extends ComponentActivity {
         },main);
     }
 
-    private LocalAudio local;
+    final Track track = new Track(this);
     private Downloads episodeFiles;
 
     /** One set of downloads for each account. A download carries on while the pages behind it change. */
@@ -852,44 +859,10 @@ public final class MainActivity extends ComponentActivity {
         return episodeFiles;
     }
 
-    /** Plays a downloaded episode from the phone. It needs no page, so reading elsewhere doesn't stop it. */
-    void playDownload(JSONObject row) {
-        if (shelf == null) return;
-        if (quiet) { reader.notice("Restore browser sound first"); return; }
-        stopMedia();
-        reader.stopVoice();
-        EpisodeProgress.Position at = reader.position(row);
-        try {
-            rate = reader.prefs.getFloat("speed", 1);
-            local = new LocalAudio(this, row, shelf.downloads.file(row), at == null || at.ended() ? 0 : at.elapsed(), (float) rate, () -> playLocal("status"));
-        } catch (java.io.IOException unreadable) {
-            reader.notice("This download can't be played", "Remove it", () -> { if (shelf != null) shelf.downloads.remove(java.util.List.of(row)); });
-            return;
-        }
-        resumeKey = local.key;
-        player = new Player(reader, row);
-        player.resize(true);
-        playLocal("status");
-    }
-
-    private void playLocal(String operation) {
-        if (local == null || player == null) return;
-        handler.removeCallbacks(refreshPlayer);
-        local.command(operation, rate, seekSeconds);
-        if (local.failed()) {
-            stopMedia();
-            reader.notice("This download can't be played");
-            return;
-        }
-        JSONObject state = local.state();
-        reader.recordLocal(local.row, local.key, state);
-        if (local.ended()) { stopMedia(); return; }
-        player.update(state);
-        if (state.optBoolean("loading") || !state.optBoolean("paused")) handler.postDelayed(refreshPlayer, 1000);
-    }
-
-    private double rate = 1;
-    private boolean lastEpisode;
+    double rate = 1;
+    private long sleepAt;
+    int startAt = -1, sleepPick;
+    boolean lastEpisode;
     private final Runnable sleep = () -> {
         episodes = null;
         if (player != null) mediaCommand("pause");
@@ -898,7 +871,8 @@ public final class MainActivity extends ComponentActivity {
     void sleepTimer(int minutes) {
         handler.removeCallbacks(sleep);
         lastEpisode = minutes < 0;
-        if (episodes != null) episodes.pauseAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
+        sleepAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
+        if (episodes != null) episodes.pauseAt = sleepAt;
         if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
         reader.notice(lastEpisode ? "Stops after this episode" : minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off");
     }
@@ -910,11 +884,11 @@ public final class MainActivity extends ComponentActivity {
         mediaCommand("speed");
     }
 
-    private int seekSeconds = -1;
+    int seekSeconds = -1;
     private String seekKey = "";
 
     void seekMedia(String key, int seconds) {
-        if (player == null || local == null && !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
+        if (player == null || !track.on() && !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
         seekKey = key;
         seekSeconds = seconds;
         queuedControls.remove("seek");
@@ -933,7 +907,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void mediaCommand(String operation) {
-        if (local != null) { playLocal(operation); return; }
+        if (track.on()) { track.command(operation); return; }
         if (player == null || !current(generation)) return;
         if (controlling) {
             if (operation.equals("resume")) {
@@ -989,19 +963,18 @@ public final class MainActivity extends ComponentActivity {
                     statusFailures = 0;
                     reader.recordProgress(observedScope, path, resumeKey, state);
                     EpisodeRun run = episodes;
+                    java.util.List<String> rest = java.util.List.of();
                     if (run != null) {
                         EpisodeRun.Status next = run.observe(observedScope,path,state.optString("key"),
                             state.optString("endedKey"),SystemClock.elapsedRealtime());
-                        if (next == EpisodeRun.Status.NEXT && lastEpisode) {
-                            stopMedia();
-                            return;
-                        }
-                        if (next == EpisodeRun.Status.NEXT) {
-                            display(run.route());
-                            waitForEpisode(run);
-                            return;
-                        }
-                        if (next == EpisodeRun.Status.STOP) episodes = null;
+                        if (next != EpisodeRun.Status.WAIT) episodes = null;
+                        if (next == EpisodeRun.Status.NEXT) rest = run.links();
+                    }
+                    String finished = state.optString("endedKey");
+                    if (!finished.isEmpty() && finished.equals(resumeKey) && (run != null || strip.compact)) {
+                        if (lastEpisode) stopMedia();
+                        else track.begin(rest);
+                        return;
                     }
                     if (!resumeKey.equals(state.optString("key"))) {
                         if (strip.compact) {
@@ -1019,6 +992,12 @@ public final class MainActivity extends ComponentActivity {
                     strip.update(state);
                     // A new episode takes the speed chosen last time.
                     rate = reader.prefs.getFloat("speed", 1);
+                    if (fresh && startAt >= 0) {
+                        seekKey = resumeKey;
+                        seekSeconds = startAt;
+                        startAt = -1;
+                        queuedControls.addLast("seek");
+                    }
                     if (fresh && Math.abs(rate - state.optDouble("rate", 1)) > .01) queuedControls.addLast("speed");
                     // Once the sound plays, the article comes back above a small player.
                     if (strip.started && !strip.settled && !resumeKey.isEmpty()) {
@@ -1032,7 +1011,7 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    private String resumeKey = "";
+    String resumeKey = "";
     private int pauseTicket;
     private boolean pauseUnconfirmed;
     private final android.content.BroadcastReceiver unplugged = new android.content.BroadcastReceiver() {
@@ -1100,7 +1079,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void interruptAudio() {
         episodes = null;
-        if (local != null) { stopMedia(); return; }
+        if (track.on()) { stopMedia(); return; }
         if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
         setQuiet(true);
         if (player != null) stopMedia();
@@ -1141,21 +1120,28 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void stopMedia() {
-        episodes = null;
-        if (player == null) return;
-        boolean phone = local != null;
-        if (phone) local.close();
-        local = null;
         lastEpisode = false;
+        sleepPick = 0;
+        sleepAt = 0;
+        handler.removeCallbacks(sleep);
+        release();
+    }
+
+    /** Takes the player down but leaves the sleep timer running, for when another episode follows. */
+    void release() {
+        episodes = null;
+        boolean phone = track.on();
+        track.close();
+        if (player == null) return;
         player.close();
         handler.removeCallbacks(refreshPlayer);
-        handler.removeCallbacks(sleep);
         reader.saveProgress();
         if (player.getParent() instanceof android.view.ViewGroup host) host.removeView(player);
         player = null;
         resumeKey = "";
         seekKey = "";
         seekSeconds = -1;
+        startAt = -1;
         queuedControls.clear();
         statusFailures = 0;
         controlling = false;

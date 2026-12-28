@@ -27,7 +27,7 @@ final class Player extends LinearLayout {
     private final MainActivity app;
     private final Kit kit;
     private final Palette p;
-    private final JSONObject story;
+    private JSONObject story;
     private final boolean local;
     private Panel full;
     private Controls strip, page;
@@ -35,7 +35,9 @@ final class Player extends LinearLayout {
     private ImageButton toggle;
     private android.widget.ProgressBar line;
     private JSONObject state = new JSONObject();
-    private int sleep;
+    private TextView title, source, show;
+    private FrameLayout art;
+    private Words transcript;
     boolean compact, changingSize, started, settled;
 
     /** The bar for a page's own player, or for a downloaded episode when there is no page behind it. */
@@ -114,7 +116,7 @@ final class Player extends LinearLayout {
         detail = Kit.clamp(kit.text("", 12.5f, 400, p.nightMuted), 1);
         words.addView(label);
         words.addView(detail);
-        kit.tap(words, this::open);
+        kit.tap(words, this::expand);
         words.setContentDescription("Open player, " + headline());
         Kit.role(words, android.widget.Button.class);
         bar.addView(words, new LayoutParams(0, -2, 1));
@@ -125,10 +127,13 @@ final class Player extends LinearLayout {
         addView(bar, -1, -2);
     }
 
+    /** A free episode can have a transcript. Others only have what the page's player shows. */
+    private boolean readable() { return !Downloads.id(story).isEmpty() && !story.optString("sound").isEmpty(); }
+
     private void toggle() { app.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
 
     /** The full player, over the covered page. */
-    private void open() {
+    void expand() {
         if (full != null && full.isShowing()) return;
         LinearLayout box = kit.column();
         box.setBackgroundColor(p.night);
@@ -137,38 +142,77 @@ final class Player extends LinearLayout {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(kit.dp(8), kit.dp(6), kit.dp(8), kit.dp(6));
         head.addView(kit.icon("cd", "Close player", p.onNight, () -> full.dismiss()));
-        TextView show = Kit.clamp(kit.text(story.optString("pub", story.optString("author")), 14, 500, p.nightMuted), 1);
+        show = Kit.clamp(kit.text("", 14, 500, p.onNight), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
         head.addView(kit.icon("dots", "More for this episode", p.onNight, () -> { if (local) reader.rowMenu(story); else reader.storyMenu(); }));
-        String cover = story.optString("cover", story.optString("src"));
-        FrameLayout art = new FrameLayout(app);
-        int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
-        if (!cover.isEmpty()) art.addView(reader.cards.picture(cover, "", 3, side), new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+        art = new FrameLayout(app);
         box.addView(art, new LayoutParams(-1, 0, 1));
-        TextView title = Kit.clamp(kit.text(headline(), 21, 700, p.onNight), 3);
-        title.setPadding(0, kit.dp(14), 0, kit.dp(10));
+        title = Kit.clamp(kit.text("", 21, 700, p.onNight), 3);
+        title.setPadding(0, kit.dp(14), 0, 0);
         box.addView(title);
+        source = Kit.clamp(kit.text("", 14, 400, p.nightMuted), 1);
+        source.setPadding(0, kit.dp(3), 0, kit.dp(10));
+        box.addView(source);
+        face();
         page = new Controls(true);
         box.addView(page, -1, -2);
         full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).create();
-        full.setOnDismissListener(() -> page = null);
+        full.setOnDismissListener(() -> { page = null; art = null; });
         full.show();
         update(state);
     }
 
-    void close() { if (full != null) full.dismiss(); }
+    boolean showing() { return full != null && full.isShowing(); }
+
+    /** The words on the full player for the episode that is playing. */
+    private void face() {
+        String cover = story.optString("cover", story.optString("src")), from = story.optString("pub", story.optString("author"));
+        int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
+        art.removeAllViews();
+        if (!cover.isEmpty()) art.addView(reader.cards.picture(cover, "", 3, side), new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+        title.setText(headline());
+        String when = story.optLong("stamp") > 0 ? Story.date(story.optLong("stamp")) : story.optString("when");
+        source.setText(from + (from.isEmpty() || when.isEmpty() ? "" : " · ") + when);
+    }
+
+    /** Another episode took over. The bar and the open page stay where they are. */
+    void follow(JSONObject next) {
+        story = next;
+        state = new JSONObject();
+        removeAllViews();
+        small();
+        if (transcript != null) transcript.close();
+        if (showing()) {
+            face();
+            Motion.fadeIn(art);
+            Motion.fadeIn(title);
+        }
+    }
+
+    void close() {
+        if (transcript != null) transcript.close();
+        if (full != null) full.dismiss();
+    }
+
+    Reader reader() { return reader; }
+    JSONObject story() { return story; }
+    JSONObject state() { return state; }
 
     void update(JSONObject next) {
         state = next;
         boolean paused = next.optBoolean("paused", true), bound = !next.optString("key").isEmpty();
         if (!paused) started = true;
         if (strip != null) strip.update(next);
-        if (page != null) page.update(next);
+        if (page != null) {
+            page.update(next);
+            show.setText(next.optBoolean("loading") ? "Loading…" : story.optString("pub", story.optString("author")));
+        }
+        if (transcript != null) transcript.update(next);
         if (toggle == null) return;
         int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
         line.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
-        String at = next.optBoolean("loading") ? "Loading" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("loading") ? "Loading…" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
             : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
         if (!at.contentEquals(detail.getText())) detail.setText(at);
         face(toggle, paused, p.onNight, 21);
@@ -237,9 +281,9 @@ final class Player extends LinearLayout {
 
     private void timers() {
         reader.readerDialog().setTitle("Stop playing").options(
-            new String[]{"Off", "In 15 minutes", "In 30 minutes", "In an hour", "At the end of the episode"}, sleep, (d, i) -> {
+            new String[]{"Off", "In 15 minutes", "In 30 minutes", "In an hour", "At the end of the episode"}, app.sleepPick, (d, i) -> {
                 d.dismiss();
-                sleep = i;
+                app.sleepPick = i;
                 app.sleepTimer(i < MINUTES.length ? MINUTES[i] : -1);
                 update(state);
             }).show();
@@ -292,7 +336,7 @@ final class Player extends LinearLayout {
             transport.addView(forward, kit.dp(52), kit.dp(52));
             rate = option("1×", Player.this::speeds);
             timer = option("Sleep", Player.this::timers);
-            captions = option("Words", () -> app.mediaCommand("captions"));
+            captions = option("Words", () -> { if (readable()) { transcript = new Words(Player.this); transcript.open(); } else app.mediaCommand("captions"); });
             LinearLayout options = kit.row();
             options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
             for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
@@ -325,7 +369,8 @@ final class Player extends LinearLayout {
 
         private void clock(int elapsed, int length) {
             from.setText(EpisodeProgress.stamp(elapsed));
-            to.setText(length > 0 ? EpisodeProgress.stamp(length) : "");
+            to.setText(length > 0 ? "−" + EpisodeProgress.stamp(Math.max(0, length - elapsed)) : "");
+            to.setContentDescription(length > 0 ? EpisodeProgress.stamp(Math.max(0, length - elapsed)) + " left" : "");
         }
 
         void update(JSONObject next) {
@@ -344,9 +389,10 @@ final class Player extends LinearLayout {
             hint.setVisibility(bound || large ? GONE : VISIBLE);
             words.setText(next.optString("caption"));
             words.setVisibility(words.length() > 0 ? VISIBLE : GONE);
-            captions.setVisibility(next.optBoolean("available") ? VISIBLE : GONE);
-            captions.setText(next.optBoolean("captions") ? "Hide words" : "Words");
+            captions.setVisibility(readable() || next.optBoolean("available") ? VISIBLE : GONE);
+            captions.setText(!readable() && next.optBoolean("captions") ? "Hide words" : "Words");
             rate.setText(number(next.optDouble("rate", 1)) + "×");
+            int sleep = app.sleepPick;
             timer.setText(sleep == 0 ? "Sleep" : sleep == MINUTES.length ? "Sleep at end" : "Sleep " + MINUTES[sleep] + " min");
             Kit.enable(rate, bound);
             Kit.enable(back, allowed);

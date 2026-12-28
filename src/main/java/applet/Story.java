@@ -199,6 +199,22 @@ final class Story {
         return line;
     }
 
+    private View chapter(Episode.Chapter chapter) {
+        Kit kit = reader.kit;
+        LinearLayout line = kit.row();
+        line.setMinimumHeight(kit.dp(50));
+        line.setPadding(0, kit.dp(13), 0, kit.dp(13));
+        TextView clock = kit.mono(chapter.clock(), kit.p.red);
+        clock.setPadding(0, kit.dp(3), kit.dp(16), 0);
+        line.addView(clock);
+        line.addView(kit.text(chapter.name(), 16, 400, kit.p.ink), new LinearLayout.LayoutParams(0, -2, 1));
+        line.setBackground(kit.touch(kit.ruled(android.graphics.Color.TRANSPARENT), 0));
+        line.setContentDescription("Play from " + chapter.clock() + ", " + chapter.name());
+        Kit.role(line, android.widget.Button.class);
+        kit.tap(line, () -> reader.play(reader.original(), chapter.at()));
+        return line;
+    }
+
     // An open article
 
     private View article(JSONObject row, String kind, int index) {
@@ -245,8 +261,12 @@ final class Story {
                 box.addView(kit.gap(8));
             }
             case "player" -> {
-                View play = kit.button(row.optString("text").toLowerCase(java.util.Locale.ROOT).contains("video") ? "Watch" : "Listen",
-                    "play", Kit.Look.OUTLINED, false, app::playMedia);
+                boolean video = row.optString("text").toLowerCase(java.util.Locale.ROOT).contains("video");
+                EpisodeProgress.Position heard = reader.position(reader.original());
+                String left = heard == null || heard.ended() || heard.elapsed() < 1 ? "Listen"
+                    : "Resume, " + Cards.minutes((heard.duration() - heard.elapsed() + 59) / 60) + " left";
+                View play = kit.button(video ? "Watch" : left, "play", Kit.Look.FILLED, false,
+                    () -> { if (video) app.playMedia(); else reader.play(reader.original()); });
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.topMargin = at.bottomMargin = kit.dp(10);
                 JSONObject episode = reader.original();
@@ -257,7 +277,7 @@ final class Story {
                 LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(0, -2, 1);
                 beside.setMarginStart(kit.dp(10));
                 pair.addView(kit.button(kept ? "Play offline" : "Download", kept ? "check" : "download", Kit.Look.OUTLINED, false,
-                    () -> { if (app.shelf != null && app.shelf.downloads.has(episode)) app.playDownload(episode); else reader.download(episode); }), beside);
+                    () -> { if (app.shelf != null && app.shelf.downloads.has(episode)) reader.play(episode); else reader.download(episode); }), beside);
                 box.addView(pair, at);
             }
             case "hr" -> {
@@ -309,6 +329,11 @@ final class Story {
                 box.addView(heading);
             }
             default -> {
+                List<Episode.Chapter> chapters = finding() || reader.page.optString("media").isEmpty() ? List.of() : Episode.chapters(row.optString("text"));
+                if (!chapters.isEmpty()) {
+                    for (Episode.Chapter chapter : chapters) box.addView(chapter(chapter));
+                    break;
+                }
                 boolean item = kind.equals("item");
                 TextView words = words(row, index, size, LEADING[reader.spacing], 400, kit.p.ink);
                 words.setPadding(kit.dp(item ? 6 : 0), kit.dp(item ? 4 : 8), 0, kit.dp(item ? 4 : 8));

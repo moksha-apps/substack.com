@@ -53,6 +53,25 @@ final class Wire {
         });
     }
 
+    /** Reads the words of an episode. They can be long, so they are taken in as they arrive. */
+    static void words(String url, Consumer<java.util.List<Episode.Line>> done) {
+        WORKERS.execute(() -> {
+            java.util.List<Episode.Line> lines = null;
+            HttpsURLConnection connection = null;
+            try {
+                URL address = new URL(url);
+                if (allowed(address)) {
+                    connection = connect(address);
+                    if (connection.getResponseCode() == 200) try (var in = new android.util.JsonReader(
+                            new java.io.InputStreamReader(connection.getInputStream(), StandardCharsets.UTF_8))) { lines = Episode.transcript(in); }
+                }
+            } catch (IOException | RuntimeException unavailable) { /* Shown as words that didn't load. */ }
+            finally { if (connection != null) connection.disconnect(); }
+            java.util.List<Episode.Line> found = lines;
+            MAIN.post(() -> done.accept(found));
+        });
+    }
+
     private static HttpsURLConnection connect(URL url) throws IOException {
         HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
         connection.setInstanceFollowRedirects(false);
