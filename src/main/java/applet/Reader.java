@@ -1069,6 +1069,8 @@ final class Reader {
         if (rows == null || rows.length() == 0 && !bare(data)) {
             String empty = data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
+            // Substack says there is nothing here now, so the earlier page may not come back either.
+            if (!empty.isEmpty()) kept.remove(data.optString("path"));
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }

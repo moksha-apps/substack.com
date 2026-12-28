@@ -683,31 +683,47 @@ function enrich(row: Json) {
 const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
 const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
 const suggestionsPath = '/home/suggestions';
-// Lists that only arrive as replies, kept for the page that asked for them.
-let listing: {path: string; ranked: Json[]; people: Map<string, string>; read: boolean; end: boolean} | undefined;
+// Lists that only arrive as replies, kept for the page that asked for them. Each address answers for its own part.
+type Part = {first: string; next: string; count: number; sent: number; ranked: Json[]; people: Map<string, string>; feed?: {read: boolean; end: boolean}};
+let listing: {path: string; parts: Map<string, Part>} | undefined;
 
-function learnList(path: string, url: URL, reply: Json) {
-  if (listing?.path !== path) listing = {path, ranked: [], people: new Map(), read: false, end: false};
-  const list = listing;
-  if (boardPath.test(path) && Array.isArray(reply.items) && reply.items[0]?.publication) for (const item of reply.items) {
+function learnList(path: string, url: URL, reply: Json, sent: number) {
+  const board = boardPath.test(path) && Array.isArray(reply.items) && !!(reply.items[0]?.publication || !reply.items.length);
+  const feed = /^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && Array.isArray(reply.items);
+  const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])]
+    .filter(group => Array.isArray(group));
+  if (!board && !feed && !offered.length) return;
+  if (listing?.path !== path) listing = {path, parts: new Map()};
+  const last = listing.parts.get(url.pathname);
+  if (last && sent < last.sent) return;
+  // More of the same list names the place where the last answer stopped. Anything else begins the list again.
+  const more = !!last && (!!last.next && [...url.searchParams.values()].includes(last.next) ||
+    last.count > 0 && url.searchParams.get('offset') === String(last.count));
+  // A chart's place numbers count from its first answer, so an answer from an unknown place is left out.
+  if (board && last && !more && url.search !== last.first) return;
+  const part: Part = more ? last : {first: url.search, next: '', count: 0, sent, ranked: [], people: new Map()};
+  part.sent = sent;
+  part.next = reply.nextCursor ? String(reply.nextCursor) : '';
+  part.count += Array.isArray(reply.items) ? reply.items.length : 0;
+  if (board) for (const item of reply.items) {
     const place = publicationFact(item.publication);
-    if (place.home && list.ranked.length < 120 && !list.ranked.some(row => row.target === place.home))
-      list.ranked.push({kind: 'directory', category: 'publication', rank: list.ranked.length + 1, title: place.pub, avatar: place.logo,
+    if (place.home && part.ranked.length < 120 && !part.ranked.some(row => row.target === place.home))
+      part.ranked.push({kind: 'directory', category: 'publication', rank: part.ranked.length + 1, title: place.pub, avatar: place.logo,
         text: words(item.publication.hero_text, 200), author: words(item.user?.name ?? item.publication.author_name, 120), target: place.home});
   }
-  const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])];
-  for (const group of offered) for (const {user} of Array.isArray(group) ? group.filter(item => item?.user) : [])
-    if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && Number.isInteger(user.id) && list.people.size < 120)
-      list.people.set(String(user.id), user.handle);
-  if (/^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && Array.isArray(reply.items)) {
-    // Only the site's own last page proves that a feed is empty or has ended.
-    list.read ||= reply.items.length > 0;
-    list.end = !reply.nextCursor;
-  }
+  for (const group of offered) for (const {user} of group.filter((item: Json) => item?.user))
+    if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && Number.isInteger(user.id) && part.people.size < 120)
+      part.people.set(String(user.id), user.handle);
+  // Only the site's own last page proves that a feed is empty or has ended.
+  if (feed) part.feed = {read: part.count > 0, end: !reply.nextCursor};
+  listing.parts.set(url.pathname, part);
 }
 
+const partsOf = (path: string) => listing?.path === path ? [...listing.parts.values()] : [];
+const ranked = (path: string) => partsOf(path).flatMap(part => part.ranked);
+
 function suggested() {
-  return [...listing?.people ?? []].map(([id, handle]): Json => {
+  return [...new Map([...listing?.parts.values() ?? []].flatMap(part => [...part.people]))].slice(0, 120).map(([id, handle]): Json => {
     const person = people.get(id) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
       avatar: person.face ?? '', target: '/@' + handle, person: id, follows: person.follows};
@@ -939,7 +955,7 @@ function extract(doc: Document, profile: string, visible: number) {
       if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
     }
   } else if (boardPath.test(path) || path === suggestionsPath) {
-    if (listing?.path === path) data.rows = (path === suggestionsPath ? suggested() : listing.ranked).slice(0, limit);
+    if (listing?.path === path) data.rows = (path === suggestionsPath ? suggested() : ranked(path)).slice(0, limit);
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
     if (path === '/explore' && main) {
@@ -979,13 +995,15 @@ function extract(doc: Document, profile: string, visible: number) {
   }
   readFacts(doc);
   for (const row of data.rows) enrich(row);
+  const feeds = partsOf(path).flatMap(part => part.feed ?? []);
+  const ended = feeds.length > 0 && feeds.every(feed => feed.end), read = feeds.some(feed => feed.read);
   if (feedPath.test(path) && listing?.path === path) {
     const near = suggested().filter(person => !person.follows).slice(0, 12);
     if (near.length) Object.assign(data, {people: near});
-    if (listing.end && listing.read) Object.assign(data, {end: true});
-    if (listing.end && !listing.read && !data.rows.length) data.empty = 'You have nothing here yet';
+    if (ended && read) Object.assign(data, {end: true});
+    if (ended && !read && !data.rows.length) data.empty = 'You have nothing here yet';
   }
-  if (person && listing?.path === path && listing.end && !listing.read && !data.rows.length) data.empty = 'There is nothing on this tab.';
+  if (person && ended && !read && !data.rows.length) data.empty = 'There is nothing on this tab.';
   const about = facts.get(entity(path)) ?? (person && personOf(path.split('/')[1].slice(1)));
   if (about) {
     const {at, ...known} = about;
@@ -1148,7 +1166,7 @@ startAgent(definePageModule({
           const reply = JSON.parse(response.body);
           learn(reply, Number(response.sentAt));
           if (Number(response.sentAt) < readerSince) return;
-          learnList(doc.location.pathname, url, reply);
+          learnList(doc.location.pathname, url, reply, Number(response.sentAt));
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
           if (!accept(response.url, response.method, Number(response.sentAt), response.requestBody)) return;
