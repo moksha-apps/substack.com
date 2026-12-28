@@ -128,15 +128,15 @@ final class Player extends LinearLayout {
         if (full != null && full.isShowing()) return;
         LinearLayout box = kit.column();
         box.setBackgroundColor(p.night);
-        box.setPadding(kit.dp(24), kit.dp(8), kit.dp(24), kit.dp(20));
+        box.setPadding(kit.dp(24), 0, kit.dp(24), kit.dp(20));
         LinearLayout head = kit.row();
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(kit.dp(8), kit.dp(6), kit.dp(8), kit.dp(6));
         head.addView(kit.icon("cd", "Close player", p.onNight, () -> full.dismiss()));
         TextView show = Kit.clamp(kit.text(story.optString("pub", story.optString("author")), 14, 500, p.nightMuted), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
         head.addView(kit.icon("dots", "More for this episode", p.onNight, reader::storyMenu));
-        box.addView(head, -1, -2);
         String cover = story.optString("cover", story.optString("src"));
         FrameLayout art = new FrameLayout(app);
         int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
@@ -147,7 +147,7 @@ final class Player extends LinearLayout {
         box.addView(title);
         page = new Controls(true);
         box.addView(page, -1, -2);
-        full = reader.readerDialog().kind(Panel.Kind.PAGE).setView(box).create();
+        full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).create();
         full.setOnDismissListener(() -> page = null);
         full.show();
         update(state);
@@ -270,7 +270,9 @@ final class Player extends LinearLayout {
             TextView view = kit.button(name, null, Kit.Look.PLAIN, true, action);
             view.setTextColor(p.onNight);
             view.setMinHeight(kit.dp(44));
-            return view;
+            view.setPadding(kit.dp(4), 0, kit.dp(4), 0);
+            view.setMaxLines(1);
+            return kit.capped(view, 14, 1.2f);
         }
 
         private void clock(int elapsed, int length) {

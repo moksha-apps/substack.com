@@ -121,9 +121,9 @@ final class Saved {
             } else {
                 LinearLayout tiles = kit.row();
                 tiles.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), kit.dp(4));
-                tiles.addView(tile("bookmark", null), new LinearLayout.LayoutParams(0, -2, 1));
+                tiles.addView(tile("bookmark", null), new LinearLayout.LayoutParams(0, -1, 1));
                 tiles.addView(kit.gap(1), kit.dp(10), 1);
-                tiles.addView(tile("inbox", ""), new LinearLayout.LayoutParams(0, -2, 1));
+                tiles.addView(tile("inbox", ""), new LinearLayout.LayoutParams(0, -1, 1));
                 box.addView(tiles);
                 LinearLayout head = kit.row();
                 head.setGravity(Gravity.CENTER_VERTICAL);

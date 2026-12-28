@@ -142,7 +142,7 @@ final class Menus {
         else {
             sheet.item("spark", "Scan for AI text", () -> app.verifiedVisit(target, "Open the note's menu and choose Scan for AI"));
             hide(sheet, link, "Hide this note");
-            sheet.item("mute", "Mute " + author, () -> app.verifiedVisit(target, "Open the note's menu and choose Mute"));
+            sheet.item("belloff", "Mute " + author, () -> app.verifiedVisit(target, "Open the note's menu and choose Mute"));
             sheet.item("block", "Block " + author, null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Block"));
             sheet.item("warn", "Report note", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Report"));
         }
@@ -171,7 +171,7 @@ final class Menus {
         show(sheet(title)
             .item("chat", "Open", () -> reader.openAccountRow(row))
             .item("edit", reader.talk.hasDraft(target) ? "Continue your message" : "Write a message", () -> app.writeReply(target))
-            .item("mute", "Mute", () -> app.verifiedVisit(null, "Open " + title + " and choose Mute in its menu"))
+            .item("belloff", "Mute", () -> app.verifiedVisit(null, "Open " + title + " and choose Mute in its menu"))
             .item("logout", "Leave", null, null, true, () -> app.verifiedVisit(null, "Open " + title + " and choose Leave in its menu")));
     }
 
@@ -240,6 +240,7 @@ final class Menus {
         box.addView(preview, size);
         TextView small = kit.note("That's too long for this shape. Try Tall.");
         small.setPadding(kit.dp(20), 0, kit.dp(20), kit.dp(6));
+        small.setVisibility(View.GONE);
         LinearLayout choices = kit.column();
         box.addView(small);
         box.addView(choices);
@@ -407,7 +408,7 @@ final class Menus {
         Panel.Builder sheet = sheet(name).item("copy", "Copy link", () -> copy(link, "Link copied"))
             .item("share", "Share", () -> shareUrl(link))
             .item("send", "Message", "On Substack", null, false, () -> app.verifiedVisit(null, "Choose Message on this profile"));
-        show(sheet.item("mute", "Mute " + name, () -> app.verifiedVisit(null, "Open the profile menu and choose Mute"))
+        show(sheet.item("belloff", "Mute " + name, () -> app.verifiedVisit(null, "Open the profile menu and choose Mute"))
             .item("block", "Block " + name, null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Block"))
             .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Report")));
     }

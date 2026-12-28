@@ -721,7 +721,7 @@ final class Reader {
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
-        if (offline) return new String[]{"You're offline", "Saved posts, drafts and downloads still open from You.", ""};
+        if (offline) return new String[]{"You're offline", "Saved posts and drafts still open from You.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};

@@ -316,7 +316,7 @@ final class Bars {
             stack.setGravity(Gravity.CENTER);
             icons[i] = kit.glyph(ICONS[i], kit.p.muted, 22);
             stack.addView(icons[i], kit.dp(22), kit.dp(22));
-            TextView label = labels[i] = kit.text(NAMES[i], 11, 500, kit.p.muted);
+            TextView label = labels[i] = kit.capped(kit.text(NAMES[i], 11, 500, kit.p.muted), 11, 1.3f);
             label.setPadding(0, kit.dp(3), 0, 0);
             Kit.clamp(label, 1);
             cell.setMinimumHeight(kit.dp(56));
@@ -340,7 +340,7 @@ final class Bars {
                 else if (tab(reader.destination) == index && index < 3) app.navigate(route);
                 else reader.openSection(route);
             });
-            footer.addView(cell, new LinearLayout.LayoutParams(0, kit.dp(58), 1));
+            footer.addView(cell, new LinearLayout.LayoutParams(0, kit.dp(app.getResources().getConfiguration().fontScale > 1.15f ? 64 : 58), 1));
         }
     }
 }

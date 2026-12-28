@@ -52,8 +52,17 @@ final class Kit {
         return group;
     }
 
+    /** Labels under icons and beside counts stop growing at `most`, so a full row still fits. */
+    <T extends TextView> T capped(T view, float sp, float most) {
+        view.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, sp * Math.min(most, context.getResources().getConfiguration().fontScale));
+        return view;
+    }
+
     TextView text(CharSequence value, float sp, int weight, int color) {
-        TextView label = new TextView(context);
+        return dress(new TextView(context), value, sp, weight, color);
+    }
+
+    private TextView dress(TextView label, CharSequence value, float sp, int weight, int color) {
         label.setText(value);
         label.setTextSize(sp);
         label.setTextColor(color);
@@ -177,8 +186,8 @@ final class Kit {
             case QUIET -> p.muted;
             default -> p.accent;
         };
-        TextView key = text(label, small ? 14 : 15, 700, color);
-        key.setGravity(Gravity.CENTER);
+        TextView key = icon == null ? text(label, small ? 14 : 15, 700, color) : dress(new Centered(), label, small ? 14 : 15, 700, color);
+        key.setGravity(icon == null ? Gravity.CENTER : Gravity.LEFT | Gravity.CENTER_VERTICAL);
         key.setMinHeight(dp(small ? 36 : 46));
         key.setPadding(dp(small ? 14 : 20), dp(6), dp(small ? 14 : 20), dp(6));
         Drawable back = switch (look) {
@@ -197,6 +206,22 @@ final class Kit {
         role(key, Button.class);
         key.setOnClickListener(v -> action.run());
         return Motion.press(key);
+    }
+
+    /** Keeps an icon next to its words when the button is stretched. */
+    private final class Centered extends TextView {
+        Centered() { super(context); }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float spare = getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight();
+            android.text.Layout words = getLayout();
+            if (words != null) for (int i = 0; i < words.getLineCount(); i++)
+                spare = Math.min(spare, getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight() - words.getLineMax(i));
+            canvas.save();
+            canvas.translate(Math.max(0, spare / 2), 0);
+            super.onDraw(canvas);
+            canvas.restore();
+        }
     }
 
     /** At most one per screen. */
@@ -414,6 +439,7 @@ final class Kit {
 
     /** Boxed input. Callers keep the returned field; the box is its parent-free background. */
     <T extends EditText> T box(T field) {
+        plain(field);
         StateListDrawable frame = new StateListDrawable();
         GradientDrawable on = shape(p.cream, 3);
         on.setStroke(dp(2), p.accent);
@@ -422,12 +448,12 @@ final class Kit {
         field.setBackground(frame);
         field.setPadding(dp(13), dp(11), dp(13), dp(11));
         field.setTextSize(16);
-        plain(field);
         field.setMinHeight(dp(46));
         return field;
     }
 
     <T extends EditText> T plain(T field) {
+        field.setBackground(null);
         field.setTypeface(face(400));
         field.setTextColor(p.ink);
         field.setHintTextColor(p.muted);
@@ -586,7 +612,9 @@ final class Kit {
                 tab.setBackground(touch(null, 0));
                 tab.setFocusable(true);
                 tab.setOnClickListener(v -> { select(index, true); choose.accept(index); });
-                strip.addView(tab, new LinearLayout.LayoutParams(equal ? 0 : -2, -1, equal ? 1 : 0));
+                tab.setMaxLines(1);
+                tab.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                strip.addView(tab, new LinearLayout.LayoutParams(-2, -1, equal ? 1 : 0));
             }
             addView(strip, equal ? -1 : -2, -2);
             select(current, false);

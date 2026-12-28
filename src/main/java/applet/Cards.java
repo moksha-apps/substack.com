@@ -130,6 +130,7 @@ final class Cards {
     private View note(JSONObject row) {
         Kit kit = reader.kit;
         LinearLayout line = kit.row();
+        line.setGravity(android.view.Gravity.TOP);
         line.setPadding(kit.dp(16), kit.dp(14), kit.dp(4), kit.dp(4));
         String author = row.optString("author");
         View face = face(row.optString("avatar"), author, 40, true);
@@ -348,6 +349,7 @@ final class Cards {
     private View reply(JSONObject row) {
         Kit kit = reader.kit;
         LinearLayout line = kit.row();
+        line.setGravity(android.view.Gravity.TOP);
         int depth = Math.min(4, row.optInt("depth"));
         line.setPaddingRelative(kit.dp(16 + depth * 18), kit.dp(12), kit.dp(4), kit.dp(4));
         String author = row.optString("author");
@@ -412,7 +414,7 @@ final class Cards {
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout side = kit.column();
         side.setGravity(Gravity.END);
-        if (!when.isEmpty()) side.addView(kit.mono(when, unread ? kit.p.red : kit.p.muted));
+        if (!when.isEmpty()) side.addView(kit.mono(when, unread ? kit.p.red : kit.p.muted), -2, -2);
         if (unread) {
             View dot = new View(app);
             dot.setBackground(kit.shape(kit.p.red, 3));
@@ -532,9 +534,9 @@ final class Cards {
     }
 
     private static TextView pair(Kit kit, String icon, String words) {
-        TextView view = kit.text(words, 13, 500, kit.p.muted);
+        TextView view = kit.capped(kit.text(words, 13, 500, kit.p.muted), 13, 1.5f);
         view.setGravity(Gravity.CENTER_VERTICAL);
-        view.setPadding(kit.dp(4), 0, kit.dp(14), 0);
+        view.setPadding(kit.dp(4), 0, kit.dp(kit.context.getResources().getConfiguration().fontScale > 1.3f ? 7 : 14), 0);
         view.setMinWidth(kit.dp(48));
         Glyph glyph = new Glyph(icon, kit.p.muted, kit.dp(20));
         glyph.setBounds(0, 0, kit.dp(20), kit.dp(20));
@@ -567,11 +569,11 @@ final class Cards {
             this.key = key;
             this.row = row;
             setGravity(Gravity.CENTER_VERTICAL);
-            setPadding(kit.dp(4), 0, kit.dp(14), 0);
+            setPadding(kit.dp(4), 0, kit.dp(app.getResources().getConfiguration().fontScale > 1.3f ? 7 : 14), 0);
             setMinimumWidth(kit.dp(48));
             setBackground(kit.touch(null, 22));
             icon = kit.glyph(kind == Changes.Kind.LIKE ? "heart" : "repeat", kit.p.muted, 20);
-            label = kit.text("", 13, 500, kit.p.muted);
+            label = kit.capped(kit.text("", 13, 500, kit.p.muted), 13, 1.5f);
             label.setPadding(kit.dp(6), 0, 0, 0);
             addView(icon);
             addView(label);

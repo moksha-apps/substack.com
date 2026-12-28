@@ -51,7 +51,7 @@ final class You {
         me.addView(reader.cards.face(reader.myFace(), reader.myName(), 52, true));
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(14), 0, 0, 0);
-        words.addView(Kit.clamp(kit.text(known ? reader.myName().equals("You") ? reader.myPath().substring(2) : reader.myName()
+        words.addView(Kit.clamp(kit.text(!reader.myName().equals("You") ? reader.myName() : known ? reader.myPath().substring(2)
             : "Account " + reader.slot, 18, 700, kit.p.heading), 1));
         words.addView(kit.text(known ? "See your profile" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
         me.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -74,7 +74,9 @@ final class You {
         if (app.owner() != null) box.addView(kit.line(kit.glyph("logout", kit.p.red, 21), "Sign out",
             "Saved posts and drafts stay on this phone", null, kit.p.red,
             () -> leave(() -> app.site("/", "Open your profile menu and choose Sign out"))));
-        page("You", box, MokshaSettings.gear(app));
+        TextView gear = MokshaSettings.gear(app);
+        gear.setTextColor(kit.p.ink);
+        page("You", box, gear);
     }
 
     // Settings
@@ -204,8 +206,9 @@ final class You {
         box.setPadding(kit.dp(16), kit.dp(18), kit.dp(16), kit.dp(16));
         LinearLayout top = kit.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        View face = reader.cards.face(about.optString("face"), name, 66, true);
-        if (!about.optString("face").isEmpty() && face instanceof android.widget.ImageView image) {
+        android.widget.FrameLayout face = reader.cards.face(about.optString("face"), name, 66, true);
+        if (!about.optString("face").isEmpty() && face.getChildAt(face.getChildCount() - 1) instanceof android.widget.ImageView image) {
+            face.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             image.setContentDescription("Picture of " + name);
             kit.tap(image, () -> reader.photo(image, about.optString("face"), null));
         }
@@ -222,8 +225,8 @@ final class You {
             box.addView(bio);
         }
         String counts = "";
-        if (about.has("followers")) counts = Cards.amount(about.optInt("followers")) + " followers";
-        if (about.has("subscribers")) counts += (counts.isEmpty() ? "" : "   ") + Cards.amount(about.optInt("subscribers")) + " subscribers";
+        if (about.optInt("followers") > 0) counts = Cards.amount(about.optInt("followers")) + " followers";
+        if (about.optInt("subscribers") > 0) counts += (counts.isEmpty() ? "" : "   ") + Cards.amount(about.optInt("subscribers")) + " subscribers";
         if (!counts.isEmpty()) {
             TextView line = kit.text(counts, 14, 500, kit.p.soft);
             line.setPadding(0, kit.dp(10), 0, 0);
@@ -245,15 +248,22 @@ final class You {
             }
             String home = about.optString("home");
             if (!home.isEmpty()) actions.addView(kit.button(about.optBoolean("subscribed") ? "Subscribed" : "Subscribe", null,
-                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.link(home + "/subscribe"); }), wide(10));
+                Kit.Look.OUTLINED, true, () -> { if (about.optBoolean("subscribed")) app.manageSubscriptions(); else app.link(home + "/subscribe"); }), wide(actions.getChildCount() == 0 ? 0 : 10));
             else if (about.optBoolean("messages")) actions.addView(kit.button("Message", null, Kit.Look.OUTLINED, true,
-                () -> app.verifiedVisit(null, "Choose Message on this profile")), wide(10));
+                () -> app.verifiedVisit(null, "Choose Message on this profile")), wide(actions.getChildCount() == 0 ? 0 : 10));
         }
         if (actions.getChildCount() > 0) box.addView(actions);
         if (!about.optString("pub").isEmpty() && !about.optString("home").isEmpty()) {
             Publication pub = Publication.from(about.optString("home"));
-            if (pub != null) box.addView(kit.line(reader.cards.face(about.optString("logo"), about.optString("pub"), 40, false),
-                about.optString("pub"), "Publication", kit.chevron(), kit.p.ink, () -> reader.publication(pub)));
+            if (pub != null) {
+                View line = kit.line(reader.cards.face(about.optString("logo"), about.optString("pub"), 40, false),
+                    about.optString("pub"), "Publication", kit.chevron(), kit.p.ink, () -> reader.publication(pub));
+                line.setPadding(0, kit.dp(10), 0, kit.dp(2));
+                line.setBackground(kit.touch(null, 3));
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+                at.topMargin = kit.dp(8);
+                box.addView(line, at);
+            }
         }
         return box;
     }

@@ -29,6 +29,8 @@ final class Panel {
     static final int POSITIVE = -1, NEGATIVE = -2, NEUTRAL = -3;
 
     private static final List<Panel> open = new ArrayList<>();
+    /** What each view under a panel offered screen readers before it was covered. */
+    private static final java.util.Map<View, Integer> covered = new java.util.WeakHashMap<>();
 
     /** Account changes end private panels at once, without a farewell. */
     static void closeAll() {
@@ -65,6 +67,7 @@ final class Panel {
         private Kind kind;
         private CharSequence title, message;
         private View view, header;
+        private Integer tint;
         private final List<View> lines = new ArrayList<>();
         private final String[] labels = new String[3];
         private final Action[] actions = new Action[3];
@@ -82,6 +85,8 @@ final class Panel {
         Builder setView(View value) { view = value; return this; }
         /** Replaces the plain page header. */
         Builder header(View value) { header = value; return this; }
+        /** A page in its own color, up to the edges of the screen. */
+        Builder paper(int color) { tint = color; return this; }
         Builder danger() { danger = true; return this; }
         Builder setPositiveButton(String label, Action action) { return button(0, label, action); }
         Builder setNegativeButton(String label, Action action) { return button(1, label, action); }
@@ -179,7 +184,7 @@ final class Panel {
         page.setOrientation(LinearLayout.VERTICAL);
         page.setClickable(true);
         page.setClipToOutline(true);
-        if (spec.kind == Kind.PAGE) page.setBackgroundColor(p.paper);
+        if (spec.kind == Kind.PAGE) page.setBackgroundColor(spec.tint == null ? p.paper : spec.tint);
         else {
             GradientDrawable paper = kit.shape(p.warm ? p.card : p.card, 3);
             if (spec.kind == Kind.SHEET) {
@@ -298,11 +303,12 @@ final class Panel {
         open.add(this);
         for (int i = 0; i < host.getChildCount(); i++) {
             View under = host.getChildAt(i);
-            if (under.getTag(android.R.id.home) == null) under.setTag(android.R.id.home, under.getImportantForAccessibility());
+            covered.putIfAbsent(under, under.getImportantForAccessibility());
             under.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         }
         host.addView(layer, -1, -1);
         ViewCompat.requestApplyInsets(layer);
+        if (spec.tint != null) icons(spec.app, kit, true);
         spec.app.getOnBackPressedDispatcher().addCallback(back);
         layer.progress = 0;
         body.setAlpha(spec.kind == Kind.SHEET ? 1 : 0);
@@ -391,6 +397,13 @@ final class Panel {
         if (done != null) done.run();
     }
 
+    /** Light status icons while something dark covers the whole screen. */
+    static void icons(ComponentActivity app, Kit kit, boolean night) {
+        var bars = androidx.core.view.WindowCompat.getInsetsController(app.getWindow(), app.getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(!night && !kit.p.dark);
+        bars.setAppearanceLightNavigationBars(!night && !kit.p.dark);
+    }
+
     private void finish() {
         if (!showing) return;
         spring.stop();
@@ -400,11 +413,12 @@ final class Panel {
         back.remove();
         open.remove(this);
         host.removeView(layer);
+        if (spec.tint != null) icons(spec.app, kit, false);
         int top = host.getChildCount() - 1;
         if (top >= 0) {
             View under = host.getChildAt(top);
-            if (under.getTag(android.R.id.home) instanceof Integer old) under.setImportantForAccessibility(old);
-            under.setTag(android.R.id.home, null);
+            Integer old = covered.remove(under);
+            if (old != null) under.setImportantForAccessibility(old);
         }
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
@@ -421,7 +435,6 @@ final class Panel {
             super(kit.context);
             setWillNotDraw(false);
             setClickable(true);
-            setTag(android.R.id.home, View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
             ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
                 var edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
                 int keys = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
