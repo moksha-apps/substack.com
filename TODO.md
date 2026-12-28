@@ -122,8 +122,11 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [x] ✅ Act on one saved post.
 - [x] ✅ Work on several saved posts.
 - [x] ✅ Search saved posts.
-- [x] ✅ Copy loaded website saves, skip duplicates and keep partial results on Stop.
-- [ ] Verify a populated website library across pages. A launch check currently asks before opening Saved.
+- [x] ✅ Copy up to eight excerpts per frame from the website's loaded Saved list. Show separate counts for new saves, duplicates, unavailable entries and items skipped because the phone library is full.
+- [x] ✅ Request a local save for new excerpts when copying finishes or the reader taps Stop.
+- [x] ✅ In a host test, reload a partially copied library and copy the same list again. Skip duplicates, preserve existing notes and add new excerpts to the selected category.
+- [ ] On Android, tap Stop between batches, reopen the library and copy again. Check that partial results survive and the website's list stays unchanged.
+- [ ] Verify the launch prompt and copy saves across multiple pages of a populated website library.
 - [x] ✅ Save a copy as a file, or bring one in.
 - [x] ✅ Delete everything saved.
 - [x] ✅ Deal with a saved post that is gone from Substack.
@@ -191,7 +194,8 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] On Android, clear the cache while images are loading. Check that visible images stay in place, requests can finish and drafts, saves and exported files remain intact.
 - [ ] Detect changes that break the reader. The "Check site" button currently reloads the page.
 - [ ] Check that private podcast feed URLs stay hidden.
-- [ ] Verify the app description, version and Terms link. Make licenses available.
+- [x] ✅ Package three weights of Zen Maru Gothic, IBM Plex Mono and both font license notices in the Dev APK.
+- [ ] Make licenses readable in the app. Verify the app description, version and Terms link.
 - [ ] Verify sign-out on Substack and the return to the signed-out reader.
 
 ## Interaction and library details
@@ -204,7 +208,7 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Keep a draft if confirmation fails and do not infer payment or publication from a dismissed site page.
 - [x] ✅ Allow one searchable private note of up to 1,000 characters per item.
 - [x] ✅ Offer six category colors and reject duplicate names regardless of case.
-- [x] ✅ Choose an import category and opt into a reminder at launch. Resume by copying again.
+- [x] ✅ Choose an import category and opt into a prompt before opening Saved at launch.
 - [x] ✅ Export a readable web page, a CSV table or a restorable backup through the system file picker. Let the owner omit notes.
 - [x] ✅ Keep notes off the website.
 - [x] ✅ Distinguish removing category membership from removing a saved item.
@@ -234,6 +238,8 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 
 ## Remaining verification
 
+- [x] ✅ Render the app's welcome, article and search views with sample text in Layoutlib.
+- [ ] On a phone, check the welcome artwork, greeting and text wrapping at large text sizes in all three themes. Check Moksha's bundled fonts, the Classic themes' system fonts and the article's serif text.
 - [ ] Exercise two signed-in owners, lost proof and interrupted profile deletion. Confirm no stale private rows or draft text cross the account boundary.
 - [ ] Check partial lists, filters, repeated queries, paging and a populated paid library where authorized. Verify external publication exits and consent before opening unread conversations.
 - [ ] Reorder the feed and recreate a long article with missing blocks. Compare exact reading offsets, an article with a lead image and Back to the original Inbox row.
