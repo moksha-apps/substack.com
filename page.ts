@@ -515,17 +515,22 @@ function extract(doc: Document, profile: string, visible: number) {
       if (encoder.encode(JSON.stringify(enriched)).length < 170000) return enriched;
     }
   }
-  while (data.rows.length && encoder.encode(JSON.stringify(JSON.stringify(data))).length > 170000) {
+  let encoded = JSON.stringify(data);
+  while (data.rows.length && encoded.length > 56000 && encoder.encode(JSON.stringify(encoded)).length > 170000) {
     data.overflow = true;
     data.more = false;
     data.truncated = true;
     data.rows.splice(Math.floor(data.rows.length * .9));
+    encoded = JSON.stringify(data);
   }
-  return JSON.stringify(data);
+  return encoded;
 }
 
 // Split the serialized document, not its paragraphs. One paragraph can itself exceed a patch.
 function sections(raw: string) {
+  // Serialized JSON costs at most three UTF-8 bytes per UTF-16 unit, including
+  // quoting the already escaped field. Skip the split scan for short windows.
+  if (raw.length <= 7300) return [raw];
   const parts: string[] = [];
   let start = 0, bytes = 0;
   for (let i = 0; i < raw.length; i++) {

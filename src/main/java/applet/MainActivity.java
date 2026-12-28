@@ -233,6 +233,17 @@ public final class MainActivity extends ComponentActivity {
             }, main);
     }
 
+    private String startupVisit;
+
+    void startVisit(String route) {
+        if (!started || disconnected || switching || website) return;
+        if (session != null) site(route);
+        else {
+            startupVisit = route;
+            reader.message("Opening Substack…",false);
+        }
+    }
+
     private void connect(String profile) {
         new Session.Builder(Bindings.CONFIG, Bindings.MODULE).profile(profile)
             .open(this, worker, fault -> main.execute(this::disconnect))
@@ -248,7 +259,12 @@ public final class MainActivity extends ComponentActivity {
                         new SiteOptions(false, new DesktopPage()), fault -> fail(generation));
                     if (getSharedPreferences("sound", MODE_PRIVATE).getBoolean("quiet-" + slot, false))
                         setQuiet(true);
-                    read(false);
+                    String visit = startupVisit;
+                    startupVisit = null;
+                    if (visit != null && started) site(visit);
+                    else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
+                        prove(generation,SystemClock.elapsedRealtime() + 14000);
+                    else read(false);
                 }
             }, main);
     }
@@ -437,7 +453,9 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
                 if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
-                else if (path.equals("/") && lastOwner == null && !offline()) reader.welcome();
+                else if (path.equals("/") && lastOwner == null && !offline()) {
+                    if (!reader.showingWelcome()) reader.welcome();
+                }
                 else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
                     : "Sign in again or check the original page", true);
                 return;
@@ -1205,6 +1223,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onStop() {
         started = false;
+        startupVisit = null;
         if (restorePrompt != null) restorePrompt.dismiss();
         interruptAudio();
         invalidate();

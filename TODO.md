@@ -9,9 +9,10 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [ ] Sign in with the link in the email.
 - [x] ✅ Offer optional interests, discovery and phone alerts after proof.
 - [x] ✅ Open Explore on Substack from the signed-out welcome screen.
-- [ ] Check which pages allow guest access without a prompt.
+- [x] ✅ Open Explore as a guest, return with Back and reach the email and password choices.
 - [x] ✅ Keep Moksha Settings available during startup and recovery.
 - [x] ✅ Start with the Moksha theme and remember Classic Light or Classic Dark when selected.
+- [ ] Check the active GeckoView browser with a compatible companion already installed. The standalone APK contains the trust file.
 
 ## 2. Notes and Home
 

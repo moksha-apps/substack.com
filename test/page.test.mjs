@@ -121,3 +121,19 @@ test('speed and caption controls bind to a previously played source and route', 
   assert.equal(control('speed',2),null);
   assert.equal(control('captions'),null);
 });
+
+test('short and multi-patch documents preserve Unicode and encoded byte bounds', () => {
+  const sections = runInNewContext(source.slice(source.indexOf('function sections('),
+    source.indexOf('const editorSelector')) + '\nsections');
+  for (const token of ['x','中','😀','\\"','\\\\']) {
+    for (const size of [100,7298,7300,7301,22001]) {
+      const raw = JSON.stringify(token.repeat(size));
+      const parts = sections(raw);
+      assert.equal(parts.join(''),raw);
+      for (const part of parts) {
+        assert.ok(Buffer.byteLength(JSON.stringify(part)) <= 22010);
+        assert.ok(!/^[\udc00-\udfff]|[\ud800-\udbff]$/.test(part));
+      }
+    }
+  }
+});

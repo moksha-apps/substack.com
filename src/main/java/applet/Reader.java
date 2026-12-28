@@ -311,7 +311,7 @@ final class Reader {
             return insets;
         });
         palette(prefs.getString("theme", THEMES[0]));
-        message("Opening Substack…", false);
+        welcome();
     }
 
     // Keep dialogs open across rotations and resize their content in place.
@@ -778,36 +778,11 @@ final class Reader {
         destination("/");
         lastMessage = "Welcome";
         bars();
-        LinearLayout page = column();
-        page.addView(new Horizon(app), -1, Math.min(dp(300), app.getResources().getDisplayMetrics().heightPixels / 3));
-        LinearLayout copy = column();
-        copy.setPadding(dp(20), dp(24), dp(20), dp(16));
-        TextView label = text("MOKSHA · SUBSTACK.COM", 12, accent, Typeface.MONOSPACE);
-        label.setLetterSpacing(.08f);
-        copy.addView(label);
-        TextView heading = text("Your letters,\nall in one place.", 32, ink, Typeface.DEFAULT_BOLD);
-        heading.setPadding(0, dp(14), 0, dp(12));
-        ViewCompat.setAccessibilityHeading(heading, true);
-        copy.addView(heading);
-        TextView description = text("Read, listen, reply and write. Sign in on Substack’s own page, or look around first.",
-            16, muted, Typeface.DEFAULT);
-        description.setLineSpacing(0, 1.25f);
-        copy.addView(description);
-        page.addView(copy, new LinearLayout.LayoutParams(-1, -2, 1));
-        LinearLayout actions = column();
-        actions.setBackgroundColor(surface);
-        actions.setPadding(dp(16),dp(12),dp(16),dp(12));
-        Button signIn = button("Sign in on substack.com", () -> app.site("/sign-in"));
-        signIn.setBackground(shape(accent, warm ? 3 : 12));
-        signIn.setTextColor(paper);
-        actions.addView(signIn, -1, -2);
-        actions.addView(button("Look around first", () -> app.site("/explore")), -1, -2);
-        page.addView(actions);
-        ScrollView scroll = new ScrollView(app);
-        scroll.setFillViewport(true);
-        scroll.addView(page);
-        content.addView(scroll);
+        content.addView(new WelcomeView(app,warm,paper,surface,ink,muted,accent,
+            () -> app.startVisit("/sign-in"), () -> app.startVisit("/explore")));
     }
+
+    boolean showingWelcome() { return "Welcome".equals(lastMessage) && content.getChildCount() > 0; }
 
     void reconnect() {
         clear();
