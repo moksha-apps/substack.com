@@ -71,7 +71,8 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Move around inside a post.
 - [ ] Keep a post offline.
 - [x] ✅ Open the original page or copy the link.
-- [ ] Quote from a post.
+- [x] ✅ Share selected text with its source link.
+- [ ] Check image sharing and quote restacks.
 - [ ] Follow a link and keep the post.
 - [ ] Like, restack and share a post.
 - [ ] See who reacted to a post.
@@ -143,12 +144,13 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Add a poll.
 - [ ] Choose who can reply.
 - [ ] Schedule a note.
-- [ ] Save a note as a draft.
+- [x] ✅ Keep a private Note while typing and review the transfer on Substack.
 - [ ] Work with drafts.
 - [ ] Set up a publication.
-- [ ] Write an article.
+- [x] ✅ Write a private article with title, subtitle, text formatting, counts and reading time.
+- [ ] Verify rich text, media, templates and paywalls in the publication editor.
 - [ ] Check and prepare an article.
-- [ ] Bring back an older version.
+- [x] ✅ Preview and restore one of five local versions per draft.
 - [ ] Publish an article.
 
 ## 11. People

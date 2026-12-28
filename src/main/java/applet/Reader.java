@@ -1228,6 +1228,23 @@ final class Reader {
         label.setPadding(x, heading ? dp(kind.equals("title") ? 24 : 18) : gap, x, gap);
         label.setLetterSpacing(heading ? -.025f : 0f);
         label.setTextIsSelectable(true);
+        label.setCustomSelectionActionModeCallback(new android.view.ActionMode.Callback() {
+            public boolean onCreateActionMode(android.view.ActionMode mode, android.view.Menu menu) {
+                menu.add(0, 1001, 0, "Share quote");
+                return true;
+            }
+            public boolean onPrepareActionMode(android.view.ActionMode mode, android.view.Menu menu) { return false; }
+            public boolean onActionItemClicked(android.view.ActionMode mode, android.view.MenuItem item) {
+                if (item.getItemId() != 1001 || page == null || !article) return false;
+                int a = label.getSelectionStart(), b = label.getSelectionEnd();
+                if (a < 0 || b < 0 || a == b) return false;
+                String quote = label.getText().subSequence(Math.min(a,b),Math.max(a,b)).toString();
+                mode.finish();
+                shareUrl("“" + quote + "”\nhttps://substack.com" + destination);
+                return true;
+            }
+            public void onDestroyActionMode(android.view.ActionMode mode) {}
+        });
         if (android.os.Build.VERSION.SDK_INT >= 29) {
             label.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
         }
