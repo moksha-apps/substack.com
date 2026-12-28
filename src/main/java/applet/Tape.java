@@ -50,6 +50,8 @@ final class Tape {
     private final ArrayDeque<String> ahead = new ArrayDeque<>();
     /** Up next as the library last had it, so the next episode is known while no page is open. */
     private final LinkedHashMap<String, JSONObject> queue = new LinkedHashMap<>();
+    /** Skipped before they were heard. They stay in Up next but this run doesn't come back to them. */
+    private final Set<String> skipped = new HashSet<>();
     private final Runnable beat = this::beat, slow = this::broke, doze = this::doze;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context from, Intent intent) {
@@ -145,13 +147,20 @@ final class Tape {
         if (!of.equals(owner)) return;
         queue.clear();
         queue.putAll(rows);
+        // One that is taken out and added again may play again.
+        Set<String> waiting = new HashSet<>();
+        for (String link : rows.keySet()) waiting.add(Downloads.id(link));
+        skipped.retainAll(waiting);
         if (on() && watch != null) watch.run(); // Next can come or go with the list.
     }
 
     boolean hasNext() { return !ahead.isEmpty() || following() != null; }
 
     private String following() {
-        for (String link : queue.keySet()) if (!playing(Downloads.id(link))) return link;
+        for (String link : queue.keySet()) {
+            String id = Downloads.id(link);
+            if (!playing(id) && !skipped.contains(id)) return link;
+        }
         return null;
     }
 
@@ -160,12 +169,14 @@ final class Tape {
     /** Starts one episode. A negative time carries on from where it stopped before. */
     void play(JSONObject episode, int at) {
         ask();
+        skipped.remove(Downloads.id(episode));
         turn(episode, at, true);
     }
 
     /** Plays these in order, then whatever is in Up next. */
     void begin(Collection<String> links) {
         ask();
+        skipped.clear();
         carry(links);
     }
 
@@ -181,6 +192,7 @@ final class Tape {
         ask();
         wanted = true;
         held = false;
+        if (!begun) for (String link : queue.keySet()) if (playing(Downloads.id(link))) skipped.add(Downloads.id(link));
         next(false);
     }
 
@@ -471,6 +483,7 @@ final class Tape {
     void end() {
         callOff();
         awake();
+        skipped.clear();
         drop();
     }
 
