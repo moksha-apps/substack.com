@@ -35,7 +35,7 @@ final class Tape {
         void over();
         void broke(boolean kept);
         /** Only Substack's own page can play the first of these. Asked means the person just started it. */
-        void elsewhere(List<String> links, boolean asked);
+        void elsewhere(List<String> links, int at, boolean asked);
         /** An episode began, so it no longer waits in Up next. */
         void began();
         void asleep();
@@ -75,8 +75,17 @@ final class Tape {
     private boolean open;
     /** Whether the sound comes from a download. */
     private boolean stored;
-    /** What waits for a page that only the person can open. */
+    /** What waits for a page that only the person can open, and where its first episode goes on. */
     private List<String> page = List.of();
+    private int pageAt;
+    /** Only Substack's page can play the episode in the player. It opens on Play, never by itself after a pause. */
+    private boolean away;
+    /** The last episode that went to a page, so its name is still known when it comes back paused. */
+    private JSONObject parted;
+    /** Goes up with every Play the person presses, and with nothing else. */
+    private int plays;
+    /** A pause, the sleep timer or the headphones called the last Play off, however far it had come. */
+    private boolean off = true;
     private String owner;
     private Positions places;
     private LocalAudio audio;
@@ -97,6 +106,13 @@ final class Tape {
     boolean playing(String id) { return on() && !id.isEmpty() && id.equals(Downloads.id(row)); }
     String key() { return on() ? "local-" + Downloads.id(row) : ""; }
 
+    // One Play and everything that follows from it
+
+    int ask() { off = false; return ++plays; }
+    void callOff() { off = true; }
+    int wish() { return plays; }
+    boolean wants(int wish) { return !off && wish == plays && (sleepAt == 0 || SystemClock.elapsedRealtime() < sleepAt); }
+
     // Whose it is and what comes next
 
     /** An account was proved. What played for another one ends here. */
@@ -112,6 +128,7 @@ final class Tape {
         end();
         queue.clear();
         page = List.of();
+        parted = null;
         owner = null;
         places = null;
     }
@@ -134,10 +151,19 @@ final class Tape {
     // Playing
 
     /** Starts one episode. A negative time carries on from where it stopped before. */
-    void play(JSONObject episode, int at) { turn(episode, at, true); }
+    void play(JSONObject episode, int at) {
+        ask();
+        turn(episode, at, true);
+    }
 
     /** Plays these in order, then whatever is in Up next. */
     void begin(Collection<String> links) {
+        ask();
+        carry(links);
+    }
+
+    /** Goes on with these after a page finished its episode. It is still the same Play, so a pause holds here too. */
+    void carry(Collection<String> links) {
         ahead.clear();
         ahead.addAll(links);
         next(true);
@@ -145,6 +171,7 @@ final class Tape {
 
     /** The next episode, asked for from outside the applet, where no page can open. */
     void skip() {
+        ask();
         wanted = true;
         held = false;
         next(false);
@@ -179,12 +206,12 @@ final class Tape {
         try { row.put("target", episode.optString("target")); }
         catch (JSONException impossible) { throw new AssertionError(impossible); }
         from = at;
-        begun = broken = false;
+        begun = broken = away = false;
         stored = kept != null;
         open = false;
         page = List.of();
         this.asked = asked;
-        if (asked) wanted = true;
+        if (asked) wanted = wants(plays);
         listen(true);
         back();
         handler.postDelayed(slow, PATIENCE);
@@ -220,7 +247,11 @@ final class Tape {
                 if (screen != null) screen.turned();
                 load("https://api.substack.com/api/v1/audio/upload/" + row.optString("sound") + "/src");
             } else if (!found.reached()) broke();
-            else toPage(Shelf.link(row), asked);
+            else {
+                away = true;
+                handler.removeCallbacks(slow);
+                beat();
+            }
         });
     }
 
@@ -228,9 +259,30 @@ final class Tape {
     private void toPage(String link, boolean started) {
         List<String> rest = new ArrayList<>(ahead);
         rest.add(0, link);
+        int at = from;
+        parted = row;
         drop();
-        if (screen != null) screen.elsewhere(rest, started);
-        else page = rest;
+        if (screen != null) screen.elsewhere(rest, at, started);
+        else { page = rest; pageAt = at; }
+    }
+
+    /** Puts an episode that only its page can play back in the player, paused until the person presses Play. */
+    void park(JSONObject about, List<String> links, int at) {
+        if (owner == null || links.isEmpty()) return;
+        callOff();
+        hush();
+        String id = Downloads.id(links.get(0));
+        if (about == null && parted != null && id.equals(Downloads.id(parted))) about = parted;
+        for (JSONObject one : queue.values()) if (about == null && id.equals(Downloads.id(one))) about = one;
+        row = about == null ? named(links.get(0)) : about;
+        ahead.clear();
+        ahead.addAll(links.subList(1, links.size()));
+        page = List.of();
+        from = at;
+        begun = broken = stored = open = asked = wanted = false;
+        away = true;
+        if (screen != null) screen.turned();
+        report();
     }
 
     /** A window with a proved account shows the player from here on. */
@@ -239,7 +291,7 @@ final class Tape {
         screen = next;
         List<String> rest = page;
         page = List.of();
-        if (!rest.isEmpty()) next.elsewhere(rest, false);
+        if (!rest.isEmpty()) next.elsewhere(rest, pageAt, false);
         if (!on() || same) return;
         next.turned();
         if (broken) { report(); next.broke(stored); } else beat();
@@ -270,6 +322,10 @@ final class Tape {
     private void beat() {
         handler.removeCallbacks(beat);
         if (!on()) return;
+        if (away) {
+            if (wanted && !held) toPage(Shelf.link(row), asked); else report();
+            return;
+        }
         if (audio == null) { report(); return; }
         if (audio.failed()) { broke(); return; }
         if (audio.ready()) handler.removeCallbacks(slow);
@@ -287,6 +343,7 @@ final class Tape {
     private void start() {
         if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) { doze(); return; }
         if (!audio.start()) {
+            callOff();
             wanted = false;
             if (screen != null) screen.say("Another app is using the sound");
         } else if (!begun) {
@@ -313,7 +370,7 @@ final class Tape {
         if (change == AudioManager.AUDIOFOCUS_GAIN) held = false;
         else {
             // Sound comes back by itself after a call or a prompt, but not after another player took over.
-            if (change == AudioManager.AUDIOFOCUS_LOSS) wanted = held = false;
+            if (change == AudioManager.AUDIOFOCUS_LOSS) { callOff(); wanted = held = false; }
             else if (audio.running()) held = true;
             audio.pause();
         }
@@ -324,6 +381,8 @@ final class Tape {
         if (!on()) return;
         switch (operation) {
             case "resume" -> {
+                ask();
+                asked = true;
                 if (broken) { turn(row, from, true); return; }
                 if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) awake();
                 wanted = true;
@@ -331,6 +390,7 @@ final class Tape {
                 back();
             }
             case "pause" -> {
+                callOff();
                 wanted = held = false;
                 if (audio != null) audio.pause();
             }
@@ -375,7 +435,7 @@ final class Tape {
         hush();
         ahead.clear();
         listen(false);
-        wanted = broken = false;
+        wanted = broken = away = false;
         boolean was = on();
         row = null;
         state = new JSONObject();
@@ -386,6 +446,7 @@ final class Tape {
 
     /** The end of the list, or of the person's interest in it. */
     void end() {
+        callOff();
         awake();
         drop();
     }
@@ -413,6 +474,7 @@ final class Tape {
     /** Time is up. An episode that is still loading stays quiet too. */
     private void doze() {
         awake();
+        callOff();
         if (screen != null) screen.asleep();
         command("pause");
     }
@@ -448,7 +510,7 @@ final class Tape {
     /** Only the name of an episode that is open to everyone leaves the applet. */
     String title() {
         if (broken) return "This episode didn't load";
-        return open ? row.optString("headline", "Episode") : stored ? "Downloaded episode" : "Loading the next episode";
+        return open ? row.optString("headline", "Episode") : away ? "An episode on Substack" : stored ? "Downloaded episode" : "Loading the next episode";
     }
 
     String show() { return broken ? "Play tries again" : open ? row.optString("pub") : ""; }
