@@ -25,6 +25,8 @@ final class Glyph extends Drawable {
             case "Podcasts" -> "M8 17A9 9 0 1 1 16 17 M9 13A5 5 0 1 1 15 13 M12 10V10.1 M10.5 15Q12 14 13.5 15L13 21H11Z";
             case "Note" -> "M12 5V19 M5 12H19";
             case "Search" -> "M18 10.5A7.5 7.5 0 1 1 3 10.5A7.5 7.5 0 1 1 18 10.5 M16 16L21 21";
+            case "Clock" -> "M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12 M12 7.5V12L15.5 14";
+            case "Close" -> "M6 6L18 18 M18 6L6 18";
             case "Back" -> "M20 12H4 M11 5L4 12L11 19";
             case "Menu" -> "M4 12H4.8 M11.6 12H12.4 M19.2 12H20";
             case "Comments" -> "M4 17Q2 15 2 11Q2 3 12 3Q22 3 22 11Q22 19 12 19L9 18.8L3 21Z";

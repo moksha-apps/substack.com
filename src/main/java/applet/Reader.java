@@ -638,6 +638,13 @@ final class Reader {
         return bg;
     }
 
+    private View rule(LinearLayout parent) {
+        View line = new View(app);
+        line.setBackgroundColor(Color.argb(warm ? 30 : 42, Color.red(ink), Color.green(ink), Color.blue(ink)));
+        parent.addView(line, new LinearLayout.LayoutParams(-1, Math.max(1, dp(1))));
+        return line;
+    }
+
     private ImageButton icon(String name, int color, Runnable tap) {
         ImageButton key = new ImageButton(app, null, android.R.attr.borderlessButtonStyle);
         key.setContentDescription(name);
@@ -2398,31 +2405,23 @@ final class Reader {
     }
 
     private void search() {
-        EditText query = new EditText(app);
+        final EditText query = new EditText(app);
         query.setSingleLine();
         query.setSaveEnabled(false);
         query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        query.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         query.setHint("Posts, publications or people");
-        LinearLayout body = column();
-        body.setBackgroundColor(paper);
-        LinearLayout title = bar();
-        title.addView(icon("Back", ink, () -> contents.dismiss()));
-        title.addView(text("Search",24,ink,Typeface.DEFAULT_BOLD),new LinearLayout.LayoutParams(0,-2,1));
-        body.addView(title);
-        query.setImeOptions(query.getImeOptions() | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
-        query.setBackground(shape(surface,16));
+        query.setBackground(null);
         query.setTextColor(ink);
         query.setHintTextColor(muted);
         query.setTextSize(17);
-        query.setPadding(dp(16),dp(14),dp(16),dp(14));
-        LinearLayout.LayoutParams bounds = new LinearLayout.LayoutParams(-1,-2);
-        bounds.setMargins(dp(16),dp(12),dp(16),dp(16));
-        body.addView(query,bounds);
-        if (page != null && destination.startsWith("/search/")) {
-            query.setText(Uri.decode(destination.split("[?]",2)[0].substring("/search/".length())));
-            query.selectAll();
-        }
+        if (warm) query.setTypeface(Fonts.display(app, 400));
+        query.setPadding(dp(6), dp(12), dp(6), dp(12));
+
+        final LinearLayout body = column();
+        body.setBackgroundColor(paper);
+
         String[] names = {"Top","Posts","Publications","People","Podcasts"};
         String[] suffix = {"","?searching=all_posts","?searching=publication","?searching=profile","?searching=podcast"};
         java.util.function.IntConsumer submit = index -> {
@@ -2437,32 +2436,118 @@ final class Reader {
             contents.dismiss();
             app.navigate("/search/" + Uri.encode(value) + suffix[index]);
         };
-        title.addView(icon("Search",accent,() -> submit.accept(0)));
+
+        // Inline cream search field: back arrow, leading magnifier (submit), text, trailing clear.
+        LinearLayout top = bar();
+        top.addView(icon("Back", ink, () -> contents.dismiss()));
+        LinearLayout field = new LinearLayout(app);
+        field.setOrientation(LinearLayout.HORIZONTAL);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable fieldBg = new GradientDrawable();
+        fieldBg.setColor(surface);
+        fieldBg.setCornerRadius(dp(warm ? 3 : 10));
+        fieldBg.setStroke(dp(warm ? 2 : 1), warm ? accent
+            : Color.argb(92, Color.red(ink), Color.green(ink), Color.blue(ink)));
+        field.setBackground(fieldBg);
+        ImageButton lead = icon("Search", muted, () -> submit.accept(0));
+        lead.setPadding(dp(12), dp(12), dp(4), dp(12));
+        field.addView(lead);
+        field.addView(query, new LinearLayout.LayoutParams(0, -2, 1));
+        final ImageButton clear = icon("Close", muted, () -> { query.setText(""); query.requestFocus(); });
+        clear.setContentDescription("Clear search");
+        clear.setPadding(dp(4), dp(12), dp(12), dp(12));
+        clear.setVisibility(View.GONE);
+        field.addView(clear);
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
+            }
+        });
         query.setOnEditorActionListener((v,id,event) -> {
             if (id != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
             submit.accept(0);
             return true;
         });
+        LinearLayout.LayoutParams fieldBounds = new LinearLayout.LayoutParams(0, -2, 1);
+        fieldBounds.setMargins(dp(4), dp(8), dp(12), dp(8));
+        top.addView(field, fieldBounds);
+        body.addView(top);
+        if (page != null && destination.startsWith("/search/")) {
+            query.setText(Uri.decode(destination.split("[?]",2)[0].substring("/search/".length())));
+            query.selectAll();
+        }
+        rule(body);
+
+        // Labelled scope chips for the existing scope actions.
+        HorizontalScrollView scopeScroll = new HorizontalScrollView(app);
+        scopeScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout scope = new LinearLayout(app);
+        scope.setOrientation(LinearLayout.HORIZONTAL);
+        scope.setPadding(dp(12), dp(10), dp(12), dp(10));
         for (int i=0;i<names.length;i++) {
             int index = i;
-            Button tab = button(names[i],() -> submit.accept(index));
-            tab.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-            tab.setPadding(dp(22),0,dp(22),0);
-            tab.setTextColor(ink);
-            tab.setCompoundDrawables(new Glyph("Search",muted,dp(18)),null,null,null);
-            tab.setCompoundDrawablePadding(dp(16));
-            body.addView(tab,-1,-2);
+            Button chip = button(names[i], () -> submit.accept(index));
+            chip.setTextColor(ink);
+            chip.setTextSize(14);
+            chip.setPadding(dp(16), dp(6), dp(16), dp(6));
+            GradientDrawable chipBg = new GradientDrawable();
+            chipBg.setColor(warm ? surface : paper);
+            chipBg.setCornerRadius(dp(warm ? 3 : 18));
+            chipBg.setStroke(dp(1), Color.argb(70, Color.red(ink), Color.green(ink), Color.blue(ink)));
+            chip.setBackground(chipBg);
+            LinearLayout.LayoutParams chipBounds = new LinearLayout.LayoutParams(-2, -2);
+            chipBounds.setMargins(dp(4), 0, dp(4), 0);
+            scope.addView(chip, chipBounds);
         }
+        scopeScroll.addView(scope);
+        body.addView(scopeScroll);
+        rule(body);
+
+        // Recent searches: left-aligned history rows with accessible remove.
         if (page != null && !recent.isEmpty()) {
-            body.addView(button("Clear recent searches", () -> { recent.clear(); contents.dismiss(); search(); }));
+            LinearLayout head = bar();
+            head.setPadding(dp(16), dp(14), dp(8), dp(6));
+            TextView label = text("RECENT", 11, accent, Typeface.MONOSPACE);
+            label.setAllCaps(true);
+            label.setLetterSpacing(.12f);
+            head.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            head.addView(button("Clear", () -> { recent.clear(); contents.dismiss(); search(); }));
+            body.addView(head);
             for (String value : recent) {
+                LinearLayout item = column();
                 LinearLayout line = bar();
-                line.addView(button(value, () -> { query.setText(value); submit.accept(0); }),new LinearLayout.LayoutParams(0,-2,1));
-                line.addView(button("Remove", () -> { recent.remove(value); body.removeView(line); }));
-                body.addView(line);
+                line.setPadding(dp(16), dp(2), dp(8), dp(2));
+                ImageView history = new ImageView(app);
+                history.setImageDrawable(new Glyph("Clock", muted, dp(20)));
+                history.setPadding(0, dp(12), dp(14), dp(12));
+                line.addView(history);
+                Button term = button(value, () -> { query.setText(value); submit.accept(0); });
+                term.setTextColor(ink);
+                term.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+                term.setPadding(0, dp(8), dp(10), dp(8));
+                line.addView(term, new LinearLayout.LayoutParams(0, -2, 1));
+                ImageButton drop = icon("Close", muted, () -> { recent.remove(value); body.removeView(item); });
+                drop.setContentDescription("Remove " + value);
+                line.addView(drop);
+                item.addView(line);
+                rule(item);
+                body.addView(item);
             }
         }
-        body.addView(button("Explore topics", () -> { contents.dismiss(); app.navigate("/explore"); }));
+
+        // Entry into topic browsing.
+        LinearLayout exploreRow = bar();
+        exploreRow.setPadding(dp(8), dp(4), dp(8), dp(4));
+        Button explore = button("Explore topics", () -> { contents.dismiss(); app.navigate("/explore"); });
+        explore.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        explore.setCompoundDrawables(new Glyph("Search", accent, dp(20)), null, null, null);
+        explore.setCompoundDrawablePadding(dp(14));
+        explore.setPadding(dp(14), dp(8), dp(14), dp(8));
+        exploreRow.addView(explore, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(exploreRow);
+
         ScrollView scroll = new ScrollView(app);
         scroll.setFillViewport(true);
         scroll.addView(body);
