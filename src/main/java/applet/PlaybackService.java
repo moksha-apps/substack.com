@@ -12,6 +12,7 @@ import android.graphics.drawable.Icon;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,7 +29,7 @@ import org.json.JSONObject;
  * and on the lock screen. It decides nothing itself: every tap goes to the tape, and the tape says when it is over.
  */
 public final class PlaybackService extends Service {
-    private static final String CHANNEL = "playback", KEY = "key";
+    private static final String CHANNEL = "playback";
     private static final int NOTICE = 1, IDLE = 10 * 60_000;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -56,9 +57,6 @@ public final class PlaybackService extends Service {
         super.onCreate();
         tape = Tape.of(this);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL, "Playing now", NotificationManager.IMPORTANCE_LOW));
-        session = new MediaSession(this, "episodes");
-        session.setCallback(new Taps(), handler);
-        session.setSessionActivity(window());
         awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "substack:episode");
         awake.setReferenceCounted(false);
         connected = ((WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "substack:episode");
@@ -67,6 +65,17 @@ public final class PlaybackService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         start = id;
+        if (intent != null && intent.getAction() != null) {
+            // A button of an earlier episode does nothing to this one, and wakes nothing that is over.
+            if (closing) stopSelf(id);
+            else if (address(intent.getAction()).equals(intent.getData())) act(intent.getAction());
+            return START_NOT_STICKY;
+        }
+        if (session == null) {
+            session = new MediaSession(this, "episodes");
+            session.setCallback(new Taps(), handler);
+            session.setSessionActivity(window());
+        }
         // Android expects the notification after every start, also when the episode ended before this ran.
         boolean shown = foreground();
         if (!shown || !tape.on()) { if (!shown) tape.unbacked(); close(); return START_NOT_STICKY; }
@@ -76,8 +85,6 @@ public final class PlaybackService extends Service {
         session.setActive(true);
         drawn = "";
         draw();
-        // A button of an earlier episode does nothing to this one.
-        if (intent != null && intent.getAction() != null && tape.key().equals(intent.getStringExtra(KEY))) act(intent.getAction());
         return START_NOT_STICKY;
     }
 
@@ -124,7 +131,7 @@ public final class PlaybackService extends Service {
         double rate = state.optDouble("rate", 1);
         boolean moves = playing() && !state.optBoolean("loading");
         long now = SystemClock.elapsedRealtime();
-        String next = tape.key() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
+        String next = tape.key() + tape.turn() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
             + state.optBoolean("seekable") + state.optInt("duration") + rate + tape.hasNext();
         boolean changed = !next.equals(drawn);
         double expected = shownAt + (moves ? (now - shownTime) / 1000d * rate : 0);
@@ -190,9 +197,12 @@ public final class PlaybackService extends Service {
     }
 
     private PendingIntent tap(String operation, int code) {
-        return PendingIntent.getService(this, code, new Intent(this, PlaybackService.class).setAction(operation).putExtra(KEY, tape.key()),
-            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return PendingIntent.getService(this, code, new Intent(this, PlaybackService.class).setAction(operation).setData(address(operation)),
+            PendingIntent.FLAG_IMMUTABLE);
     }
+
+    /** Android tells intents apart by their address and not by their extras, so each episode's buttons stay its own. */
+    private Uri address(String operation) { return Uri.fromParts("episode", tape.key() + "-" + tape.turn(), operation); }
 
     /** The same intent as the applet's icon, so the open window comes back instead of a second one. */
     private PendingIntent window() {
@@ -227,7 +237,13 @@ public final class PlaybackService extends Service {
         if (tape.watch == watch) tape.watch = null;
         if (awake.isHeld()) awake.release();
         if (connected.isHeld()) connected.release();
-        session.setActive(false);
+        if (session != null) {
+            // Taps still on their way belong to what is over, perhaps to another account.
+            session.setCallback(null);
+            session.setActive(false);
+            session.release();
+            session = null;
+        }
         stopForeground(STOP_FOREGROUND_REMOVE);
         stopSelf(start);
     }
@@ -241,7 +257,6 @@ public final class PlaybackService extends Service {
             close();
             tape.unbacked();
         }
-        session.release();
         super.onDestroy();
     }
 }
