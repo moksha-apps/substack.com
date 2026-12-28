@@ -101,14 +101,27 @@ final class Menus {
         }
         if (row.optString("kind").equals("episode")) {
             sheet.item("play", "Play", () -> reader.play(row));
-            if (app.shelf != null) sheet.item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
+            if (app.shelf != null) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true))
+                .item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
+            download(sheet, row);
+            boolean played = reader.played(row);
+            sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
         } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> { reader.expect(row); app.navigate(row.optString("target")); });
         sheet.item("share", "Share", () -> share(row));
         hide(sheet, link, "Hide this post");
         Publication pub = place(row, "article");
-        if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub));
+        if (pub != null) sheet.item("news", row.optString("pub", pub.host), row.optString("kind").equals("episode") ? "Show" : "Publication", kitChevron(), false, () -> publication(pub));
         sheet.item("globe", "Open original page", () -> original(row));
         show(sheet);
+    }
+
+    /** Offered only for recordings that Substack gives to everyone. */
+    private void download(Panel.Builder sheet, JSONObject row) {
+        if (app.shelf == null) return;
+        Downloads store = app.shelf.downloads;
+        if (store.has(row)) sheet.item("trash", "Remove download", () -> store.remove(java.util.List.of(row)));
+        else if (store.busy(row)) sheet.item("download", "Downloading", "See how far it is", null, false, reader::downloads);
+        else if (store.offered(row)) sheet.item("download", "Download", () -> store.start(row, false));
     }
 
     private View kitChevron() { return reader.kit.chevron(); }
@@ -367,6 +380,7 @@ final class Menus {
             .item("search", "Find in post", reader.story::find)
             .item("list", "Contents", reader.story::contents)
             .item("text", "Text", this::text);
+        download(sheet, row);
         if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
             sheet.item("download", "Keep a text copy", "A file you choose where to put", null, false, this::offlineFile);
         if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub));

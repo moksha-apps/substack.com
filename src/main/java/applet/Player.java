@@ -12,6 +12,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
+import java.util.List;
 import org.json.JSONObject;
 
 /**
@@ -19,14 +20,15 @@ import org.json.JSONObject;
  * first tap. Compact, the page is covered and a small bar stays above the tabs; tapping it opens the full player.
  */
 final class Player extends LinearLayout {
-    private static final String[] SPEEDS = {"0.75", "1", "1.25", "1.5", "1.75", "2"};
-    private static final int[] MINUTES = {0, 10, 20, 30, 60};
+    static final String[] SPEEDS = {"0.8", "1", "1.2", "1.5", "2"};
+    private static final int[] MINUTES = {0, 15, 30, 60};
 
     private final Reader reader;
     private final MainActivity app;
     private final Kit kit;
     private final Palette p;
     private final JSONObject story;
+    private final boolean local;
     private Panel full;
     private Controls strip, page;
     private TextView label, detail;
@@ -36,13 +38,15 @@ final class Player extends LinearLayout {
     private int sleep;
     boolean compact, changingSize, started, settled;
 
-    Player(Reader reader) {
+    /** The bar for a page's own player, or for a downloaded episode when there is no page behind it. */
+    Player(Reader reader, JSONObject local) {
         super(reader.app);
         this.reader = reader;
         app = reader.app;
         kit = reader.kit;
         p = kit.p;
-        story = reader.original();
+        story = local == null ? reader.original() : local;
+        this.local = local != null;
         setOrientation(VERTICAL);
         setBackgroundColor(p.night);
         strip = new Controls(false);
@@ -136,7 +140,7 @@ final class Player extends LinearLayout {
         TextView show = Kit.clamp(kit.text(story.optString("pub", story.optString("author")), 14, 500, p.nightMuted), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
-        head.addView(kit.icon("dots", "More for this episode", p.onNight, reader::storyMenu));
+        head.addView(kit.icon("dots", "More for this episode", p.onNight, () -> { if (local) reader.rowMenu(story); else reader.storyMenu(); }));
         String cover = story.optString("cover", story.optString("src"));
         FrameLayout art = new FrameLayout(app);
         int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
@@ -164,7 +168,7 @@ final class Player extends LinearLayout {
         if (toggle == null) return;
         int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
         line.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
-        String at = paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+        String at = next.optBoolean("loading") ? "Loading" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
             : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
         if (!at.contentEquals(detail.getText())) detail.setText(at);
         face(toggle, paused, p.onNight, 21);
@@ -180,19 +184,63 @@ final class Player extends LinearLayout {
     }
 
     private void speeds() {
-        int now = 1;
-        for (int i = 0; i < SPEEDS.length; i++) if (Double.parseDouble(SPEEDS[i]) == state.optDouble("rate", 1)) now = i;
-        String[] names = new String[SPEEDS.length];
-        for (int i = 0; i < names.length; i++) names[i] = SPEEDS[i] + "×";
-        reader.readerDialog().setTitle("Speed").options(names, now, (d, i) -> { d.dismiss(); app.speed(Double.parseDouble(SPEEDS[i])); }).show();
+        double now = state.optDouble("rate", 1);
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(8));
+        TextView value = kit.mono(number(now) + "×", kit.p.heading);
+        value.setTextSize(24);
+        value.setGravity(Gravity.CENTER);
+        box.addView(value, -1, -2);
+        // Twentieths between half and three times the normal speed.
+        SeekBar bar = new SeekBar(app);
+        bar.setMax(50);
+        bar.setProgress((int) Math.round(now * 20) - 10);
+        bar.setProgressTintList(ColorStateList.valueOf(kit.p.accent));
+        bar.setThumbTintList(ColorStateList.valueOf(kit.p.accent));
+        bar.setMinimumHeight(kit.dp(48));
+        bar.setContentDescription("Speed");
+        box.addView(bar, -1, -2);
+        LinearLayout picks = kit.row();
+        List<TextView> chips = new java.util.ArrayList<>();
+        java.util.function.DoubleConsumer mark = speed -> {
+            value.setText(number(speed) + "×");
+            for (int i = 0; i < chips.size(); i++) chips.get(i).setSelected(Double.parseDouble(SPEEDS[i]) == speed);
+        };
+        for (String speed : SPEEDS) {
+            TextView pick = kit.button(speed + "×", null, Kit.Look.OUTLINED, true, () -> {
+                bar.setProgress((int) Math.round(Double.parseDouble(speed) * 20) - 10);
+                app.speed(Double.parseDouble(speed));
+            });
+            pick.setPadding(0, 0, 0, 0);
+            chips.add(kit.capped(pick, 14, 1.2f));
+            LayoutParams at = new LayoutParams(0, -2, 1);
+            if (chips.size() > 1) at.setMarginStart(kit.dp(6));
+            picks.addView(pick, at);
+        }
+        box.addView(picks, -1, -2);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            private boolean held;
+            public void onProgressChanged(SeekBar of, int step, boolean user) {
+                mark.accept((step + 10) / 20d);
+                if (user && !held) app.speed((step + 10) / 20d);
+            }
+            public void onStartTrackingTouch(SeekBar of) { held = true; }
+            public void onStopTrackingTouch(SeekBar of) { held = false; app.speed((of.getProgress() + 10) / 20d); }
+        });
+        mark.accept(now);
+        reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Speed").setView(box).show();
+    }
+
+    static String number(double speed) {
+        return new java.math.BigDecimal(speed).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
     }
 
     private void timers() {
-        reader.readerDialog().setTitle("Stop playing after").options(
-            new String[]{"Off", "10 minutes", "20 minutes", "30 minutes", "An hour"}, sleep, (d, i) -> {
+        reader.readerDialog().setTitle("Stop playing").options(
+            new String[]{"Off", "In 15 minutes", "In 30 minutes", "In an hour", "At the end of the episode"}, sleep, (d, i) -> {
                 d.dismiss();
                 sleep = i;
-                app.sleepTimer(MINUTES[i]);
+                app.sleepTimer(i < MINUTES.length ? MINUTES[i] : -1);
                 update(state);
             }).show();
     }
@@ -257,7 +305,7 @@ final class Player extends LinearLayout {
             addView(transport, -1, -2);
             addView(options, -1, -2);
             if (!large) addView(option("Hide the page and keep playing", app::togglePlayer), -1, -2);
-            else addView(option("Show Substack's player", app::togglePlayer), -1, -2);
+            else if (!local) addView(option("Show Substack's player", app::togglePlayer), -1, -2);
         }
 
         private TextView time() {
@@ -298,8 +346,8 @@ final class Player extends LinearLayout {
             words.setVisibility(words.length() > 0 ? VISIBLE : GONE);
             captions.setVisibility(next.optBoolean("available") ? VISIBLE : GONE);
             captions.setText(next.optBoolean("captions") ? "Hide words" : "Words");
-            rate.setText(next.optString("rate", "1") + "×");
-            timer.setText(sleep == 0 ? "Sleep" : "Sleep " + MINUTES[sleep] + " min");
+            rate.setText(number(next.optDouble("rate", 1)) + "×");
+            timer.setText(sleep == 0 ? "Sleep" : sleep == MINUTES.length ? "Sleep at end" : "Sleep " + MINUTES[sleep] + " min");
             Kit.enable(rate, bound);
             Kit.enable(back, allowed);
             Kit.enable(forward, allowed);

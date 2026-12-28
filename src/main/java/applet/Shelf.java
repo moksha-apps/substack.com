@@ -22,6 +22,7 @@ final class Shelf {
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     Library book;
     private boolean closed;
+    final Downloads downloads;
     private int write;
     /** The website copy that is running, or the last one that stopped early. */
     Library.Import batch;
@@ -33,6 +34,7 @@ final class Shelf {
         this.owner = owner;
         this.worker = worker;
         pages = new Saved(this);
+        downloads = new Downloads(reader, owner);
         file = new AtomicFile(new File(app.getNoBackupFilesDir(), "shelf-" + owner));
         worker.execute(() -> {
             try {
@@ -59,6 +61,7 @@ final class Shelf {
         closed = true;
         handler.removeCallbacksAndMessages(null);
         pages.close();
+        downloads.close();
         book = null;
     }
 
@@ -190,6 +193,8 @@ final class Shelf {
         book.queue.add(first ? 0 : book.queue.size(), episode.link);
         book.titles.put(episode.link, episode.text.split("\\n", 2)[0]);
         changed();
+        if (reader.prefs.getBoolean("autoDownload", false)
+            && !app.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()) downloads.start(row, true);
         reader.notice(first ? "Plays next" : "Added to Up next", "View", this::queue);
     }
 

@@ -338,7 +338,7 @@ public final class MainActivity extends ComponentActivity {
     private void invalidate(boolean keep) {
         expanding = retryExpansion = false;
         if (restorePrompt != null && !website) restorePrompt.dismiss();
-        stopMedia();
+        if (local == null || !keep) stopMedia();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
         if (articleDraft != null) articleDraft.close();
@@ -679,6 +679,7 @@ public final class MainActivity extends ComponentActivity {
     void playAll(java.util.List<String> links) {
         String owner = observedScope;
         long ticket = generation;
+        if (local != null) stopMedia();
         if (owner == null || !current(ticket) || player != null) return;
         EpisodeRun run = new EpisodeRun(owner,links);
         if (run.count() == 0 || quiet) {
@@ -716,6 +717,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void playMedia() {
+        if (local != null) stopMedia();
         if (player != null && player.compact) { togglePlayer(); return; }
         if (!current(generation) || player != null || observedScope == null || !isDetail(path)) return;
         long ticket = generation;
@@ -731,7 +733,7 @@ public final class MainActivity extends ComponentActivity {
         reader.stopVoice();
         exposedMedia = true;
         pauseTicket++;
-        Player strip = new Player(reader);
+        Player strip = new Player(reader, null);
         player = strip;
         session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
             if (!current(ticket) || player != strip) return;
@@ -777,7 +779,46 @@ public final class MainActivity extends ComponentActivity {
         },main);
     }
 
+    private LocalAudio local;
+
+    /** Plays a downloaded episode from the phone. It needs no page, so reading elsewhere doesn't stop it. */
+    void playDownload(JSONObject row) {
+        if (shelf == null) return;
+        if (quiet) { reader.notice("Restore browser sound first"); return; }
+        stopMedia();
+        reader.stopVoice();
+        EpisodeProgress.Position at = reader.position(row);
+        try {
+            rate = reader.prefs.getFloat("speed", 1);
+            local = new LocalAudio(this, row, shelf.downloads.file(row), at == null || at.ended() ? 0 : at.elapsed(), (float) rate, () -> playLocal("status"));
+        } catch (java.io.IOException unreadable) {
+            reader.notice("This download can't be played", "Remove it", () -> { if (shelf != null) shelf.downloads.remove(java.util.List.of(row)); });
+            return;
+        }
+        resumeKey = local.key;
+        player = new Player(reader, row);
+        player.resize(true);
+        playLocal("status");
+    }
+
+    private void playLocal(String operation) {
+        if (local == null || player == null) return;
+        handler.removeCallbacks(refreshPlayer);
+        local.command(operation, rate, seekSeconds);
+        if (local.failed()) {
+            stopMedia();
+            reader.notice("This download can't be played");
+            return;
+        }
+        JSONObject state = local.state();
+        reader.recordLocal(local.row, local.key, state);
+        if (local.ended()) { stopMedia(); return; }
+        player.update(state);
+        if (state.optBoolean("loading") || !state.optBoolean("paused")) handler.postDelayed(refreshPlayer, 1000);
+    }
+
     private double rate = 1;
+    private boolean lastEpisode;
     private final Runnable sleep = () -> {
         episodes = null;
         if (player != null) mediaCommand("pause");
@@ -785,13 +826,15 @@ public final class MainActivity extends ComponentActivity {
 
     void sleepTimer(int minutes) {
         handler.removeCallbacks(sleep);
+        lastEpisode = minutes < 0;
         if (episodes != null) episodes.pauseAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
         if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
-        reader.notice(minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off");
+        reader.notice(lastEpisode ? "Stops after this episode" : minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off");
     }
 
     void speed(double value) {
         rate = value;
+        reader.prefs.edit().putFloat("speed", (float) value).apply();
         queuedControls.remove("speed");
         mediaCommand("speed");
     }
@@ -800,7 +843,7 @@ public final class MainActivity extends ComponentActivity {
     private String seekKey = "";
 
     void seekMedia(String key, int seconds) {
-        if (player == null || !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
+        if (player == null || local == null && !current(generation) || key.isEmpty() || !key.equals(resumeKey)) return;
         seekKey = key;
         seekSeconds = seconds;
         queuedControls.remove("seek");
@@ -819,6 +862,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void mediaCommand(String operation) {
+        if (local != null) { playLocal(operation); return; }
         if (player == null || !current(generation)) return;
         if (controlling) {
             if (operation.equals("resume")) {
@@ -877,6 +921,10 @@ public final class MainActivity extends ComponentActivity {
                     if (run != null) {
                         EpisodeRun.Status next = run.observe(observedScope,path,state.optString("key"),
                             state.optString("endedKey"),SystemClock.elapsedRealtime());
+                        if (next == EpisodeRun.Status.NEXT && lastEpisode) {
+                            stopMedia();
+                            return;
+                        }
                         if (next == EpisodeRun.Status.NEXT) {
                             display(run.route());
                             waitForEpisode(run);
@@ -895,8 +943,12 @@ public final class MainActivity extends ComponentActivity {
                         queuedControls.remove("resume");
                     } else if (!state.optBoolean("paused"))
                         queuedControls.remove("resume");
+                    boolean fresh = resumeKey.isEmpty() && !state.optString("key").isEmpty();
                     resumeKey = state.optString("key");
                     strip.update(state);
+                    // A new episode takes the speed chosen last time.
+                    rate = reader.prefs.getFloat("speed", 1);
+                    if (fresh && Math.abs(rate - state.optDouble("rate", 1)) > .01) queuedControls.addLast("speed");
                     // Once the sound plays, the article comes back above a small player.
                     if (strip.started && !strip.settled && !resumeKey.isEmpty()) {
                         strip.settled = true;
@@ -977,6 +1029,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void interruptAudio() {
         episodes = null;
+        if (local != null) { stopMedia(); return; }
         if (session == null || !(exposedMedia || outsideMedia || website || player != null || visit != null)) return;
         setQuiet(true);
         if (player != null) stopMedia();
@@ -1019,6 +1072,11 @@ public final class MainActivity extends ComponentActivity {
     void stopMedia() {
         episodes = null;
         if (player == null) return;
+        boolean phone = local != null;
+        if (phone) local.close();
+        local = null;
+        lastEpisode = false;
+        player.close();
         handler.removeCallbacks(refreshPlayer);
         handler.removeCallbacks(sleep);
         reader.saveProgress();
@@ -1030,7 +1088,7 @@ public final class MainActivity extends ComponentActivity {
         queuedControls.clear();
         statusFailures = 0;
         controlling = false;
-        if (session != null) {
+        if (session != null && !phone) {
             pauseOutput(true);
             session.place("main", PagePlace.COVERED);
         }

@@ -55,8 +55,16 @@ final class EpisodeProgress {
         var post = POST.matcher(route);
         if (!post.matches()) return null;
         Position mark = positions.get(post.group(1));
-        if (mark == null || expectedSeconds > 0 && Math.abs(expectedSeconds - mark.duration()) > 2) return null;
+        if (mark == null || !(mark.ended() && mark.duration() == 1) && expectedSeconds > 0 && Math.abs(expectedSeconds - mark.duration()) > 2) return null;
         return mark;
+    }
+
+    /** Sets or clears "played" by hand. An unknown length is kept as one second. */
+    boolean mark(String route, int seconds, boolean played) {
+        var post = POST.matcher(route);
+        if (!post.matches()) return false;
+        int length = Math.max(1, seconds);
+        return played ? remember(post.group(1), length, length, true) : positions.remove(post.group(1)) != null;
     }
 
     String snapshot() {

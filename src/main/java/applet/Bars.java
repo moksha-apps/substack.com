@@ -102,7 +102,7 @@ final class Bars {
             }
             case 2 -> {
                 first = kit.icon("search", "Search podcasts", kit.p.ink, reader::search);
-                second = kit.icon("queue", "Up next", kit.p.ink, () -> { if (app.shelf != null) app.shelf.queue(); });
+                second = kit.icon("download", "Downloads", kit.p.ink, reader::downloads);
             }
             case 3 -> {
                 first = kit.icon("search", "Search chats", kit.p.ink, this::find);

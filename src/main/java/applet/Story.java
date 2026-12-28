@@ -53,6 +53,7 @@ final class Story {
         if (kind.equals("reply")) return reader.cards.card(row, convert, index);
         String sign = row + "|" + index + (index == matchRow ? phrase + matchOffset : "") + reader.size + reader.spacing + side()
             + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") ? reader.page.optJSONObject("about") : "") + reader.newest;
+        if (kind.equals("player")) sign += app.shelf != null && app.shelf.downloads.has(reader.original());
         if (convert != null && sign.equals(convert.getTag())) return convert;
         View view = reader.note ? note(row, kind, index) : article(row, kind, index);
         view.setTag(sign);
@@ -248,7 +249,16 @@ final class Story {
                     "play", Kit.Look.OUTLINED, false, app::playMedia);
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.topMargin = at.bottomMargin = kit.dp(10);
-                box.addView(play, at);
+                JSONObject episode = reader.original();
+                if (app.shelf == null || !app.shelf.downloads.has(episode) && !app.shelf.downloads.offered(episode)) { box.addView(play, at); break; }
+                LinearLayout pair = kit.row();
+                pair.addView(play, new LinearLayout.LayoutParams(0, -2, 1));
+                boolean kept = app.shelf.downloads.has(episode);
+                LinearLayout.LayoutParams beside = new LinearLayout.LayoutParams(0, -2, 1);
+                beside.setMarginStart(kit.dp(10));
+                pair.addView(kit.button(kept ? "Play offline" : "Download", kept ? "check" : "download", Kit.Look.OUTLINED, false,
+                    () -> { if (app.shelf != null && app.shelf.downloads.has(episode)) app.playDownload(episode); else reader.download(episode); }), beside);
+                box.addView(pair, at);
             }
             case "hr" -> {
                 View line = new View(app);

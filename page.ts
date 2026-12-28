@@ -504,6 +504,10 @@ function publicationFact(publication: Json | undefined) {
     home: /^https:\/\/[\w.-]+$/.test(home) ? home + '/' : ''};
 }
 
+function openAudio(address: unknown) {
+  return /^https:\/\/api\.substack\.com\/api\/v1\/audio\/upload\/([0-9a-f-]{36})\/src$/.exec(String(address))?.[1];
+}
+
 function learnPost(post: Json, publication: Json | undefined) {
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
   const length = count(post.wordcount);
@@ -512,6 +516,8 @@ function learnPost(post: Json, publication: Json | undefined) {
     headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(publication),
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
+    // Only the address of a recording that everyone may hear. A paid one is never passed on.
+    sound: post.audience === 'everyone' && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
     date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),
@@ -1133,7 +1139,7 @@ startAgent(definePageModule({
         if (!account) return null;
         switch (args.operation) {
           case 'speed':
-            if (!key || key !== args.key || doc.hidden || ![0.75, 1, 1.25, 1.5, 1.75, 2].includes(args.rate ?? 0)) return null;
+            if (!key || key !== args.key || doc.hidden || !((args.rate ?? 0) >= 0.5 && args.rate! <= 3)) return null;
             player.playbackRate = args.rate!;
             break;
           case 'captions': {

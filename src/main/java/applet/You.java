@@ -63,6 +63,7 @@ final class You {
         if (app.shelf != null) {
             box.addView(kit.line("bookmark", "Saved and categories", null, kit.count(app.shelf.size()), app.shelf::browse));
             box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.chevron(), () -> leave(() -> app.showDrafts(0))));
+            box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), reader::downloads));
             box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), app.shelf::queue));
         }
         box.addView(kit.line("news", "Subscriptions", null, kit.chevron(),

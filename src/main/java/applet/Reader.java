@@ -291,13 +291,33 @@ final class Reader {
         progressChanged = false;
     }
 
+    void recordLocal(JSONObject row, String key, JSONObject state) {
+        if (episodeProgress == null || state.optInt("duration") <= 0) return;
+        if (episodeProgress.observe(row.optString("target"), key, state.optString("key"), state.optString("endedKey"),
+                state.optInt("elapsed"), state.optInt("duration"))) progressChanged = true;
+        if (state.optBoolean("paused") || android.os.SystemClock.elapsedRealtime() - lastProgressWrite >= 15000) saveProgress();
+    }
+
+    void markPlayed(JSONObject row, boolean played) {
+        if (episodeProgress == null || !episodeProgress.mark(row.optString("target"), row.optInt("seconds"), played)) return;
+        progressChanged = true;
+        saveProgress();
+        refilter();
+        notice(played ? "Marked as played" : "Marked as not played", "Undo", () -> markPlayed(row, !played));
+    }
+
+    boolean played(JSONObject row) {
+        EpisodeProgress.Position at = position(row);
+        return at != null && at.ended();
+    }
+
     EpisodeProgress.Position position(JSONObject row) {
         return episodeProgress == null ? null : episodeProgress.get(row.optString("target"), row.optInt("seconds"));
     }
 
     String heard(JSONObject row) {
         EpisodeProgress.Position at = "episode".equals(row.optString("kind")) ? position(row) : null;
-        return at == null ? "" : at.toString();
+        return (at == null ? "" : at.toString()) + (app.shelf != null && app.shelf.downloads.has(row));
     }
 
     void updateMarks(ReadingMarks marks, Collection<String> links, boolean add, String feedback) {
@@ -349,7 +369,7 @@ final class Reader {
         }
         boolean inInbox = inbox(), home = destination.equals("/");
         String query = localQuery.toLowerCase(Locale.ROOT);
-        if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest) {
+        if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest && !destination.startsWith("/inbox/podcasts")) {
             visibleRows = source;
             return;
         }
@@ -382,7 +402,18 @@ final class Reader {
         }
         if (destination.equals("/activity") || inInbox && prefs.getBoolean("unreadFirst", false))
             matches.sort((a, b) -> Boolean.compare(fresh(b), fresh(a)));
+        if (MainActivity.isPodcastList(destination)) {
+            if (prefs.getBoolean("hidePlayed", false)) matches.removeIf(this::played);
+            if (prefs.getBoolean("oldestFirst", false)) Collections.reverse(matches);
+        }
+        if (destination.equals("/inbox/podcasts")) matches.sort((a, b) -> Boolean.compare(started(b), started(a)));
         visibleRows = new JSONArray(matches);
+    }
+
+    /** An episode that was begun and not finished. */
+    boolean started(JSONObject row) {
+        EpisodeProgress.Position at = "episode".equals(row.optString("kind")) ? position(row) : null;
+        return at != null && !at.ended();
     }
 
     private boolean fresh(JSONObject row) { return row.optBoolean("unread") && !(inbox() && isRead(Shelf.link(row))); }
@@ -398,6 +429,7 @@ final class Reader {
         takePending();
         filterRows();
         adapter.notifyDataSetChanged();
+        if (episodesLine != null) { episodesLine.removeAllViews(); fillEpisodes(); }
         list.setSelection(0);
         settleMore();
         bars.strip();
@@ -569,6 +601,11 @@ final class Reader {
 
     String sectionName() {
         if (destination.startsWith("/search/")) return "Search";
+        if (destination.startsWith("/inbox/podcasts/show/")) {
+            JSONObject first = rows() == null ? null : rows().optJSONObject(0);
+            String show = first == null ? "" : first.optString("pub", first.optString("author"));
+            return show.isEmpty() ? "Show" : show;
+        }
         if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
         if (destination.startsWith("/inbox")) return "Inbox";
         if (MainActivity.isProfile(destination)) return page == null ? "Profile" : destination.split("/")[1];
@@ -656,7 +693,9 @@ final class Reader {
         contents = null;
         story.clear();
         scrolling = false;
+        episodesLine = null;
         list = null;
+        episodesLine = null;
         adapter = null;
         more = null;
         page = null;
@@ -984,10 +1023,33 @@ final class Reader {
         if (path.equals("/explore")) box.addView(kit.line("spark", "Your interests", "Choose what Substack suggests", kit.chevron(),
             () -> app.site("/settings", "Choose Interests in your content preferences")));
         if (path.equals("/inbox/media") || path.startsWith("/inbox/podcasts")) {
-            View play = playAllLine();
-            if (play != null) box.addView(play);
+            episodesLine = kit.column();
+            fillEpisodes();
+            box.addView(episodesLine);
         }
         return box.getChildCount() == 0 ? null : box;
+    }
+
+    private LinearLayout episodesLine;
+
+    private void fillEpisodes() {
+        View play = playAllLine();
+        if (play != null) episodesLine.addView(play);
+    }
+
+    private void showOrder() {
+        Panel.Builder sheet = readerDialog().kind(Panel.Kind.SHEET).setTitle("Order");
+        boolean oldest = prefs.getBoolean("oldestFirst", false);
+        for (boolean way : new boolean[]{false, true})
+            sheet.line(kit.choice(way ? "Oldest first" : "Newest first", null, way == oldest, false, () -> {
+                Panel.closeAll();
+                prefs.edit().putBoolean("oldestFirst", way).apply();
+                refreshFilter();
+            }));
+        sheet.line(kit.toggle("check", "Hide played", "Episodes you finished on this phone", prefs.getBoolean("hidePlayed", false), on -> {
+            prefs.edit().putBoolean("hidePlayed", on).apply();
+            refreshFilter();
+        })).show();
     }
 
     private View playAllLine() {
@@ -999,15 +1061,17 @@ final class Reader {
             links.add(Shelf.link(row));
             if (row.optInt("seconds") > 0) { total += row.optInt("seconds"); timed++; }
         }
-        if (links.isEmpty()) return null;
-        String label = links.size() + " to play";
+        boolean show = MainActivity.isPodcastList(destination);
+        if (links.isEmpty() && !show) return null;
+        String label = links.isEmpty() ? "Nothing left to play" : links.size() + " to play";
         if (total > 0) label += " · " + (timed < links.size() ? "at least " : "") + Cards.minutes((total + 59) / 60);
         LinearLayout line = kit.row();
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(dp(16), dp(8), dp(12), dp(8));
         line.setBackground(kit.ruled(paper));
         line.addView(kit.text(label, 14, 500, muted), new LinearLayout.LayoutParams(0, -2, 1));
-        line.addView(kit.button("Play all", "play", Kit.Look.OUTLINED, true, () -> playAll(links)));
+        if (show) line.addView(kit.icon("sort", "Order", kit.p.ink, this::showOrder));
+        if (!links.isEmpty()) line.addView(kit.button("Play all", "play", Kit.Look.OUTLINED, true, () -> playAll(links)));
         return line;
     }
 
@@ -1143,7 +1207,18 @@ final class Reader {
         menus.noRecording();
     }
 
+    void download(JSONObject row) {
+        if (app.shelf == null) return;
+        if (app.shelf.downloads.busy(row)) downloads(); else app.shelf.downloads.start(row, false);
+    }
+
+    /** A finished or removed download changes the rows that mention it. */
+    void downloaded() { if (adapter != null) adapter.notifyDataSetChanged(); }
+
+    void downloads() { if (app.shelf != null) new Listening(this).downloads(); }
+
     void play(JSONObject row) {
+        if (app.shelf != null && app.shelf.downloads.has(row)) { app.playDownload(row); return; }
         expect(row);
         app.playAll(Collections.singletonList(Shelf.link(row)));
     }

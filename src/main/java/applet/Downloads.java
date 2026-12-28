@@ -1,0 +1,207 @@
+package applet;
+
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+/**
+ * Episodes kept on the phone for one account. Only recordings Substack offers to everyone are fetched, from a
+ * public address without any cookies. Paid episodes and private feeds never reach this class.
+ */
+final class Downloads {
+    private static final long LARGEST = 600L << 20, SPARE = 100L << 20;
+
+    /** One download, waiting or running. */
+    static final class Job {
+        final String id;
+        final JSONObject row;
+        volatile long received, total;
+        volatile boolean stopped;
+        private volatile HttpsURLConnection connection;
+        Job(String id, JSONObject row) { this.id = id; this.row = row; }
+    }
+
+    private final Reader reader;
+    private final SharedPreferences index;
+    private final File folder;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final LinkedHashMap<String, JSONObject> kept = new LinkedHashMap<>();
+    private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
+    private Thread running;
+    private boolean closed;
+    /** Redraws whatever shows the list. */
+    Runnable watcher;
+
+    Downloads(Reader reader, String owner) {
+        this.reader = reader;
+        index = reader.app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE);
+        folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
+        for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
+            if (file(entry.getKey()).isFile()) kept.put(entry.getKey(), new JSONObject((String) entry.getValue()));
+        } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
+        File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
+        if (parts != null) for (File part : parts) part.delete();
+    }
+
+    static String id(JSONObject row) {
+        String target = row.optString("target");
+        return target.matches("(?:https://substack\\.com)?/(?:home|inbox)/post/(?:p-)?[0-9]{1,24}")
+            ? target.substring(target.lastIndexOf('/') + 1).replaceFirst("^p-", "") : "";
+    }
+
+    private File file(String id) { return new File(folder, id + ".audio"); }
+    File file(JSONObject row) { return file(id(row)); }
+
+    boolean has(JSONObject row) { return kept.containsKey(id(row)); }
+    boolean busy(JSONObject row) { return jobs.containsKey(id(row)); }
+    boolean offered(JSONObject row) { return !id(row).isEmpty() && row.optString("sound").matches("[0-9a-f-]{36}"); }
+    List<JSONObject> list() { return new ArrayList<>(kept.values()); }
+    List<Job> waiting() { return new ArrayList<>(jobs.values()); }
+
+    long bytes() {
+        long all = 0;
+        for (JSONObject row : kept.values()) all += row.optLong("bytes");
+        return all;
+    }
+
+    void start(JSONObject row, boolean quietly) {
+        String id = id(row);
+        if (closed || has(row) || busy(row) || !offered(row)) return;
+        if (reader.app.offline()) { if (!quietly) reader.notice("You're offline. Download this when you're connected."); return; }
+        JSONObject copy = new JSONObject();
+        try {
+            for (String name : new String[]{"target", "headline", "text", "pub", "home", "author", "cover", "src", "seconds", "when", "stamp", "sound"})
+                if (row.has(name)) copy.put(name, row.get(name));
+            copy.put("kind", "episode");
+        } catch (JSONException impossible) { return; }
+        jobs.put(id, new Job(id, copy));
+        if (!quietly) reader.notice("Downloading", "View", reader::downloads);
+        next();
+        changed();
+    }
+
+    void cancel(Job job) {
+        job.stopped = true;
+        HttpsURLConnection connection = job.connection;
+        if (connection != null) new Thread(connection::disconnect).start();
+        jobs.remove(job.id);
+        changed();
+    }
+
+    void remove(List<JSONObject> rows) {
+        for (JSONObject row : rows) {
+            String id = id(row);
+            kept.remove(id);
+            index.edit().remove(id).apply();
+            file(id).delete();
+        }
+        reader.downloaded();
+        changed();
+    }
+
+    void close() {
+        closed = true;
+        watcher = null;
+        for (Job job : waiting()) cancel(job);
+        handler.removeCallbacksAndMessages(null);
+    }
+
+    private void changed() { if (watcher != null) watcher.run(); }
+
+    private void next() {
+        if (running != null || closed || jobs.isEmpty()) return;
+        Job job = jobs.values().iterator().next();
+        running = new Thread(() -> {
+            String problem = fetch(job);
+            handler.post(() -> finish(job, problem));
+        }, "episode-download");
+        running.start();
+        handler.postDelayed(this::tick, 400);
+    }
+
+    private void tick() {
+        if (running == null || closed) return;
+        changed();
+        handler.postDelayed(this::tick, 400);
+    }
+
+    private void finish(Job job, String problem) {
+        running = null;
+        if (jobs.get(job.id) == job) jobs.remove(job.id);
+        if (job.stopped || closed) file(job.id).delete();
+        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
+        else try {
+            job.row.put("bytes", job.received);
+            kept.put(job.id, job.row);
+            index.edit().putString(job.id, job.row.toString()).apply();
+            reader.notice("Downloaded", "View", reader::downloads);
+        } catch (JSONException impossible) { file(job.id).delete(); }
+        reader.downloaded();
+        next();
+        changed();
+    }
+
+    /** Returns what went wrong in words, or nothing when the whole file arrived. */
+    private String fetch(Job job) {
+        File part = new File(folder, job.id + ".part");
+        try {
+            if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
+            URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.row.optString("sound") + "/src");
+            for (int hop = 0; ; hop++) {
+                HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+                job.connection = connection;
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setConnectTimeout(10000);
+                connection.setReadTimeout(20000);
+                int status = connection.getResponseCode();
+                if (status >= 301 && status <= 308 && hop < 3) {
+                    url = new URL(url, String.valueOf(connection.getHeaderField("Location")));
+                    connection.disconnect();
+                    if (!url.getProtocol().equals("https") || !url.getAuthority().matches("(?:api\\.)?substack\\.com|substackcdn\\.com"))
+                        return "This episode is kept somewhere the applet doesn't download from";
+                    continue;
+                }
+                try {
+                    if (status != 200) return "Substack didn't send this episode";
+                    long length = connection.getContentLengthLong();
+                    if (length > LARGEST) return "This episode is too large to download";
+                    if (folder.getUsableSpace() < Math.max(length, 0) + SPARE) return "Your phone is too full for this episode";
+                    job.total = Math.max(0, length);
+                    copy(connection, part, job);
+                    if (job.stopped) return "";
+                    if (length > 0 && job.received != length) return "The download stopped early";
+                } finally { connection.disconnect(); }
+                return part.renameTo(file(job.id)) ? "" : "This phone couldn't keep the episode";
+            }
+        } catch (IOException | RuntimeException failure) {
+            return job.stopped ? "" : "The download didn't finish";
+        } finally {
+            job.connection = null;
+            part.delete();
+        }
+    }
+
+    private static void copy(HttpsURLConnection connection, File part, Job job) throws IOException {
+        try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
+            byte[] buffer = new byte[65536];
+            for (int n; !job.stopped && (n = in.read(buffer)) != -1;) {
+                if (job.received + n > LARGEST) throw new IOException();
+                out.write(buffer, 0, n);
+                job.received += n;
+            }
+        }
+    }
+}

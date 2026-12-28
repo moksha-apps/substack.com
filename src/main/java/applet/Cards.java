@@ -58,6 +58,11 @@ final class Cards {
             String day = day(row);
             return before != null && day.equals(day(before)) ? "" : day;
         }
+        if (reader.destination.equals("/inbox/podcasts") && "episode".equals(row.optString("kind"))) {
+            boolean going = reader.started(row);
+            if (before != null && reader.started(before) == going) return "";
+            return going ? "Carry on" : before != null ? "New episodes" : "";
+        }
         if (reader.destination.equals("/activity") && reader.visibleRows.length() > 0 && reader.visibleRows.optJSONObject(0).optBoolean("unread")) {
             boolean unread = row.optBoolean("unread");
             return before == null || before.optBoolean("unread") != unread ? unread ? "New" : "Earlier" : "";
@@ -117,7 +122,7 @@ final class Cards {
         else if (path.matches("/profile/[0-9]+-[a-zA-Z0-9_-]+")) app.site(path);
     }
 
-    private static String join(String... parts) {
+    static String join(String... parts) {
         List<String> words = new ArrayList<>();
         for (String part : parts) if (part != null && !part.isBlank()) words.add(part.trim());
         return String.join(" · ", words);
@@ -308,6 +313,7 @@ final class Cards {
         String when = join(episode ? author : "", row.optString("when"), episode ? aloud > 0 ? minutes(Math.max(1, aloud / 60)) : length : length);
         if (!when.isEmpty()) meta.addView(Kit.clamp(kit.text(when, 13, 400, kit.p.muted), 1));
         if (row.optBoolean("paid")) meta.addView(fact("lock", "Paid"));
+        if (episode && app.shelf != null && app.shelf.downloads.has(row)) meta.addView(fact("download", "Downloaded"));
         if (!episode && aloud > 0) meta.addView(fact("play", Math.max(1, aloud / 60) + " min aloud"));
         return meta;
     }

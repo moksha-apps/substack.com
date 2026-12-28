@@ -1,0 +1,115 @@
+package applet;
+
+import android.text.format.Formatter;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.json.JSONObject;
+
+/** The list of downloaded episodes. */
+final class Listening {
+    private final Reader reader;
+    private final MainActivity app;
+    private final Kit kit;
+    private final Downloads store;
+
+    Listening(Reader reader) {
+        this.reader = reader;
+        app = reader.app;
+        kit = reader.kit;
+        store = app.shelf.downloads;
+    }
+
+    void downloads() {
+        LinearLayout box = kit.column();
+        Panel[] page = {null};
+        page[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header("Downloads", () -> page[0].dismiss())).setView(kit.scroll(box)).create();
+        
+        String[] shown = {null};
+        Map<Downloads.Job, TextView> amounts = new HashMap<>();
+        Runnable draw = () -> {
+            StringBuilder sign = new StringBuilder();
+            for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id);
+            for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row));
+            // Progress changes the numbers only, so a row under a finger stays where it is.
+            if (sign.toString().equals(shown[0])) {
+                amounts.forEach((job, label) -> label.setText(amount(job)));
+                return;
+            }
+            shown[0] = sign.toString();
+            amounts.clear();
+            fill(box, amounts);
+        };
+        page[0].setOnDismissListener(() -> { if (store.watcher == draw) store.watcher = null; });
+        store.watcher = draw;
+        draw.run();
+        page[0].show();
+    }
+
+    private void fill(LinearLayout box, Map<Downloads.Job, TextView> amounts) {
+        box.removeAllViews();
+        List<JSONObject> kept = store.list();
+        List<JSONObject> played = new ArrayList<>();
+        for (JSONObject row : kept) if (reader.played(row)) played.add(row);
+        if (kept.isEmpty() && store.waiting().isEmpty()) {
+            box.addView(kit.empty(false, "No downloads yet", "Choose Download in an episode's menu. It then plays without a connection. Paid episodes play on Substack only."));
+            return;
+        }
+        if (!store.waiting().isEmpty()) box.addView(kit.eyebrow("Downloading"));
+        for (Downloads.Job job : store.waiting()) {
+            LinearLayout line = kit.line((View) null, title(job.row), amount(job),
+                kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), kit.p.ink, null);
+            TextView label = find(line, amount(job));
+            if (label != null) amounts.put(job, label);
+            box.addView(line);
+        }
+        if (kept.isEmpty()) return;
+        LinearLayout top = kit.row();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setPadding(kit.dp(16), kit.dp(10), kit.dp(8), kit.dp(4));
+        top.addView(kit.note((kept.size() == 1 ? "1 episode" : kept.size() + " episodes") + " · " + Formatter.formatFileSize(app, store.bytes())),
+            new LinearLayout.LayoutParams(0, -2, 1));
+        if (!played.isEmpty()) top.addView(kit.button("Remove played", null, Kit.Look.PLAIN, true, () -> ask(played)));
+        box.addView(top);
+        for (JSONObject row : kept) {
+            EpisodeProgress.Position at = reader.position(row);
+            String detail = Cards.join(row.optString("pub", row.optString("author")), Formatter.formatFileSize(app, row.optLong("bytes")),
+                at == null ? "" : at.ended() ? "Played" : Cards.minutes((at.duration() - at.elapsed() + 59) / 60) + " left");
+            String cover = row.optString("cover", row.optString("src"));
+            View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(44));
+            if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(44), kit.dp(44)));
+            box.addView(kit.line(art, title(row), detail, kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)),
+                kit.p.ink, () -> { Panel.closeAll(); reader.play(row); }));
+        }
+    }
+
+    private void ask(List<JSONObject> played) {
+        reader.readerDialog().setTitle(played.size() == 1 ? "Remove 1 played episode?" : "Remove " + played.size() + " played episodes?")
+            .setMessage("They leave this phone. You can still play them on Substack.").setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove", (d, i) -> store.remove(played)).show();
+    }
+
+    private static TextView find(View view, String words) {
+        if (view instanceof TextView label && words.contentEquals(label.getText())) return label;
+        if (view instanceof android.view.ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            TextView label = find(group.getChildAt(i), words);
+            if (label != null) return label;
+        }
+        return null;
+    }
+
+    private static String title(JSONObject row) {
+        return row.optString("headline", row.optString("text", "Episode").split("\n", 2)[0]);
+    }
+
+    private String amount(Downloads.Job job) {
+        if (job.received == 0) return "Waiting";
+        String got = Formatter.formatFileSize(app, job.received);
+        return job.total > 0 ? got + " of " + Formatter.formatFileSize(app, job.total) : got;
+    }
+}
