@@ -1115,19 +1115,14 @@ public final class MainActivity extends ComponentActivity {
             }
             SharedPreferences storage = getSharedPreferences("article-" + owner, MODE_PRIVATE);
             if (index < 0 || index >= ArticleDraft.COUNT) {
-                android.app.AlertDialog picker = new android.app.AlertDialog.Builder(this)
-                    .setTitle("Private articles on this device")
-                    .setItems(ArticleDraft.labels(storage), (d, selected) -> {
-                        if (articlePicker == d && current(ticket) && owner.equals(observedScope)) {
-                            articlePicker = null;
-                            writeArticle(selected);
-                        }
-                    })
-                    .setNegativeButton("Cancel", null).create();
-                picker.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
-                picker.setOnDismissListener(d -> { if (articlePicker == picker) articlePicker = null; });
-                articlePicker = picker;
-                picker.show();
+                worker.execute(() -> {
+                    ArticlePicker articles = new ArticlePicker(storage);
+                    main.execute(() -> {
+                        if (!current(ticket) || !owner.equals(observedScope) || articlePicker != null
+                                || (articleDraft != null && (articleDraft.editing() || articleDraft.needsRecovery()))) return;
+                        showArticles(articles, owner, ticket);
+                    });
+                });
                 return;
             }
             if (articleDraft == null || articleDraft.index != index) {
@@ -1137,6 +1132,19 @@ public final class MainActivity extends ComponentActivity {
             articleDraft.show();
             if (articleDraft.editing()) interruption(owner).edit().remove("article").apply();
         }, main);
+    }
+
+    private void showArticles(ArticlePicker articles, String owner, long ticket) {
+        android.app.AlertDialog picker = articles.dialog(this, reader, (source, selected) -> {
+            if (articlePicker != source || !source.isShowing() || !current(ticket) || !owner.equals(observedScope)) return;
+            articlePicker.dismiss();
+            articlePicker = null;
+            writeArticle(selected);
+        });
+        picker.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        picker.setOnDismissListener(d -> { if (articlePicker == picker) articlePicker = null; });
+        articlePicker = picker;
+        picker.show();
     }
 
     void writeNote() {

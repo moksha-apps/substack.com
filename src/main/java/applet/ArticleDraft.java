@@ -2,17 +2,19 @@ package applet;
 
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
+import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
-import android.widget.EditText;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.widget.*;
 import java.util.function.BooleanSupplier;
+import static applet.DraftText.Article;
+import static applet.DraftText.Style;
 
 /** Five independent local articles per verified owner. Never reads or replaces a website draft. */
 final class ArticleDraft {
@@ -20,179 +22,264 @@ final class ArticleDraft {
     final int index;
     private final String prefix;
     // Keep the original keys for the first article. No data migration or copying.
-    private static String prefix(int index) { return index == 0 ? "" : "draft-" + index + "-"; }
+    static String prefix(int index) { return index == 0 ? "" : "draft-" + index + "-"; }
 
-    static String[] labels(SharedPreferences storage) {
-        String[] labels = new String[COUNT];
-        for (int index = 0; index < COUNT; index++) {
-            String key = prefix(index);
-            String name = storage.getString(key + "title", "").trim();
-            if (name.isEmpty()) {
-                boolean used = !storage.getString(key + "body", "").isEmpty()
-                    || !storage.getString(key + "subtitle", "").isEmpty()
-                    || !storage.getString(key + "title", "").isEmpty();
-                name = used ? "Untitled" : "Empty";
-            }
-            labels[index] = (index + 1) + " · " + name;
-        }
-        return labels;
+    static Article read(SharedPreferences storage, String key) {
+        return Article.read(key, name -> storage.getString(name, ""));
     }
 
+    private Article snapshot() {
+        return new Article(title.getText().toString(), subtitle.getText().toString(), body.getText().toString(),
+            header.getText().toString(), footer.getText().toString());
+    }
+
+    private void load(Article article) {
+        title.setText(article.title());
+        subtitle.setText(article.subtitle());
+        body.setText(article.body());
+        header.setText(article.header());
+        footer.setText(article.footer());
+    }
+
+    private SharedPreferences.Editor write(String key, Article article) {
+        SharedPreferences.Editor editor = storage.edit();
+        article.write(key, editor::putString);
+        return editor;
+    }
+
+    private final MainActivity app;
+    private final Reader reader;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences storage;
     private final AlertDialog dialog;
-    private final EditText title, subtitle, body;
+    private final EditText title, subtitle, body, header, footer;
     private AlertDialog preview, tools;
-    private final TextView count;
-    private final Runnable recount = () -> updateCount();
-
-    private void updateCount() {
-        count.setText(DraftText.count(body.getText().toString()));
-    }
-    private final TextView status;
+    private final TextView count, status;
+    private final Runnable recount = this::updateCount;
     private final BooleanSupplier live;
     private final Runnable saveFailed;
     private final Runnable save = this::saveChanges;
     private boolean dirty;
-    private int revision;
+    private int revision, lifetime;
     private final java.util.concurrent.Executor worker;
 
+    private void updateCount() {
+        if (!active()) return;
+        String source = body.getText().toString();
+        int edit = revision, session = lifetime;
+        worker.execute(() -> {
+            String label = DraftText.count(source);
+            main.post(() -> {
+                if (active() && edit == revision && session == lifetime) count.setText(label);
+            });
+        });
+    }
+
+    static EditText field(MainActivity app, Reader reader, String hint, int max, int size, boolean bold) {
+        EditText input = draftField(app, hint, max);
+        input.setTextColor(reader.ink);
+        input.setHintTextColor(reader.muted);
+        input.setTextSize(size);
+        input.setTypeface(reader.draftFace(bold));
+        input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(reader.muted));
+        return input;
+    }
+
     ArticleDraft(MainActivity app, Reader reader, int index, SharedPreferences storage, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
+        this.app = app;
+        this.reader = reader;
         this.live = live;
         this.worker = worker;
         this.saveFailed = saveFailed;
         this.index = index;
         this.storage = storage;
         prefix = prefix(index);
-        LinearLayout page = new LinearLayout(app);
-        page.setOrientation(LinearLayout.VERTICAL);
-        int pad = Math.round(18 * app.getResources().getDisplayMetrics().density);
-        page.setPadding(pad, pad, pad, pad);
-        title = draftField(app, "Title", 240);
+        LinearLayout page = reader.column();
+        page.setBackgroundColor(reader.paper);
+        int pad = reader.dp(16);
+        page.setPadding(pad, reader.dp(8), pad, 0);
+        title = field(app, reader, "Title", 240, 25, true);
         title.setSingleLine(true);
-        subtitle = draftField(app, "Subtitle (optional)", 500);
-        subtitle.setMaxLines(2);
-        body = draftField(app, "Write an article", 60000);
+        subtitle = field(app, reader, "Subtitle (optional)", 500, 17, false);
+        body = field(app, reader, "Write an article", DraftText.LIMIT, 18, false);
         body.setGravity(Gravity.TOP | Gravity.START);
-        body.setMinLines(4);
-        body.setMaxLines(14);
-        status = new TextView(app);
-        status.setText("Private copy on this device. Publishing and formatting are on Substack.");
-        page.addView(title);
-        page.addView(subtitle);
-        page.addView(body, new LinearLayout.LayoutParams(-1, -2, 1));
-        count = new TextView(app);
+        body.setMinLines(6);
+        body.setLineSpacing(0, 1.25f);
+        header = field(app, reader, "Email header", 1000, 16, false);
+        footer = field(app, reader, "Email footer", 1000, 16, false);
+        LinearLayout mail = reader.column();
+        mail.addView(reader.text("Email preview only", 14, reader.muted, Typeface.DEFAULT_BOLD));
+        mail.addView(header);
+        mail.addView(footer);
+        mail.setVisibility(View.GONE);
+        LinearLayout fields = reader.column();
+        fields.addView(title);
+        fields.addView(subtitle);
+        fields.addView(mail);
+        fields.addView(body);
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(fields);
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
+        count = reader.text("", 14, reader.muted, Typeface.DEFAULT);
+        status = reader.text("Private copy on this phone", 14, reader.muted, Typeface.DEFAULT);
         page.addView(count);
         page.addView(status);
-        android.widget.HorizontalScrollView toolsScroll = new android.widget.HorizontalScrollView(app);
+        HorizontalScrollView toolsScroll = new HorizontalScrollView(app);
         LinearLayout actions = new LinearLayout(app);
-        actions.setBackgroundColor(reader.paper);
         toolsScroll.addView(actions);
         page.addView(toolsScroll);
-        android.widget.Button review = new android.widget.Button(app);
-        review.setText("Preview");
-        review.setTextColor(reader.accent);
-        review.setOnClickListener(v -> {
-            if (!live.getAsBoolean() || preview != null) return;
-            saveChanges();
-            preview = new AlertDialog.Builder(app).setTitle("Private preview")
-                .setView(reader.localPreview(title.getText().toString(), subtitle.getText().toString(),
-                    body.getText().toString()))
-                .setPositiveButton("Back to editing", null).create();
-            preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            preview.setOnDismissListener(d -> preview = null);
-            preview.show();
-        });
-        actions.addView(review);
-        actions.addView(reader.button("Format", () -> {
-            if (!live.getAsBoolean()) return;
-            tools = reader.readerDialog().setTitle("Plain text formatting").setItems(
-                new String[]{"Heading","Bullets","Quote","Code","Bold","Link"}, (d,option) -> {
-                    if (!live.getAsBoolean()) return;
-                    int start = Math.max(0, Math.min(body.getSelectionStart(),body.getSelectionEnd()));
-                    int end = Math.max(start, Math.max(body.getSelectionStart(),body.getSelectionEnd()));
-                    String styled = DraftText.format(body.getText().subSequence(start,end).toString(),option);
-                    if (body.length() + styled.length() - (end - start) > 60000) {
-                        body.setError("Too long to format");
-                        return;
-                    }
-                    body.getText().replace(start,end,styled);
-                    body.requestFocus();
-                    body.setSelection(start + styled.length());
-                }).show();
+        actions.addView(reader.button("Preview", this::preview));
+        actions.addView(reader.button("Format", this::format));
+        actions.addView(reader.button("Email text", () -> {
+            if (!active()) return;
+            boolean show = mail.getVisibility() != View.VISIBLE;
+            mail.setVisibility(show ? View.VISIBLE : View.GONE);
+            (show ? header : body).requestFocus();
         }));
-        actions.addView(reader.button("Keep version",() -> {
-            if (!live.getAsBoolean()) return;
+        actions.addView(reader.button("Keep version", () -> {
+            if (!active()) return;
             if (title.getText().toString().trim().isEmpty() && body.getText().toString().trim().isEmpty()) {
                 body.setError("Add text before saving a version");
                 return;
             }
             keepVersion();
         }));
-        actions.addView(reader.button("Versions",() -> versions(reader)));
-        actions.addView(reader.button("Before publishing",() -> {
-            tools = reader.readerDialog().setTitle("Review on Substack")
-                .setMessage("Copy your draft into the correct publication. Check formatting, coauthors, access, delivery and time zone. Send a test and verify the recipient count before emailing. Keep this copy until the published link works.")
-                .setPositiveButton("Back to draft",null).show();
-        }));
-        title.setText(storage.getString(prefix + "title", ""));
-        subtitle.setText(storage.getString(prefix + "subtitle", ""));
-        body.setText(storage.getString(prefix + "body", ""));
-        int cursor = Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0)));
-        body.setSelection(cursor);
-        updateCount();
+        actions.addView(reader.button("Versions", this::versions));
+        load(read(storage, prefix));
+        body.setSelection(Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0))));
         TextWatcher changes = new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {}
             public void afterTextChanged(Editable value) {
-                if (!live.getAsBoolean()) return;
+                if (!active()) return;
                 revision++;
                 main.removeCallbacks(recount);
-                main.postDelayed(recount,250);
+                main.postDelayed(recount, 250);
                 dirty = true;
-                status.setText("Editing local copy · " + body.length() + " / 60000");
+                status.setText("Editing local copy · " + body.length() + " / " + DraftText.LIMIT);
                 main.removeCallbacks(save);
                 main.postDelayed(save, 500);
             }
         };
-        title.addTextChangedListener(changes);
-        subtitle.addTextChangedListener(changes);
-        body.addTextChangedListener(changes);
-        dialog = new AlertDialog.Builder(app).setTitle("Article draft " + (index + 1)).setView(page)
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Select text", null)
-            .setNegativeButton("Open Substack", (d, which) -> {
-                saveChanges();
-                if (live.getAsBoolean()) app.createOnSite();
-            }).create();
+        for (EditText field : new EditText[]{title, subtitle, body, header, footer}) field.addTextChangedListener(changes);
+        dialog = reader.readerDialog().setTitle("Article draft " + (index + 1)).setView(page)
+            .setPositiveButton("Next", null).setNeutralButton("Select text", null).setNegativeButton("Close", null).create();
         dialog.setOnDismissListener(d -> {
+            lifetime++;
             main.removeCallbacks(recount);
             if (tools != null) tools.dismiss();
+            if (preview != null) preview.dismiss();
             main.removeCallbacks(save);
             saveChanges();
         });
     }
 
+    private boolean active() { return live.getAsBoolean() && editing(); }
+
+    private void preview() {
+        if (!active() || preview != null) return;
+        saveChanges();
+        preview = reader.readerDialog().setTitle("Private preview")
+            .setView(reader.localPreview(snapshot())).setPositiveButton("Back to editing", null).create();
+        preview.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        preview.setOnDismissListener(d -> preview = null);
+        preview.show();
+    }
+
+    private void format() {
+        if (!active()) return;
+        int start = Math.max(0, Math.min(body.getSelectionStart(), body.getSelectionEnd()));
+        int end = Math.max(start, Math.max(body.getSelectionStart(), body.getSelectionEnd()));
+        int edit = revision;
+        Style[] styles = Style.values();
+        String[] labels = new String[styles.length];
+        for (int i = 0; i < styles.length; i++) labels[i] = styles[i].label;
+        tools = reader.readerDialog().setTitle("Format text").setItems(labels, (d, option) -> {
+                if (!active() || revision != edit) return;
+                Style style = styles[option];
+                if (style == Style.LINK) link(start, end, edit);
+                else replace(start, end, DraftText.format(body.getText().toString(), start, end, style));
+            }).show();
+    }
+
+    private void replace(int start, int end, DraftText.Edit edit) {
+        if (!edit.fits(body.length(), end - start)) {
+            body.setError("Too long to format");
+            return;
+        }
+        body.getText().replace(start, end, edit.replacement());
+        body.requestFocus();
+        body.setSelection(start + edit.cursor());
+    }
+
+    private void link(int start, int end, int edit) {
+        if (end - start > 240) { body.setError("Select up to 240 characters for a link"); return; }
+        LinearLayout page = reader.column();
+        page.setBackgroundColor(reader.paper);
+        page.setPadding(reader.dp(16), reader.dp(12), reader.dp(16), reader.dp(12));
+        EditText words = field(app, reader, "Link text", 240, 17, false);
+        words.setText(body.getText().subSequence(start, end).toString());
+        EditText url = field(app, reader, "Website address", 2048, 17, false);
+        url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        page.addView(words);
+        page.addView(url);
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(page);
+        AlertDialog link = reader.readerDialog().setTitle("Link").setView(scroll)
+            .setNegativeButton("Cancel", null).setPositiveButton("Add link", null).show();
+        tools = link;
+        link.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!active() || revision != edit || !link.isShowing()) return;
+            String label = words.getText().toString(), address = DraftText.address(url.getText().toString());
+            if (!DraftText.validLabel(label)) { words.setError("Enter one line without square brackets"); return; }
+            if (address == null) { url.setError("Use a web address without credentials or parentheses"); return; }
+            String source = "[" + label + "](" + address + ")";
+            link.dismiss();
+            replace(start, end, new DraftText.Edit(source, source.length()));
+        });
+    }
+
+    private void beforePublishing() {
+        if (!active()) return;
+        tools = reader.readerDialog().setTitle("Finish on Substack")
+            .setMessage("This draft stays on your phone. Copy your text manually, then choose Create and the right publication.\n\n"
+                + "Review formatting, coauthors, cover, tags, comments and email text. Check the audience, delivery method and time zone. "
+                + "Send a test and confirm the recipient count before emailing. Keep your draft until you verify the published link.")
+            .setNegativeButton("Back to draft", null).setPositiveButton("Open Substack", (d, which) -> {
+                if (!active()) return;
+                saveChanges();
+                int edit = revision, session = lifetime;
+                // The single writer posts the save result before this continuation.
+                worker.execute(() -> main.post(() -> {
+                    if (!active() || lifetime != session || revision != edit || dirty) return;
+                    dialog.dismiss();
+                    app.verifiedVisit("/", "Choose Create, then an article. Paste manually and review publishing options.");
+                }));
+            }).show();
+    }
+
     private void keepVersion() {
-        String heading = title.getText().toString(), deck = subtitle.getText().toString(), copy = body.getText().toString();
+        Article copy = snapshot();
+        int edit = revision, session = lifetime;
         String base = prefix + "version-";
         worker.execute(() -> {
             int next = (storage.getInt(base+"current",-1)+1)%5;
             String key = base + next + "-";
-            boolean saved = storage.edit().putInt(base+"current",next).putString(key+"title",heading)
-                .putString(key+"subtitle",deck).putString(key+"body",copy)
+            boolean saved = write(key, copy).putInt(base+"current",next)
                 .putLong(key+"time",System.currentTimeMillis()).commit();
             main.post(() -> {
-                if (live.getAsBoolean() && editing())
+                if (active() && session == lifetime && edit == revision)
                     status.setText(saved ? "Version kept · Last five on this phone" : "Couldn’t keep version");
             });
         });
     }
 
-    private void versions(Reader reader) {
+    private void versions() {
+        if (!active()) return;
         String base = prefix + "version-";
+        int session = lifetime;
         worker.execute(() -> main.post(() -> {
-            if (!live.getAsBoolean() || !editing()) return;
+            if (!active() || lifetime != session || preview != null || (tools != null && tools.isShowing())) return;
             int current = storage.getInt(base+"current",-1);
             if (current < 0) { status.setText("Use Keep version to save a checkpoint."); return; }
             java.util.List<String> keys = new java.util.ArrayList<>();
@@ -202,20 +289,17 @@ final class ArticleDraft {
                 if (!storage.contains(key+"time")) continue;
                 keys.add(key);
                 String stamp = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(storage.getLong(key+"time",0)));
-                labels.add(stamp + " · " + storage.getString(key+"title",""));
+                labels.add(stamp + " · " + read(storage, key).heading());
             }
             tools = reader.readerDialog().setTitle("Local versions").setItems(labels.toArray(new String[0]),(d,i) -> {
-                if (!live.getAsBoolean()) return;
-                String key = keys.get(i);
-                String heading = storage.getString(key+"title",""), deck = storage.getString(key+"subtitle","");
-                String copy = storage.getString(key+"body","");
-                tools = reader.readerDialog().setTitle("Replace the current draft?")
-                    .setView(reader.localPreview(heading,deck,copy)).setNegativeButton("Cancel",null)
+                if (!active() || lifetime != session) return;
+                Article copy = read(storage, keys.get(i));
+                int edit = revision;
+                tools = reader.readerDialog().setTitle("Replace draft and email text?")
+                    .setView(reader.localPreview(copy)).setNegativeButton("Cancel",null)
                     .setPositiveButton("Restore",(dialog,which) -> {
-                        if (!live.getAsBoolean() || !editing()) return;
-                        title.setText(heading);
-                        subtitle.setText(deck);
-                        body.setText(copy);
+                        if (!active() || lifetime != session || edit != revision) return;
+                        load(copy);
                         body.setSelection(body.length());
                         saveChanges();
                     }).show();
@@ -244,9 +328,12 @@ final class ArticleDraft {
     void show() {
         if (!live.getAsBoolean() || dialog.isShowing()) return;
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         dialog.show();
+        updateCount();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> beforePublishing());
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
-            if (!live.getAsBoolean()) return;
+            if (!active()) return;
             body.requestFocus();
             body.selectAll();
             status.setText("Copy manually if you want to paste this text into the website editor.");
@@ -257,13 +344,12 @@ final class ArticleDraft {
         if (!dirty) return;
         // The preferences instance belongs to the original owner even during proof retirement.
         int edit = revision;
-        SharedPreferences.Editor snapshot = storage.edit().putString(prefix + "title", title.getText().toString())
-            .putString(prefix + "subtitle", subtitle.getText().toString())
-            .putString(prefix + "body", body.getText().toString()).putInt(prefix + "cursor", body.getSelectionStart());
+        SharedPreferences.Editor pending = write(prefix, snapshot())
+            .putLong(prefix + "modified", System.currentTimeMillis()).putInt(prefix + "cursor", body.getSelectionStart());
         dirty = false;
         if (live.getAsBoolean()) status.setText("Saving on this device…");
         worker.execute(() -> {
-            boolean saved = snapshot.commit();
+            boolean saved = pending.commit();
             main.post(() -> {
                 if (revision != edit) return;
                 if (!live.getAsBoolean()) {

@@ -164,12 +164,18 @@ The local file holds up to 500 excerpts of 4,000 characters each and 48 categori
 - [ ] Choose who can reply.
 - [ ] Schedule a note.
 - [x] ✅ Keep a private Note while typing and review the transfer on Substack.
-- [ ] Work with drafts.
+- [ ] Manage Note drafts and scheduled posts on Substack.
 - [ ] Set up a publication.
-- [x] ✅ Write a private article with title, subtitle, text formatting, counts and reading time.
-- [ ] Verify rich text, media, templates and paywalls in the publication editor.
-- [ ] Check and prepare an article.
-- [x] ✅ Preview and restore one of five local versions per draft.
+- [x] ✅ List up to five private articles per verified account, most recently edited first. Search titles, subtitles, visible body text and email text on this phone.
+- [x] ✅ Edit a title, subtitle and body. Count preview words and estimate reading time without counting formatting markers or link addresses.
+- [x] ✅ Preview the current draft or a saved version in Web, Email and Phone layouts. Style three heading levels, bold and italic text, quotes, bullets, code and link labels without opening links.
+- [x] ✅ Save an email header and footer with each local version. Show them only in the Email preview.
+- [x] ✅ Offer up to five saved versions per draft and ask before replacing the current text.
+- [x] ✅ Explain manual copying and publishing choices before opening Substack. Keep the article on this phone.
+- [ ] On Android, filter the list, open the matching draft and check all three previews with large text. Return to the cursor and restore a version with different email text.
+- [ ] Interrupt a save, change accounts and reopen the original draft. Check recovery, isolation and the handoff after a failed save.
+- [ ] Verify coauthors, rich text, media, polls, templates, paywalls and subscription or share buttons in the publication editor.
+- [ ] Verify the description, address, cover, section, tags and comments on Substack. Check audience, delivery, schedule, test email and recipient count before sending.
 - [ ] Publish an article.
 
 ## 11. People

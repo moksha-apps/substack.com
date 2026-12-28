@@ -465,6 +465,11 @@ final class Reader {
         row.setPadding(dp(8), dp(4), dp(8), dp(4));
         return row;
     }
+    Typeface draftFace(boolean bold) {
+        if (warm) return Fonts.display(app, bold ? 700 : 400);
+        return bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT;
+    }
+
     TextView text(CharSequence value, int sp, int color, Typeface face) {
         TextView label = new TextView(app);
         label.setText(value);
@@ -479,26 +484,8 @@ final class Reader {
         label.setIncludeFontPadding(false);
         return label;
     }
-    View localPreview(String title, String subtitle, String body) {
-        android.widget.ScrollView scroll = new android.widget.ScrollView(app);
-        scroll.setBackgroundColor(paper);
-        LinearLayout copy = column();
-        copy.setPadding(dp(21), dp(20), dp(21), dp(28));
-        TextView heading = text(title.isEmpty() ? "Untitled" : title, size + 10, ink, Typeface.SERIF);
-        heading.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        ViewCompat.setAccessibilityHeading(heading, true);
-        copy.addView(heading);
-        if (!subtitle.isEmpty()) {
-            TextView deck = text(subtitle, size, muted, Typeface.DEFAULT);
-            deck.setPadding(0, dp(8), 0, 0);
-            copy.addView(deck);
-        }
-        TextView articleText = text(body, size, ink, Typeface.SERIF);
-        articleText.setLineSpacing(0, LEADING[spacing]);
-        articleText.setPadding(0, dp(20), 0, 0);
-        copy.addView(articleText);
-        scroll.addView(copy);
-        return scroll;
+    View localPreview(DraftText.Article article) {
+        return new ArticlePreview(app, this, article, size, LEADING[spacing], surface).view();
     }
 
     Button button(String title, Runnable action) {
