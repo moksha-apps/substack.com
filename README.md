@@ -5,7 +5,7 @@ Save an excerpt from a newsletter, add a private note and find it later by searc
 <p align="center">
   <a href="docs/screenshots/welcome.png"><img src="docs/screenshots/welcome.png" width="220" alt="Welcome screen with a sunset illustration and choices to sign in or look around first"></a>
   <a href="docs/screenshots/reading.png"><img src="docs/screenshots/reading.png" width="220" alt="The reader shows a sample article about a walk to the bakery, with Save, Comments and Aa controls"></a>
-  <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="220" alt="Search by posts, publications, people or podcasts, with recent searches below"></a>
+  <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="220" alt="Search field above a scrolling row of filters and recent searches with individual remove buttons"></a>
 </p>
 
 *Android Layoutlib rendered these app screens in the Moksha theme with sample content. Tap an image to see it at full size.*
@@ -14,10 +14,12 @@ Choose **Look around first** to open Explore as a guest. To read your subscripti
 
 ## Read and save a story
 
-1. Open **Inbox** for subscriptions or **Home** for Notes and stories. To find a particular writer, open **Search** on Home, enter a name and choose **People**.
+1. Open **Inbox** for subscriptions or **Home** for Notes and stories. To find a writer, open **Search** on Home, enter a name and tap **People** in the scrolling row.
 2. Open a story. Tap **Aa** to adjust text size and line spacing or switch between Moksha, Classic Light and Classic Dark. For a long article, open the menu and choose **Jump to section** or **Find in article**.
 3. Tap **Save** to keep up to 4,000 characters and the original link. Hold **Save** to choose categories right away.
 4. Open **Saved on this phone** in the menu. Choose the excerpt, then **Edit** and **Private note**. Enter a phrase like "weekend walks" and tap **Save**. Later, search the phone library for that phrase to find the story.
+
+Under **Recent** in Search, tap the × beside a term to remove it or **Clear** to remove all recent searches.
 
 ## Write privately
 

@@ -1,256 +1,172 @@
 # Substack tasks
 
-Use the matching sections of the [product specification](SPEC.md) for scope. An unmarked task can still need assessment.
+Use the [product specification](SPEC.md) for scope. A check covers only the result described. App entries refer to behavior in the source. Host tests use sample data. Device observations apply to the builds checked. A website handoff leaves the action and its confirmation on Substack. See the [device checks](docs/verification.md) for earlier observations and their limits.
 
 ## 1. Sign-in and first use
 
-- [x] ✅ On a Samsung phone with WebView, confirm the Dev welcome screen offers "Sign in on substack.com" and "Look around first".
-- [ ] Sign in with an email code.
-- [ ] Sign in with a password.
-- [ ] Sign in with the link in the email.
-- [x] ✅ Offer optional interests, discovery and phone alerts after proof.
-- [x] ✅ Open Explore on Substack from the signed-out welcome screen.
-- [x] ✅ Open Explore as a guest, return with Back and reach the email and password choices.
-- [x] ✅ Keep Moksha Settings available during startup and recovery.
-- [x] ✅ Start with the Moksha theme and remember Classic Light or Classic Dark when selected.
-- [ ] Check the active GeckoView browser with a compatible companion already installed. The standalone APK contains the trust file.
+- [x] ✅ On a Samsung phone with WebView, the Dev welcome screen offered "Sign in on substack.com" and "Look around first".
+- [x] ✅ An earlier Dev check opened Explore as a guest, returned with Back and reached the email and password choices. An earlier emulator session completed the website email challenge.
+- [x] ✅ An earlier Dev APK check confirmed the packaged trust file matched the generated file.
+- [x] ✅ The app sends sign-in to Substack, offers Retry on failed loads and keeps Moksha Settings reachable during startup and recovery.
+- [x] ✅ After account verification, the app offers a skippable choice of interests on Substack, discovery or phone alerts.
+- [ ] Check code, password and email-link sign-in separately on the current build. Close the site, interrupt a challenge and reconnect after expiration.
+- [ ] Check first-use suggestions and Skip with a new account.
+- [ ] Verify the active GeckoView engine with a compatible companion installed.
 
 ## 2. Notes and Home
 
-- [ ] ⚠️ Home opens the website selector for Following. Confirm the selected feed when returning.
-- [x] ✅ Announce new rows while scrolled and reveal them on request.
-- [ ] Find people to follow.
-- [x] ✅ Read a note and its replies.
-- [x] ✅ Sort dated Note replies and return to the original order.
-- [x] ✅ Preview a loaded public photo and save the displayed resolution as a PNG.
-- [ ] Watch a video note.
-- [x] ✅ Preview recognized poll choices and open the original Note for a decision.
-- [ ] Verify eligibility, voting and results on Substack.
-- [x] ✅ Keep a private reply per Note and review the original before pasting.
-- [x] ✅ Keep a private draft for each linked reply and honor explicit reply restrictions.
-- [ ] Verify reply permissions and confirmation on Substack.
-- [ ] Like a note.
-- [ ] Restack a note.
-- [ ] See who reacted.
-- [x] ✅ Share a note.
-- [ ] Send something as a message.
-- [x] ✅ Preview a Note excerpt with attribution and export a PNG.
-- [ ] Use the menu on someone's note.
-- [ ] Check a note for AI text.
-- [ ] Block someone.
-- [ ] Report something.
-- [ ] Manage your own note.
+- [x] ✅ Home filters loaded items by Notes, Posts and hidden items. When the first item changes while the reader is farther down the list, the app offers Show before replacing the list.
+- [x] ✅ The For you / Following button opens Substack with instructions to use its feed selector. Cards offer separate routes for a recognized writer, Note and attached article.
+- [ ] Confirm the selected feed on return, distinguish chronological Following from recommendations, show suggested writers and mark the end of new items.
+- [x] ✅ An earlier emulator check opened a Note and returned from its website options to the same detail.
+- [x] ✅ The app lists linked Note replies in site order or sorts dated replies newest first. It offers private drafts for the original and individual replies unless it detects closed replies.
+- [ ] Group Note replies by thread, indent up to three levels and name the parent beyond that. Check sorting, restrictions and manual replies on a populated thread.
+- [x] ✅ Host tests cover visible poll choices, ambiguous or hidden choices and explicit reply restrictions. The app points to Substack for voting.
+- [x] ✅ The app offers a preview and PNG export at the displayed resolution for a loaded public photo or attributed Note excerpt. It can share a Note link through Android.
+- [ ] Check photo export and video Notes on Android. Verify poll eligibility, voting and results on Substack.
+- [ ] Verify likes, restacks, reaction lists and private forwarding. Check follow, mute, block, report and the author's own Note options.
+- [ ] Display an AI assessment only when Substack supplies one.
 
 ## 3. Explore and search
 
-- [x] ✅ Open recognized topic links in their original order.
-- [ ] Check topic discovery against the current Explore markup.
-- [ ] Browse the lists.
-- [x] ✅ Search Substack.
-- [x] ✅ Search loaded posts and sort dated results. Filter Top to show Notes.
-- [x] ✅ Keep separate in-memory positions for Top and Notes.
-- [ ] Verify filter position after loading more results.
-- [x] ✅ Clear recent searches.
+- [x] ✅ Host tests preserve the order of recognized topic links and reject late results after the query changes.
+- [x] ✅ The keyboard and magnifier submit a Top search. The scrolling row also offers Posts, Publications, People and Podcasts. While a page is loaded, the app keeps up to eight recent terms in memory. Each term has a remove button and Clear removes the list.
+- [x] ✅ The app filters Top to Notes and searches or sorts loaded Posts. It keeps separate in-memory positions for Top and Notes.
+- [x] ✅ Android Layoutlib rendered the updated [Search screen](docs/screenshots/search.png) with a sample history in the Moksha theme.
+- [ ] Hide the Recent heading and Clear action when the last term is removed individually.
+- [ ] Add search suggestions.
+- [ ] On Android, submit with the keyboard and magnifier, scroll to Podcasts, clear the field and remove recent terms. Check Back and focus at large text sizes in each theme.
+- [ ] Verify all six result views retain position after filtering, paging, opening a result and returning. Check live topic lists and rankings.
 
 ## 4. Subscription inbox
 
-- [x] ✅ Read what's new.
-- [x] ✅ Show explicit paid and reading-time labels. Group History by read date when supplied and label missing dates.
-- [ ] Check live History timestamps and non-English Inbox metadata.
-- [x] ✅ Archive, restore or change read status on this phone with Undo.
-- [x] ✅ Change what the inbox shows.
-- [x] ✅ Confirm marking the loaded list read on this phone.
-- [ ] Verify bulk read and archive on Substack. Local marks never change the site.
-- [x] ✅ Search the inbox.
-- [x] ✅ Open the verified reader’s subscription list and hand plan changes to Substack Settings.
-- [ ] Verify populated subscription controls and current plan details.
+- [x] ✅ An earlier Samsung check opened a story and returned to Inbox with the same row visible.
+- [x] ✅ Inbox separates All, Listen, Paid, Saved and History. The On phone button opens the local library. Cards use the available title, summary, date and writer or publication.
+- [x] ✅ Host tests cover duplicate links, explicit paid and reading-time labels, and reading dates distinct from publication dates. History groups items by read date and labels missing dates.
+- [x] ✅ The app searches loaded items, offers local read and archive controls and asks before marking the loaded list read. Host tests restore saved marks and enforce the 1,000-link limit per set.
+- [x] ✅ My subscriptions opens the reader's Reads page. Plan management goes to Substack Settings.
+- [ ] Check populated Paid, Saved and subscription lists, newest order, daily History groups, translated labels and missing metadata. Check current plan details. Verify local Undo separately from bulk read and archive on Substack.
 
 ## 5. Publications and reading
 
-- [x] ✅ Open and share a publication by host. Offer archive, search, About and subscription options for hosted publications in a separate session.
-- [ ] Verify hosted archive queries and custom domain options on the website.
-- [ ] Give a subscription.
-- [ ] Subscribe for free.
-- [ ] Go paid.
-- [ ] Manage a subscription.
-- [ ] Unsubscribe.
-- [ ] Use a publication's options.
-- [x] ✅ Read an article.
-- [ ] Listen to an article.
-- [x] ✅ Change how text looks.
-- [x] ✅ Move around inside a post.
-- [x] ✅ Offer an offline text file for visible articles with a matching public access marker. Include the source and omit comments and media.
-- [ ] Verify the public marker and file picker on real articles. Keep paid, ambiguous and truncated content out of offline files.
-- [x] ✅ Open the original page or copy the link.
-- [x] ✅ Share selected text with its source link.
-- [x] ✅ Preview and save selected text as a quote image.
-- [ ] Check image sharing and quote restacks.
-- [ ] Follow a link and keep the post.
-- [ ] Like, restack and share a post.
-- [ ] See who reacted to a post.
-- [x] ✅ Read and sort comments.
-- [x] ✅ Draft a top-level comment on each article.
-- [ ] Check website submission and duplicate detection.
-- [ ] Act on a comment.
+- [x] ✅ Host tests distinguish hosted publications from custom domains and check archive queries. The app offers the publication home and sharing. Hosted publications also get Archive, Search, About and subscription links in a separate session.
+- [ ] Verify archive searches, custom domains, pinned and recent posts, Notes, month archives, audio, writers and recommendations. Check the return to the reader after a separate session.
+- [ ] Distinguish following from subscribing. Verify gifts, free subscriptions, paid checkout, plan changes and cancellation on Substack. Confirm paid access before showing it.
+- [x] ✅ The reader handles loaded headings, paragraphs, lists, code, recognized images and captions. It links to the site for unsupported embeds and stops at recognized paywalls.
+- [x] ✅ The app offers text and spacing controls, progress, section jumps, find, same-page anchors, the original page, link copy and sharing.
+- [ ] Check footnotes and return links, missing authors, recommendations, lead images, restricted bodies and narration.
+- [ ] Add a collapsible source panel for external links.
+- [x] ✅ Host tests allow offline text only with a matching public marker and reject hidden or blocked text. The app offers a text file with the source link and excludes media and comments.
+- [ ] Verify real public markers and the Android file picker. Check that paid, ambiguous and shortened articles stay out of exported files.
+- [x] ✅ Selectable text offers copy, sharing with a source link and a quote image preview with PNG export.
+- [ ] Verify quote export feedback and image sharing. Support quote restacks and check ordinary restacks, likes and reaction lists on the original.
+- [x] ✅ The comment preview sorts threads, indents replies up to three levels and shows a parent name at that limit when available. It offers private drafts for eligible posts and identified comments.
+- [ ] Verify nested comments, moderation, reply permissions, manual submission and duplicate checks on the full discussion.
 
 ## 6. Podcasts
 
-- [x] ✅ Find a podcast.
-- [x] ✅ Order a show's episodes.
-- [ ] Play an episode.
-- [x] ✅ Change the speed of a single recognized website player.
-- [x] ✅ Set a foreground pause timer.
-- [x] ✅ Follow active caption cues when a text track is available.
-- [ ] Verify episode transcripts without a caption track.
-- [x] ✅ Order a private queue and choose the next episode.
-- [x] ✅ Offer foreground Play all for loaded audio and the phone queue. Count recognized durations. Advance only after the bound episode ends.
-- [ ] Check continuous playback, browser gesture requirements and background restrictions on a device.
-- [ ] Act on an episode.
-- [ ] Download episodes and tidy them.
+- [x] ✅ Podcasts separates For You, Latest, Saved and History. The app offers show and collection links and sorts loaded episodes by date.
+- [x] ✅ On earlier Samsung builds, tapping Play on a website video advanced both clocks. Native pause, resume, seeking and 15-second jumps changed the displayed position. Done returned to the article.
+- [x] ✅ Host tests bind speed and caption controls to a previously played source. The app offers active caption cues and a foreground pause timer.
+- [x] ✅ Episode cards offer Share and Queue. The phone queue supports opening, moving and removing episodes. Listen and the queue offer Play all. Listen totals recognized durations.
+- [x] ✅ Host tests reject ambiguous durations and unsuitable players. The sequence advances on a matching end event and stops on an owner, route or source change or an expired timer.
+- [ ] Show listening progress on episode rows and let readers expand a mini player without restarting. Support transcript following beyond active caption cues.
+- [ ] Check episode actions, audio-only playback, manual start, continuous play, speed, timer, captions and stop on Android.
+- [ ] Test player placement, background restrictions, screen lock, full-screen rotation, focus loss and headphone removal. Verify silence and pause separately.
+- [ ] Add episode downloads, automatic Wi-Fi downloads and cleanup. Keep downloaded audio separate from exported articles, phone saves and temporary images.
 
 ## 7. Saved on this phone
 
-The local file holds up to 500 excerpts of 4,000 characters each and 48 categories per verified owner. Test the file picker, interrupted writes, selection and Undo with synthetic data on a device.
-
-- [x] ✅ Save a post to categories.
-- [x] ✅ Make a category.
-- [x] ✅ Add or change a note on a saved post.
-- [x] ✅ Remove a saved post.
-- [x] ✅ Browse and sort saved posts.
-- [x] ✅ Look after one category.
-- [x] ✅ Reorder categories.
-- [x] ✅ Delete a category.
-- [x] ✅ Act on one saved post.
-- [x] ✅ Work on several saved posts.
-- [x] ✅ Search saved posts.
-- [x] ✅ Copy up to eight excerpts per frame from the website's loaded Saved list. Show separate counts for new saves, duplicates, unavailable entries and items skipped because the phone library is full.
-- [x] ✅ Request a local save for new excerpts when copying finishes or the reader taps Stop.
-- [x] ✅ In a host test, reload a partially copied library and copy the same list again. Skip duplicates, preserve existing notes and add new excerpts to the selected category.
-- [ ] On Android, tap Stop between batches, reopen the library and copy again. Check that partial results survive and the website's list stays unchanged.
-- [ ] Verify the launch prompt and copy saves across multiple pages of a populated website library.
-- [x] ✅ Save a copy as a file, or bring one in.
-- [x] ✅ Delete everything saved.
-- [x] ✅ Deal with a saved post that is gone from Substack.
+- [x] ✅ The phone library stores up to 500 excerpts of 4,000 characters each and 48 categories per verified owner. It stores the save time, link and author when available. Video stays on the site.
+- [x] ✅ Save offers a five-second category prompt when enabled. Holding Save opens categories immediately. Browse supports search, date order, category filters and bulk changes. Back leaves selection first.
+- [x] ✅ Each item can have one searchable private note of up to 1,000 characters and several categories. The app offers six colors, rename, reorder and deletion.
+- [x] ✅ Host tests reject duplicate category names regardless of case, preserve items when a category is deleted and reopen notes, category preferences and the episode queue.
+- [x] ✅ The app offers an import category or Uncategorized and an optional launch prompt. It copies up to eight loaded website excerpts per frame and counts new, duplicate, unavailable and over-capacity items separately.
+- [x] ✅ Completion and Stop request a local save when there are additions. A host test reopens a partial copy and repeats the import without duplicating links or losing existing notes.
+- [ ] On Android, check the launch prompt, stop between batches and resume across pages of a populated Saved list. Verify that the website list stays unchanged.
+- [x] ✅ The app offers HTML, CSV and backup export with a choice to omit notes. Restore asks before merging. Host tests cover omitted notes, invalid backups and repeat merges that preserve existing notes.
+- [x] ✅ Removal and clearing prompts explain which local data will be erased. Clearing the library leaves website saves and exported files alone. Uninstalling also removes local drafts.
+- [ ] Test selection, Undo, sorting, the file picker, interrupted writes and backup restore at capacity. Keep an excerpt and its notes readable when the original disappears.
 
 ## 8. Conversations
 
-- [x] ✅ Keep an owner-specific private message draft for a recognized thread. Review the same thread on Substack.
-- [ ] Verify the New message and request controls on a populated account.
-- [ ] Send a message.
-- [ ] Attach something.
-- [ ] ⚠️ Leave voice recording unavailable until both the website and browser support microphone access.
-- [ ] React to or act on a message.
-- [ ] Delete your own message.
-- [ ] Manage a conversation.
-- [ ] Answer a message request.
-- [x] ✅ Search loaded chat titles.
-- [ ] Verify Direct and Subscriber metadata on a populated list.
-- [ ] Take part in a subscriber chat.
-- [ ] Set alerts for a subscriber chat, or leave it.
+- [x] ✅ The app asks before opening Chat or Activity because the site may mark items read. On an earlier Samsung build, cancelling either prompt returned to the reader.
+- [x] ✅ Chat searches loaded titles and filters All, Direct, Subscriber and Unread. Host tests cover recognized thread links, duplicates and clearing rows when account proof changes.
+- [x] ✅ The app keeps a private draft for each recognized thread and verified owner. It checks the account before opening the thread for manual copying and sending.
+- [x] ✅ New message and Requests open Substack with instructions for finding the controls.
+- [ ] Check a populated inbox, publication and direct chat labels, subscriber destinations and who can start a thread. Verify requests, recipients and delivery on the site.
+- [ ] Check attachments, reactions, replies, ownership of older messages and deletion of the sender's own messages. Offer voice recording only when the site and browser support the microphone.
+- [ ] Verify chat alerts, subscriber participation, mute and leave controls.
 
 ## 9. Activity
 
-- [x] ✅ Filter loaded notifications by action and open the original after consent.
-- [x] ✅ Show a badge for explicit unread markers, group new activity and combine likes on the same item. Include mentions in Replies.
-- [ ] Verify a populated account and non-English notification labels.
-- [x] ✅ Open Android notification settings.
-- [ ] Verify delivery of an alert.
+- [x] ✅ The app uses explicit unread markers for the badge and groups new and earlier events. It filters All, Replies, Restacks, Likes and Followers.
+- [x] ✅ Host tests cover mentions in Replies, grouping likes by target and read status, and counting likes against the page limit before grouping.
+- [x] ✅ The app asks before opening an original item and offers a link to Android notification settings.
+- [ ] Check populated lists, translated labels, destinations, badge updates and actual alert delivery.
 
 ## 10. Writing and publishing
 
-- [ ] Record or go live.
-- [ ] Write and post a note.
-- [x] ✅ Direct the writer to Create and Note for poll, audience and scheduling choices.
-- [ ] Check poll creation on the website.
-- [ ] Choose who can reply.
-- [ ] Schedule a note.
-- [x] ✅ Keep a private Note while typing and review the transfer on Substack.
-- [ ] Manage Note drafts and scheduled posts on Substack.
-- [ ] Set up a publication.
-- [x] ✅ List up to five private articles per verified account, most recently edited first. Search titles, subtitles, visible body text and email text on this phone.
-- [x] ✅ Edit a title, subtitle and body. Count preview words and estimate reading time without counting formatting markers or link addresses.
-- [x] ✅ Preview the current draft or a saved version in Web, Email and Phone layouts. Style three heading levels, bold and italic text, quotes, bullets, code and link labels without opening links.
-- [x] ✅ Save an email header and footer with each local version. Show them only in the Email preview.
-- [x] ✅ Offer up to five saved versions per draft and ask before replacing the current text.
-- [x] ✅ Explain manual copying and publishing choices before opening Substack. Keep the article on this phone.
-- [ ] On Android, filter the list, open the matching draft and check all three previews with large text. Return to the cursor and restore a version with different email text.
-- [ ] Interrupt a save, change accounts and reopen the original draft. Check recovery, isolation and the handoff after a failed save.
-- [ ] Verify coauthors, rich text, media, polls, templates, paywalls and subscription or share buttons in the publication editor.
-- [ ] Verify the description, address, cover, section, tags and comments on Substack. Check audience, delivery, schedule, test email and recipient count before sending.
-- [ ] Publish an article.
+- [x] ✅ Write a Note saves one private working copy per verified account while typing. Review on Substack attempts to fill an empty editor and leaves Post to the writer.
+- [x] ✅ Host tests stop the transfer at review and cover occupied editors, a changed owner, expiration and a duplicate receipt.
+- [ ] Test save failure and a lost transfer reply on Android. Keep the text and check the site for an existing draft before retrying.
+- [x] ✅ Create opens the Substack home page for studio tools, polls, reply audiences and schedules. Publication setup opens site settings.
+- [ ] Check Note photos, video, emoji, links, polls, reply permissions, editing, site drafts, scheduling, cancellation and posting. Verify publication setup, recording, podcasts and live video separately.
+- [x] ✅ The app lists up to five private article drafts per verified account, newest edit first. Each has a title, subtitle, body of up to 60,000 characters and up to five saved versions. Restore asks before replacing the current text.
+- [x] ✅ Search includes the title, subtitle, visible body and email text. Host tests cover older drafts, matching, word counts and reading time without formatting marks or link addresses.
+- [x] ✅ Web, Phone and Email previews support current and saved text, three heading levels, bold, italics, quotes, bullets, code and inactive link labels. Only Email shows the saved header and footer.
+- [x] ✅ An earlier Samsung check restored two article drafts independently.
+- [x] ✅ The article editor waits for the local save before opening Substack. Writers copy the article manually.
+- [ ] On Android, filter drafts, compare counts across previews, return to the cursor and restore a version with different email text. Check large text, an interrupted save, account switching and return from article settings.
+- [ ] Check coauthors, formatting, media, polls, templates, paywalls and subscription and share buttons in the publication editor.
+- [ ] Check description, address, cover, section, tags, comments, audience, delivery, schedule and test email. Confirm recipient count before sending and publication before offering a published link or sharing to Notes.
 
 ## 11. People
 
-- [ ] Edit your profile.
-- [x] ✅ Share a profile.
-- [ ] Use your profile's options.
-- [x] ✅ Search your own posts.
-- [ ] See followers and following.
-- [ ] Follow, unfollow or message someone.
-- [ ] Use someone's profile options, or search their posts.
-- [ ] Unmute or unblock.
+- [x] ✅ Profile tabs offer Activity, Posts, Reads, Replies and Likes. Readers can filter loaded rows and share a profile. Full profile opens Substack for additional options.
+- [ ] Link the verified owner's profile to their drafts. Keep private drafts off other profiles.
+- [ ] Check privacy, post search and reading lists on the reader's own profile and another writer's profile. Verify editing, followers, following and messages on Substack.
+- [ ] Verify follow, unfollow, mute, block and reversal with populated lists. Keep paid subscription controls distinct from following a writer.
 
 ## 12. Settings
 
-- [x] ✅ Search setting names and keywords on the phone without loading Substack. Match words in any order and ignore case.
-- [x] ✅ Match "Settings on Substack" for account, content and privacy keywords. Filter the site list to recognized, visible headings after account verification.
-- [ ] On Android, check that the keyboard leaves matching settings reachable. Try an unmatched query, clear it and open a result.
-- [ ] Verify that a signed-in reader can open the intended section on Substack and that losing account proof hides its headings.
-- [ ] Keep sign-in, device management, account and Note deletion, cookies, payments, publication administration and connected apps on Substack.
-- [x] ✅ Show the size of the in-memory image cache and offer "Clear cache" when it contains images.
-- [ ] On Android, clear the cache while images are loading. Check that visible images stay in place, requests can finish and drafts, saves and exported files remain intact.
-- [ ] Detect changes that break the reader. The "Check site" button currently reloads the page.
-- [ ] Check that private podcast feed URLs stay hidden.
-- [x] ✅ Package three weights of Zen Maru Gothic, IBM Plex Mono and both font license notices in the Dev APK.
-- [ ] Make licenses readable in the app. Verify the app description, version and Terms link.
-- [ ] Verify sign-out on Substack and the return to the signed-out reader.
+- [x] ✅ Local search matches setting names and keywords without loading the site. Host tests cover case and word order. Account, content and privacy terms can lead to Settings on Substack.
+- [x] ✅ After account verification the app lists recognized website headings. Host tests cover hidden and duplicate headings and opening a section on request.
+- [ ] Check keyboard access, no matches, clearing a query, opening the intended site section and losing account proof while settings are visible.
+- [ ] Verify that credentials, devices, account deletion, deletion of all Notes, cookies, payments, publication administration and connected apps stay on Substack. Check that private podcast feed addresses stay hidden.
+- [x] ✅ The app shows the size of its in-memory image cache and offers Clear cache when it contains images.
+- [ ] Clear the cache during loading on Android. Confirm visible images remain, requests finish and drafts, saves and exported files stay intact.
+- [x] ✅ About explains local storage and site actions, displays the version or Development build and links to Terms. Sign out on Substack opens the site with instructions.
+- [ ] Make Check site report compatibility problems. It currently reloads the page.
+- [x] ✅ The Dev APK included three weights of Zen Maru Gothic, IBM Plex Mono and both font license notices.
+- [ ] On Android, open both notices in Moksha Settings and check readability offline. Verify About, version, Terms and the return to the signed-out reader after website sign-out.
 
 ## Interaction and library details
 
-- [x] ✅ Resolve the intended single-account experience against existing browser slots.
-- [ ] Keep local drafts and viewing state attached to the correct owner.
-- [x] ✅ Undo hiding Home items, phone Inbox changes and removing saves.
-- [ ] Verify Undo for relationship changes on Substack.
-- [ ] Check the audience and delivery options before final publication.
-- [ ] Keep a draft if confirmation fails and do not infer payment or publication from a dismissed site page.
-- [x] ✅ Allow one searchable private note of up to 1,000 characters per item.
-- [x] ✅ Offer six category colors and reject duplicate names regardless of case.
-- [x] ✅ Choose an import category and opt into a prompt before opening Saved at launch.
-- [x] ✅ Export a readable web page, a CSV table or a restorable backup through the system file picker. Let the owner omit notes.
-- [x] ✅ Keep notes off the website.
-- [x] ✅ Distinguish removing category membership from removing a saved item.
-- [x] ✅ Confirm the scope and irreversible loss before clearing the library.
+- [x] ✅ The app keeps two separate browser profiles and shows one reader at a time. An earlier emulator check switched between one signed-in slot and one empty slot and restored the first feed.
+- [ ] Check two signed-in owners, delayed updates, lost proof and interrupted profile deletion. Verify isolation of drafts, history, reading positions and private lists.
+- [x] ✅ The app offers Undo for hiding Home items, changing local Inbox marks and removing phone saves. Removing category membership keeps the saved item. Private notes stay in the phone library unless included in an export.
+- [ ] Check relationship Undo on Substack. Verify that dismissing checkout or the publication editor leaves payment and publication unconfirmed and preserves unsent work.
+- [ ] Decide whether categories need drag handles in addition to Move up and Move down.
 
 ## Preferences
 
-- [ ] Set post alerts by publication, replies, mentions, likes, restacks, followers, messages, subscriber chats, quiet hours and independent email controls including digest and opt-out.
-- [ ] Choose interests, explicit content filtering, Home formats and video network policy.
-- [ ] Manage read and like visibility, AI training preference and permitted message senders.
-- [x] ✅ Remember text size, line spacing and the choice to keep the screen awake on this phone.
-- [x] ✅ Offer a local switch to hide totals for grouped like notifications and loaded comments and replies. Substack privacy settings stay unchanged.
-- [ ] On Android, toggle counts, reopen Activity and a comment thread, then check the preference after restarting.
-- [ ] Check playback speed and captions across episodes.
-- [ ] Offer automatic downloads over Wi-Fi.
-- [ ] Manage downloaded audio, offline reading files and phone saves separately from temporary images.
-- [x] ✅ Configure category prompts and defaults.
+- [x] ✅ Moksha is the default. The app remembers Moksha, Classic Light or Classic Dark, text size, line spacing and screen wake across slots. Category prompts and defaults belong to the verified owner's library.
+- [x] ✅ A local switch hides grouped like totals and loaded comment and reply counts. It leaves website privacy settings alone.
+- [ ] On Android, switch themes and counts, reopen Activity and a discussion, then restart and verify the choices. Check playback speed and captions across episodes.
+- [ ] Check publication alerts, replies, mentions, likes, restacks, followers, messages, subscriber chats and quiet hours. Verify email digest and opt-out independently of phone alerts.
+- [ ] Check interests, explicit content filters, Home formats, video network policy, read and like visibility, AI training preferences and permitted message senders on Substack.
 
 ## Recovery and decisions
 
-- [ ] Distinguish slow, offline, failed and genuinely empty feeds, search, subscriptions, audio, chat, activity, profiles and saved libraries.
-- [ ] Handle inaccessible publications, missing authors, expired sessions and changed pages.
-- [ ] Verify account scope, reply confirmation, posting, payment, scheduling, playback, deletion and limits.
-- [ ] Preserve unsent work and check for an existing reply before any retry.
-- [ ] Resolve subscription versus follow buttons, local versus site saves, quote-image feedback, subscriber destinations, older message ownership and populated blocked lists.
-- [ ] Define schedule cancellation, article settings return, consistent draft counts, backup restoration, automatic reply checks and reorder handles.
+- [ ] Distinguish slow, offline, failed and genuinely empty feeds, search results, subscription lists, audio, chat, activity, profiles and saved libraries. Check partial lists, paging and repeated queries.
+- [ ] Check inaccessible publications, missing authors, expired sessions and changed pages. Clear stale private rows and keep unsent work available to the original owner.
+- [x] ✅ An earlier Samsung check saved and reopened a private reply without submitting it.
+- [ ] Handle a missing original comment. Decide when the app can check automatically for an existing reply. Require confirmation before retrying any uncertain submission.
 
 ## Remaining verification
 
-- [x] ✅ Render the app's welcome, article and search views with sample text in Layoutlib.
-- [ ] On a phone, check the welcome artwork, greeting and text wrapping at large text sizes in all three themes. Check Moksha's bundled fonts, the Classic themes' system fonts and the article's serif text.
-- [ ] Exercise two signed-in owners, lost proof and interrupted profile deletion. Confirm no stale private rows or draft text cross the account boundary.
-- [ ] Check partial lists, filters, repeated queries, paging and a populated paid library where authorized. Verify external publication exits and consent before opening unread conversations.
-- [ ] Reorder the feed and recreate a long article with missing blocks. Compare exact reading offsets, an article with a lead image and Back to the original Inbox row.
-- [x] ✅ Check synthetic Note transfers against an occupied editor, changed owner, expired request and duplicate receipt. Stop at review.
-- [ ] Simulate a save failure and lost transfer reply on a device. Preserve the local text and require manual confirmation before publication.
-- [ ] Check foreground video placement, seeking, focus loss and headphone removal. Verify actual silence and pause independently of the browser mute indicator.
+- [x] ✅ Android Layoutlib rendered the [welcome screen](docs/screenshots/welcome.png) and [article](docs/screenshots/reading.png) with sample content in the Moksha theme.
+- [ ] Check welcome artwork, the greeting, large text and screen reader navigation in all themes on Android. Compare Moksha's bundled fonts, the Classic system fonts and the article's serif text.
+- [ ] Reorder a feed and reopen a long article with missing blocks or a lead image. Compare exact reading offsets and Back to the original Inbox row.
 - [ ] Repeat the [reader frame measurements](docs/verification.md#final-reader-follow-up) with comparable content. Report deadline misses separately from time to first text.
