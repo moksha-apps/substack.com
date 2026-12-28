@@ -361,7 +361,7 @@ final class Player extends LinearLayout {
         private TextView option(String name, Runnable action) {
             TextView view = kit.button(name, null, Kit.Look.PLAIN, true, action);
             view.setTextColor(p.onNight);
-            view.setMinHeight(kit.dp(44));
+            view.setMinHeight(kit.dp(48));
             view.setPadding(kit.dp(4), 0, kit.dp(4), 0);
             view.setMaxLines(1);
             return kit.capped(view, 14, 1.2f);

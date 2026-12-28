@@ -252,7 +252,7 @@ final class Talk {
         top.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout who = kit.row();
         who.setGravity(Gravity.CENTER_VERTICAL);
-        who.setMinimumHeight(kit.dp(44));
+        who.setMinimumHeight(kit.dp(48));
         who.addView(reader.cards.face(row.optString("avatar"), author, depth > 0 ? 32 : 40, true));
         LinearLayout names = kit.column();
         names.setPadding(kit.dp(11), 0, 0, 0);
@@ -266,7 +266,7 @@ final class Talk {
         }
         top.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
         if (id.matches("comment-[0-9]{1,24}"))
-            top.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row, live)), kit.dp(44), kit.dp(44));
+            top.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row, live)), kit.dp(48), kit.dp(48));
         box.addView(top);
         TextView body = kit.text(row.optString("text"), Math.max(15, reader.size - 3), 400, kit.p.ink);
         body.setLineSpacing(0, Story.LEADING[reader.spacing]);

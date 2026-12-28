@@ -1363,7 +1363,7 @@ final class Reader {
             TextView field = kit.text(talk.hasDraft("original") ? "Continue your reply" : "Write a reply", 15, 400, muted);
             field.setGravity(Gravity.CENTER_VERTICAL);
             field.setPadding(dp(14), 0, dp(14), 0);
-            field.setMinHeight(dp(44));
+            field.setMinHeight(dp(48));
             field.setBackground(kit.touch(kit.outline(paper, kit.p.edge, 3), 3));
             Kit.role(field, android.widget.Button.class);
             kit.tap(field, () -> app.writeReply("original"));

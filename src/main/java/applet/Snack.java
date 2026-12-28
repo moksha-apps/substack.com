@@ -36,7 +36,8 @@ final class Snack {
         if (action != null) {
             TextView button = kit.text(action, 14, 700, kit.p.peach);
             button.setGravity(Gravity.CENTER);
-            button.setMinimumHeight(kit.dp(44));
+            button.setMinimumHeight(kit.dp(48));
+            button.setMinimumWidth(kit.dp(48));
             button.setPadding(kit.dp(12), 0, kit.dp(12), 0);
             Kit.role(button, android.widget.Button.class);
             kit.tap(button, () -> { drop(bar); run.run(); });

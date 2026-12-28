@@ -173,7 +173,7 @@ final class Topics {
         words.addView(row.has("follows") ? reader.cards.followButton(row) : kit.button("View", null, Kit.Look.OUTLINED, true, () -> reader.cards.openPlace(row)), wide);
         card.addView(words, new FrameLayout.LayoutParams(kit.dp(168), -1));
         card.addView(kit.icon("x", "Remove " + name + " from suggestions", kit.p.muted, () -> reader.dismiss(row, card)),
-            new FrameLayout.LayoutParams(kit.dp(44), kit.dp(44), Gravity.TOP | Gravity.END));
+            new FrameLayout.LayoutParams(kit.dp(48), kit.dp(48), Gravity.TOP | Gravity.END));
         return card;
     }
 }

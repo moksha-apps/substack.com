@@ -172,7 +172,7 @@ final class Kit {
         key.setScaleType(ImageView.ScaleType.CENTER);
         key.setBackground(touch(null, 3));
         key.setPadding(0, 0, 0, 0);
-        key.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(48)));
+        key.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
         key.setOnClickListener(v -> action.run());
         return Motion.press(key);
     }
@@ -188,7 +188,7 @@ final class Kit {
         };
         TextView key = icon == null ? text(label, small ? 14 : 15, 700, color) : dress(new Centered(), label, small ? 14 : 15, 700, color);
         key.setGravity(icon == null ? Gravity.CENTER : Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        key.setMinHeight(dp(small ? 36 : 46));
+        key.setMinHeight(dp(48));
         key.setPadding(dp(small ? 14 : 20), dp(6), dp(small ? 14 : 20), dp(6));
         Drawable back = switch (look) {
             case FILLED -> shape(p.accent, 3);
@@ -197,7 +197,7 @@ final class Kit {
             case GOLD -> gold();
             default -> null;
         };
-        key.setBackground(touch(back, 3));
+        if (small) slim(key, touch(back, 3)); else key.setBackground(touch(back, 3));
         if (icon != null) {
             key.setCompoundDrawables(new Glyph(icon, color, dp(18)), null, null, null);
             key.setCompoundDrawablePadding(dp(8));
@@ -248,13 +248,21 @@ final class Kit {
         });
     }
 
+    /** Draws a small control inside a hit area that a finger can find. */
+    void slim(TextView view, Drawable back) {
+        int edge = dp(6), left = view.getPaddingLeft(), right = view.getPaddingRight();
+        view.setBackground(new android.graphics.drawable.InsetDrawable(back, 0, edge, 0, edge));
+        view.setMinWidth(dp(48));
+        view.setPadding(left, edge + dp(6), right, edge + dp(6));
+    }
+
     /** A chip opens a choice when it drops, otherwise it switches on and off. */
     TextView chip(String label, boolean on, boolean drop, Runnable action) {
         TextView chip = text(label, 14, on ? 700 : 500, on ? p.onAccent : p.ink);
         chip.setGravity(Gravity.CENTER);
-        chip.setMinHeight(dp(36));
+        chip.setMinHeight(dp(48));
         chip.setPadding(dp(13), dp(6), dp(drop ? 9 : 13), dp(6));
-        chip.setBackground(touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        slim(chip, touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
         if (drop) {
             chip.setCompoundDrawables(null, null, new Glyph("cd", on ? p.onAccent : p.muted, dp(15)), null);
             chip.setCompoundDrawablePadding(dp(5));
@@ -268,7 +276,7 @@ final class Kit {
 
     HorizontalScrollView chips(View... chips) {
         LinearLayout strip = row();
-        strip.setPadding(dp(16), dp(8), dp(8), dp(8));
+        strip.setPadding(dp(16), dp(2), dp(8), dp(2));
         for (View chip : chips) {
             LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
             params.setMarginEnd(dp(8));
@@ -448,7 +456,7 @@ final class Kit {
         field.setBackground(frame);
         field.setPadding(dp(13), dp(11), dp(13), dp(11));
         field.setTextSize(16);
-        field.setMinHeight(dp(46));
+        field.setMinHeight(dp(48));
         return field;
     }
 
@@ -607,7 +615,7 @@ final class Kit {
                 int index = i;
                 TextView tab = text(names[i], 14.5f, 500, p.muted);
                 tab.setGravity(Gravity.CENTER);
-                tab.setMinHeight(dp(46));
+                tab.setMinHeight(dp(48));
                 tab.setPadding(dp(equal ? 4 : 11), dp(8), dp(equal ? 4 : 11), dp(8));
                 tab.setBackground(touch(null, 0));
                 tab.setFocusable(true);

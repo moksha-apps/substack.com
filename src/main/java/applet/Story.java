@@ -137,7 +137,7 @@ final class Story {
         Kit kit = reader.kit;
         LinearLayout line = kit.row();
         line.setGravity(Gravity.CENTER_VERTICAL);
-        line.setMinimumHeight(kit.dp(44));
+        line.setMinimumHeight(kit.dp(48));
         if (likes > 0) line.addView(total(likes, likes == 1 ? "like" : "likes", "See who liked"));
         if (restacks > 0) line.addView(total(restacks, restacks == 1 ? "restack" : "restacks", "See who restacked"));
         return line;
@@ -152,7 +152,7 @@ final class Story {
         TextView view = kit.text("", 14, 400, kit.p.muted);
         view.setText(words);
         view.setGravity(Gravity.CENTER_VERTICAL);
-        view.setMinHeight(kit.dp(44));
+        view.setMinHeight(kit.dp(48));
         view.setPadding(0, 0, kit.dp(18), 0);
         view.setContentDescription(words + ". " + hint);
         kit.tap(view, () -> new Crowd(reader).open(reader.original(), name.startsWith("restack")));
@@ -266,7 +266,7 @@ final class Story {
                 else if (!name.isEmpty()) {
                     LinearLayout place = kit.row();
                     place.setGravity(Gravity.CENTER_VERTICAL);
-                    place.setMinimumHeight(kit.dp(44));
+                    place.setMinimumHeight(kit.dp(48));
                     place.addView(reader.cards.face(about.optString("logo"), name, 24, false));
                     TextView label = Kit.clamp(kit.text(name, 14, 700, kit.p.accent), 1);
                     label.setPadding(kit.dp(9), 0, 0, 0);

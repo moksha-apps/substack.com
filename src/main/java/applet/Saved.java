@@ -676,7 +676,7 @@ final class Saved {
                 square.setSelected(on);
                 Kit.role(square, android.widget.RadioButton.class);
                 kit.tap(square, () -> { color[0] = index; paint[0].run(); });
-                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, kit.dp(44), 1);
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, kit.dp(48), 1);
                 at.setMarginEnd(i == Shelf.TINTS.length - 1 ? 0 : kit.dp(8));
                 colors.addView(square, at);
             }

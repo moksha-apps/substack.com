@@ -205,7 +205,7 @@ final class Cards {
             names.setOnClickListener(v -> openPerson(row, face));
         }
         top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-        if (menu != null) top.addView(kit.icon("dots", "Options for " + author, kit.p.muted, menu), kit.dp(44), kit.dp(44));
+        if (menu != null) top.addView(kit.icon("dots", "Options for " + author, kit.p.muted, menu), kit.dp(48), kit.dp(48));
         return top;
     }
 
@@ -312,13 +312,13 @@ final class Cards {
         if (!episode && row.has("likes") && !reader.inbox()) words.addView(actions(row, false));
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         if (episode) {
-            line.addView(kit.icon("play", "Play " + title, kit.p.accent, () -> reader.play(row)), kit.dp(44), kit.dp(48));
+            line.addView(kit.icon("play", "Play " + title, kit.p.accent, () -> reader.play(row)), kit.dp(48), kit.dp(48));
         } else if (!row.optString("src").isEmpty()) {
             ImageView cover = picture(row.optString("src"), "", 3, kit.dp(70));
             cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             line.addView(cover, end(70, 70, 12));
         }
-        line.addView(kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.rowMenu(row)), kit.dp(40), kit.dp(44));
+        line.addView(kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.rowMenu(row)), kit.dp(48), kit.dp(48));
         press(line, row);
         return line;
     }
@@ -550,19 +550,19 @@ final class Cards {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(0, 0, kit.dp(8), 0);
         String key = Changes.key(row.optString("target"));
-        bar.addView(new Act(kit, Changes.Kind.LIKE, key, row), new LinearLayout.LayoutParams(-2, kit.dp(44)));
+        bar.addView(new Act(kit, Changes.Kind.LIKE, key, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
         TextView words = pair(kit, "comment", reader.hideCounts() ? "" : amount(row.optInt("comments")));
         words.setContentDescription("Comments" + (row.optInt("comments") > 0 ? ", " + row.optInt("comments") : ""));
         kit.tap(words, () -> {
             if ("reply".equals(row.optString("kind")) && reader.destination.equals(row.optString("target"))) app.writeReply(row.optString("target"));
             else open(row, null);
         });
-        bar.addView(words, new LinearLayout.LayoutParams(-2, kit.dp(44)));
-        bar.addView(new Act(kit, Changes.Kind.RESTACK, key, row), new LinearLayout.LayoutParams(-2, kit.dp(44)));
+        bar.addView(words, new LinearLayout.LayoutParams(-2, kit.dp(48)));
+        bar.addView(new Act(kit, Changes.Kind.RESTACK, key, row), new LinearLayout.LayoutParams(-2, kit.dp(48)));
         bar.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
         if (full) {
-            bar.addView(new Keep(kit, row), kit.dp(44), kit.dp(44));
-            bar.addView(kit.icon("share", "Share", kit.p.muted, () -> reader.shareRow(row)), kit.dp(44), kit.dp(44));
+            bar.addView(new Keep(kit, row), kit.dp(48), kit.dp(48));
+            bar.addView(kit.icon("share", "Share", kit.p.muted, () -> reader.shareRow(row)), kit.dp(48), kit.dp(48));
         }
         return bar;
     }
@@ -636,7 +636,7 @@ final class Cards {
             boolean on = on();
             button.setText(on ? "Following" : "Follow");
             button.setTextColor(on ? kit.p.ink : kit.p.onAccent);
-            button.setBackground(kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
+            kit.slim(button, kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
         }
     }
 
