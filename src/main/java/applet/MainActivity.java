@@ -59,6 +59,27 @@ public final class MainActivity extends ComponentActivity {
             }, main);
     }
 
+    /** Lends one private copy to the app the person picks. Nothing goes to the gallery. */
+    void shareImage(android.graphics.Bitmap image) {
+        String owner = observedScope;
+        if (owner == null || !current(generation)) return;
+        java.io.File folder = new java.io.File(getCacheDir(), "shared"), file = new java.io.File(folder, "quote.png");
+        CompletableFuture.supplyAsync(() -> {
+            if (!folder.isDirectory() && !folder.mkdirs()) return false;
+            try (var out = new java.io.FileOutputStream(file)) { return image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out); }
+            catch (java.io.IOException unwritten) { return false; }
+        }, worker).whenCompleteAsync((saved, error) -> {
+            if (!started || !owner.equals(observedScope)) return;
+            if (error != null || !saved) { reader.notice("The picture couldn't be made. Free some space and try again."); return; }
+            android.net.Uri uri = androidx.core.content.FileProvider.getUriForFile(this, getPackageName() + ".shared", file);
+            var send = new android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+                .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(android.content.ClipData.newRawUri("Quote", uri));
+            try { startActivity(android.content.Intent.createChooser(send, "Share picture")); }
+            catch (android.content.ActivityNotFoundException none) { reader.notice("No app here can take a picture"); }
+        }, main);
+    }
+
     void exportImage(android.graphics.Bitmap image) {
         if (observedScope == null || !current(generation)) return;
         pickedImage = image;
@@ -343,6 +364,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Retires every request for this page. The page itself leaves the screen too, unless another one follows it. */
     private void invalidate(boolean keep) {
+        if (!keep) Snack.clear(this); // Its words and its Undo belong to the account that was open.
         expanding = retryExpansion = false;
         if (restorePrompt != null && !website) restorePrompt.dismiss();
         if (local == null || !keep) stopMedia();

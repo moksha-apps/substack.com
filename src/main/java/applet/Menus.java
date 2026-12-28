@@ -148,7 +148,7 @@ final class Menus {
         saveLines(sheet, row, link);
         if (mine) {
             sheet.item("pin", "Pin to your profile", () -> app.verifiedVisit(target, "Open the note's menu and choose Pin"));
-            sheet.item("heart", "See reactions", () -> app.verifiedVisit(target, "Choose the like or restack count to see who"));
+            sheet.item("heart", "See reactions", () -> new Crowd(reader).open(row, false));
         }
         sheet.item("image", "Save as image", () -> quoteLook(row.optString("text"), author + " · Substack"));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Delete"));
@@ -223,13 +223,10 @@ final class Menus {
         String target = row.optString("target"), link = Shelf.link(row);
         Panel.Builder sheet = sheet(on ? "You restacked this" : "Restack");
         if (on) sheet.item("repeat", "Remove restack", null, null, true, () -> reader.change(Changes.Kind.RESTACK, key, false));
-        else sheet.item("repeat", "Restack", "Your followers see it now", null, false, () -> {
-            if (reader.change(Changes.Kind.RESTACK, key, true))
-                reader.notice("Restacked", "Undo", () -> reader.change(Changes.Kind.RESTACK, key, false));
-        });
+        else sheet.item("repeat", "Restack", "Your followers see it now", null, false, () -> reader.change(Changes.Kind.RESTACK, key, true,
+            () -> reader.notice("Restacked", "Undo", () -> reader.change(Changes.Kind.RESTACK, key, false))));
         sheet.item("edit", "Restack with a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link));
-        sheet.item("user", "See who restacked", "On Substack", null, false,
-            () -> app.verifiedVisit(target, "Choose the restack count to see who"));
+        sheet.item("user", "See who restacked", () -> new Crowd(reader).open(row, true));
         show(sheet);
     }
 
@@ -259,6 +256,7 @@ final class Menus {
         box.addView(choices);
         Runnable[] draw = new Runnable[1];
         Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Save as image").setView(box)
+            .setNegativeButton("Share", (d, i) -> { if (made[0] != null) app.shareImage(made[0]); })
             .setPositiveButton("Save picture", (d, i) -> { if (made[0] != null) app.exportImage(made[0]); }).create();
         draw[0] = () -> {
             choices.removeAllViews();
@@ -275,6 +273,7 @@ final class Menus {
                 small.setVisibility(image == null ? View.VISIBLE : View.GONE);
                 TextView save = sheet.getButton(Panel.POSITIVE);
                 if (save != null) Kit.enable(save, image != null);
+                if (sheet.getButton(Panel.NEGATIVE) != null) Kit.enable(sheet.getButton(Panel.NEGATIVE), image != null);
             });
         };
         reader.contents = sheet;

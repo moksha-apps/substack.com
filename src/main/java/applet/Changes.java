@@ -84,8 +84,8 @@ final class Changes {
         if (!sending(kind, key) && Boolean.valueOf(page).equals(shown.get(kind + key))) shown.remove(kind + key);
     }
 
-    /** False when another change is still waiting for Substack. */
-    boolean set(Kind kind, String key, boolean on) {
+    /** False when another change is still waiting for Substack. The last argument runs once Substack has answered yes. */
+    boolean set(Kind kind, String key, boolean on, Runnable confirmed) {
         if (sending != null || store.contains("pending") || !live.getAsBoolean()) return false;
         Boolean before = shown.get(kind + key);
         sending = kind + key;
@@ -107,6 +107,7 @@ final class Changes {
                         sending = null;
                         listener.moved(kind, key);
                         finish(action);
+                        if (confirmed != null) confirmed.run();
                     } else if ("dispatched".equals(status)) undo(kind, key, before, true);
                     else {
                         undo(kind, key, before, false);

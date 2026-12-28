@@ -636,6 +636,9 @@ function changeButton(doc: Document, op: string, key: string): HTMLElement | und
     label.test(button.getAttribute('aria-label')!) && (!skip || !button.closest(skip)));
   const card = [...doc.querySelectorAll<HTMLElement>('[data-entity-key="' + key + '"]')].find(item => item.getClientRects().length);
   if (card) return within(card)[0];
+  // A comment under a post carries its number on an anchor.
+  const comment = key.startsWith('c-') && doc.getElementById('comment-' + key.slice(2))?.closest('.comment')?.querySelector(':scope > .comment-content');
+  if (comment) return within(comment)[0];
   if (key.startsWith('p-')) {
     const article = entity(doc.location.pathname) === key ? doc.querySelector(viewer + ' article') ?? doc.querySelector('article') : null;
     return article ? within(article.closest(viewer) ?? article, '.comments-page,.comment,[data-entity-key]')[0] : undefined;

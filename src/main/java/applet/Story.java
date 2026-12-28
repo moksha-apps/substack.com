@@ -154,8 +154,8 @@ final class Story {
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setMinHeight(kit.dp(44));
         view.setPadding(0, 0, kit.dp(18), 0);
-        view.setContentDescription(words + ". " + hint + " on Substack");
-        kit.tap(view, () -> app.verifiedVisit(null, hint + " under the original"));
+        view.setContentDescription(words + ". " + hint);
+        kit.tap(view, () -> new Crowd(reader).open(reader.original(), name.startsWith("restack")));
         return view;
     }
 
@@ -347,6 +347,11 @@ final class Story {
         return holder;
     }
 
+    void plans() {
+        Publication pub = reader.page == null ? null : Publication.from(reader.page.optString("source"));
+        if (pub != null && pub.hosted) app.outside(pub.home + "subscribe"); else app.site(null);
+    }
+
     private View paywall() {
         Kit kit = reader.kit;
         LinearLayout card = kit.column();
@@ -362,10 +367,7 @@ final class Story {
         note.setGravity(Gravity.CENTER);
         note.setPadding(0, 0, 0, kit.dp(16));
         card.addView(note);
-        card.addView(kit.button("See plans", Kit.Look.FILLED, () -> {
-            Publication pub = reader.page == null ? null : Publication.from(reader.page.optString("source"));
-            if (pub != null && pub.hosted) app.outside(pub.home + "subscribe"); else app.site(null);
-        }), -1, -2);
+        card.addView(kit.button("See plans", Kit.Look.FILLED, this::plans), -1, -2);
         card.addView(kit.button("I already pay, check again", Kit.Look.PLAIN, app::reload), -1, -2);
         LinearLayout holder = kit.column();
         holder.setPadding(0, kit.dp(16), 0, kit.dp(20));
@@ -480,7 +482,7 @@ final class Story {
     private android.view.ActionMode.Callback quoting(TextView label) {
         return new android.view.ActionMode.Callback() {
             @Override public boolean onCreateActionMode(android.view.ActionMode mode, android.view.Menu menu) {
-                menu.add(0, 1001, 0, "Quote in a note");
+                menu.add(0, 1001, 0, "Restack quote");
                 menu.add(0, 1002, 1, "Quote as image");
                 menu.add(0, 1003, 2, "Share quote");
                 return true;

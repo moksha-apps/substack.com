@@ -23,8 +23,14 @@ final class Talk {
     private BaseAdapter adapter;
     private ListView list;
     private LinearLayout blank;
-    private boolean settled, failed, newest;
+    private boolean settled, failed;
+    private int order;
     private final List<JSONObject> ordered = new ArrayList<>();
+    /** The whole public thread, or null until it has been read. */
+    private List<JSONObject> everyone;
+    private String allowed = "", writer = "";
+    private LinearLayout foot;
+    private TextView sorter;
     private Runnable flush;
 
     Talk(Reader reader, MainActivity app) {
@@ -65,6 +71,8 @@ final class Talk {
 
     // Discussion
 
+    private static final String[] ORDERS = {"Top", "Newest", "Oldest"};
+
     void open() {
         if (reader.page == null || discussion != null) return;
         Kit kit = reader.kit;
@@ -84,22 +92,20 @@ final class Talk {
         };
         list.setAdapter(adapter);
         whole.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
-        if (selected("original") != null) {
-            TextView write = kit.button(hasDraft("original") ? "Continue your comment" : "Write a comment", "edit", Kit.Look.FILLED, false,
-                () -> app.writeReply("original"));
-            LinearLayout foot = kit.column();
-            foot.setPadding(reader.dp(16), reader.dp(10), reader.dp(16), reader.dp(10));
-            foot.addView(write, -1, -2);
-            whole.addView(kit.hairline());
-            whole.addView(foot, -1, -2);
-        }
+        foot = kit.column();
+        whole.addView(foot, -1, -2);
         Panel[] shown = new Panel[1];
-        View head = kit.header("Comments", () -> shown[0].dismiss(),
-            kit.icon("sort", "Sort comments", kit.p.ink, this::sort),
+        sorter = kit.button(ORDERS[order], "sort", Kit.Look.PLAIN, true, this::sort);
+        sorter.setContentDescription("Sort comments, " + ORDERS[order]);
+        int total = reader.original().optInt("comments");
+        View head = kit.header(total == 0 || reader.hideCounts() ? "Comments" : Cards.amount(total) + (total == 1 ? " comment" : " comments"),
+            () -> shown[0].dismiss(), sorter,
             kit.icon("globe", "Open the discussion on Substack", kit.p.ink,
                 () -> app.verifiedVisit(null, "Check reply permissions and the parent comment")));
         Panel opened = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(head).setView(whole).create();
         settled = failed = false;
+        everyone = null;
+        allowed = "";
         discussion = opened;
         opened.setOnDismissListener(() -> {
             if (discussion == opened) { discussion = null; adapter = null; }
@@ -107,6 +113,7 @@ final class Talk {
         opened.show();
         update();
         if (!reader.page.has("comments")) app.openComments();
+        readAll(opened);
         whole.postDelayed(() -> {
             if (discussion != opened) return;
             settled = true;
@@ -115,10 +122,56 @@ final class Talk {
         }, 9000);
     }
 
+    /** The page lists the first comments. The public list has the whole thread, faces and counts. */
+    private void readAll(Panel opened) {
+        String key = Changes.key(reader.destination);
+        if (key == null || !key.startsWith("p-")) return;
+        String id = key.substring(2);
+        Wire.read("https://substack.com/api/v1/posts/by-id/" + id, reply -> {
+            if (discussion != opened || reply.data() == null) return;
+            JSONObject post = reply.data().optJSONObject("post"), pub = reply.data().optJSONObject("publication");
+            if (post == null || pub == null) return;
+            allowed = Place.text(post, "write_comment_permissions");
+            writer = Place.text(pub, "author_id");
+            update();
+            String own = Place.text(pub, "custom_domain"), sub = Place.text(pub, "subdomain");
+            String host = !own.isEmpty() ? own : sub + ".substack.com";
+            if (!host.matches("[a-z0-9-]+(?:\\.[a-z0-9-]+)+")) return;
+            Wire.read("https://" + host + "/api/v1/post/" + id + "/comments?all_comments=true&sort=best_first", comments -> {
+                JSONArray found = comments.data() == null ? null : comments.data().optJSONArray("comments");
+                if (discussion != opened || found == null) return;
+                everyone = new ArrayList<>();
+                flatten(found, 0, "");
+                update();
+            });
+        });
+    }
+
+    private void flatten(JSONArray found, int depth, String parent) {
+        for (int i = 0; i < found.length() && everyone.size() < 2000; i++) {
+            JSONObject from = found.optJSONObject(i);
+            if (from == null || from.optLong("id") <= 0) continue;
+            JSONObject row = Crowd.note(from);
+            boolean gone = from.optBoolean("deleted") || Place.text(from, "body").isEmpty();
+            if (gone) Place.put(row, "text", "This comment was removed.");
+            Place.put(row, "gone", gone);
+            Place.put(row, "depth", depth);
+            Place.put(row, "parent", parent);
+            Place.put(row, "pinned", from.optLong("pinned_by_user_id") > 0);
+            Place.put(row, "writer", !writer.isEmpty() && writer.equals(Place.text(from, "user_id")));
+            JSONArray children = from.optJSONArray("children");
+            if (gone && (children == null || children.length() == 0)) continue;
+            everyone.add(row);
+            if (children != null) flatten(children, depth + 1, row.optString("author"));
+        }
+    }
+
     private void sort() {
-        reader.readerDialog().setTitle("Sort comments").options(new String[]{"Top", "Newest"}, newest ? 1 : 0, (d, i) -> {
+        reader.readerDialog().setTitle("Sort comments").options(ORDERS, order, (d, i) -> {
             d.dismiss();
-            newest = i == 1;
+            order = i;
+            sorter.setText(ORDERS[i]);
+            sorter.setContentDescription("Sort comments, " + ORDERS[i]);
             update();
             if (list != null) list.setSelection(0);
         }).show();
@@ -129,59 +182,137 @@ final class Talk {
         Kit kit = reader.kit;
         ordered.clear();
         JSONArray source = reader.page.optJSONArray("comments");
-        for (int i = 0; source != null && i < source.length(); i++) ordered.add(source.optJSONObject(i));
-        if (newest) newestThreadsFirst(ordered);
+        java.util.Set<String> known = new java.util.HashSet<>();
+        if (everyone != null) for (JSONObject row : everyone) { ordered.add(row); known.add(row.optString("id")); }
+        // A comment just written shows on the page before the public list has it.
+        for (int i = 0; source != null && i < source.length(); i++)
+            if (!known.contains(source.optJSONObject(i).optString("id"))) ordered.add(source.optJSONObject(i));
+        if (order > 0) sortThreads(ordered, order == 2);
         adapter.notifyDataSetChanged();
+        boolean off = reader.page.optBoolean("closed") || allowed.equals("none");
+        foot(off);
         blank.removeAllViews();
         if (!ordered.isEmpty()) return;
-        if (failed && source == null) blank.addView(kit.empty(true, "Comments didn't load", "Substack didn't answer.",
+        if (off) blank.addView(kit.empty(false, "Comments are closed", "The writer turned them off for this post."));
+        else if (failed && source == null && everyone == null) blank.addView(kit.empty(true, "Comments didn't load", "Substack didn't answer.",
             kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.verifiedVisit(null, "Read the discussion here"))));
-        else if (source != null && settled) blank.addView(kit.empty(false, "No comments yet", "Be the first to say something."));
-        else blank.addView(kit.skeleton(5, true, false));
+        else if (everyone != null || source != null && settled) {
+            if (allowed.equals("only_paid")) blank.addView(kit.empty(false, "Only paid subscribers can comment", "Nobody has written here yet."));
+            else blank.addView(kit.empty(false, "No comments yet", "Be the first to say something."));
+        } else blank.addView(kit.skeleton(5, true, false));
+    }
+
+    private void foot(boolean off) {
+        Kit kit = reader.kit;
+        foot.removeAllViews();
+        if (off && ordered.isEmpty() || !off && selected("original") == null) return;
+        foot.addView(kit.hairline());
+        LinearLayout box = kit.column();
+        box.setBackgroundColor(kit.p.card);
+        box.setPadding(kit.dp(16), kit.dp(10), kit.dp(16), kit.dp(10));
+        foot.addView(box, -1, -2);
+        if (off) { box.addView(kit.note("Comments are closed. You can still read them.")); return; }
+        if (allowed.equals("only_paid")) {
+            LinearLayout line = kit.row();
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(kit.note("Only paid subscribers can comment."), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(kit.button("See plans", null, Kit.Look.PLAIN, true, reader.story::plans));
+            box.addView(line);
+        }
+        TextView write = kit.text(hasDraft("original") ? "Continue your comment" : "Write a comment", 16, 400, kit.p.muted);
+        write.setGravity(Gravity.CENTER_VERTICAL);
+        write.setMinHeight(kit.dp(48));
+        write.setPadding(kit.dp(14), 0, kit.dp(14), 0);
+        write.setBackground(kit.touch(kit.outline(kit.p.paper, kit.p.edge, 3), 3));
+        Kit.role(write, android.widget.Button.class);
+        kit.tap(write, () -> app.writeReply("original"));
+        box.addView(write, -1, -2);
     }
 
     private View comment(JSONObject row) {
         Kit kit = reader.kit;
-        LinearLayout line = kit.row();
-        line.setPadding(reader.dp(16 + Math.min(4, row.optInt("depth")) * 18), reader.dp(13), reader.dp(16), reader.dp(11));
-        line.addView(reader.cards.face(row.optString("avatar"), row.optString("author", "Reader"), row.optInt("depth") > 0 ? 28 : 36, true));
-        LinearLayout words = kit.column();
-        words.setPadding(reader.dp(11), 0, 0, 0);
-        LinearLayout name = kit.row();
-        name.addView(Kit.clamp(kit.text(row.optString("author", "Reader"), 14, 700, kit.p.ink), 1));
-        if (row.optLong("stamp") > 0) name.addView(kit.text(" · " + Story.date(row.optLong("stamp")), 13, 400, kit.p.muted));
-        words.addView(name);
-        if (!row.optString("parent").isEmpty()) words.addView(kit.note("Replying to " + row.optString("parent")));
+        int depth = Math.min(4, row.optInt("depth")), step = kit.dp(18);
+        String id = row.optString("id"), author = row.optString("author", "Reader");
+        boolean live = selected(id) != null, gone = row.optBoolean("gone");
+        LinearLayout box = kit.column();
+        box.setPaddingRelative(kit.dp(16) + depth * step, kit.dp(13), kit.dp(4), gone ? kit.dp(13) : kit.dp(2));
+        // One line for each comment above this one in the thread.
+        android.graphics.Paint rail = new android.graphics.Paint();
+        rail.setColor(kit.p.edge);
+        box.setBackground(new android.graphics.drawable.ColorDrawable(0) {
+            @Override public void draw(android.graphics.Canvas canvas) {
+                for (int i = 0; i < depth; i++) {
+                    int x = kit.dp(16) + i * step + kit.dp(4);
+                    canvas.drawRect(x, getBounds().top, x + Math.max(1, kit.dp(1)), getBounds().bottom, rail);
+                }
+            }
+        });
+        if (gone) { box.addView(kit.note(row.optString("text"))); return box; }
+        LinearLayout top = kit.row();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout who = kit.row();
+        who.setGravity(Gravity.CENTER_VERTICAL);
+        who.setMinimumHeight(kit.dp(44));
+        who.addView(reader.cards.face(row.optString("avatar"), author, depth > 0 ? 32 : 40, true));
+        LinearLayout names = kit.column();
+        names.setPadding(kit.dp(11), 0, 0, 0);
+        names.addView(Kit.clamp(kit.text(author, 15, 700, kit.p.heading), 1));
+        String about = Cards.join(row.optBoolean("pinned") ? "Pinned" : "", row.optBoolean("writer") ? "Writer" : "", ago(row.optLong("stamp"), System.currentTimeMillis()));
+        if (!about.isEmpty()) names.addView(Kit.clamp(kit.text(about, 13, 400, kit.p.muted), 1));
+        who.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
+        if (!row.optString("profile").isEmpty()) {
+            who.setContentDescription(Cards.join(author, about, "Open profile"));
+            kit.tap(who, () -> reader.cards.openPerson(row, null));
+        }
+        top.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
+        if (id.matches("comment-[0-9]{1,24}"))
+            top.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row, live)), kit.dp(44), kit.dp(44));
+        box.addView(top);
         TextView body = kit.text(row.optString("text"), Math.max(15, reader.size - 3), 400, kit.p.ink);
         body.setLineSpacing(0, Story.LEADING[reader.spacing]);
-        body.setPadding(0, reader.dp(4), 0, 0);
+        body.setPadding(0, kit.dp(6), kit.dp(12), kit.dp(live || row.has("likes") ? 4 : 12));
         body.setTextIsSelectable(true);
-        words.addView(body);
-        String id = row.optString("id");
-        if (!reader.page.optBoolean("closed") && !row.optBoolean("closed") && id.matches("comment-[0-9]{1,24}")) {
-            LinearLayout acts = kit.row();
-            acts.addView(kit.button(hasDraft(id) ? "Continue reply" : "Reply", "reply", Kit.Look.QUIET, true, () -> app.writeReply(id)));
-            acts.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
-            acts.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row)));
-            acts.setGravity(Gravity.CENTER_VERTICAL);
-            words.addView(acts, -1, -2);
+        box.addView(body);
+        // Likes and restacks press the site's own button, so the comment has to be on the open page.
+        if (live && row.has("target")) box.addView(reader.cards.actions(row, true));
+        else if (row.has("target")) {
+            LinearLayout line = kit.row();
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(reader.cards.totals(row), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(kit.button("Open to reply", "reply", Kit.Look.QUIET, true, () -> reader.cards.open(row, null)));
+            box.addView(line, -1, -2);
         }
-        line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        return line;
+        else if (live) box.addView(kit.button(hasDraft(id) ? "Continue reply" : "Reply", "reply", Kit.Look.QUIET, true, () -> app.writeReply(id)));
+        return box;
     }
 
-    private void menu(JSONObject row) {
-        String id = row.optString("id");
-        String link = reader.currentLink() + "/comment/" + id.substring(id.indexOf('-') + 1);
-        String author = row.optString("author", "this person");
-        reader.readerDialog().setTitle(author)
-            .item("reply", "Reply", () -> app.writeReply(id))
-            .item("copy", "Copy text", () -> reader.menus.copy(row.optString("text"), "Text copied"))
-            .item("copy", "Copy link", () -> reader.menus.copy(link, "Link copied"))
-            .item("repeat", "Restack", () -> app.verifiedVisit(null, "Find this comment by " + author + " and choose Restack"))
-            .item("mute", "Mute " + author, () -> app.verifiedVisit(null, "Open " + author + "'s comment menu and choose Mute"))
-            .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open " + author + "'s comment menu and choose Report"))
-            .show();
+    static String ago(long stamp, long now) {
+        long minutes = (now - stamp) / 60000;
+        if (stamp <= 0) return "";
+        if (minutes < 1) return "Now";
+        if (minutes < 60) return minutes + "m";
+        if (minutes < 1440) return minutes / 60 + "h";
+        return minutes < 10080 ? minutes / 1440 + "d" : Story.date(stamp);
+    }
+
+    private void menu(JSONObject row, boolean live) {
+        String id = row.optString("id"), number = id.substring(id.indexOf('-') + 1), author = row.optString("author", "this person");
+        String link = row.has("target") ? "https://substack.com" + row.optString("target") : reader.currentLink() + "/comment/" + number;
+        boolean mine = !reader.myPath().isEmpty() && reader.myPath().equalsIgnoreCase(row.optString("profile"));
+        String target = row.has("target") ? row.optString("target") : null, find = target == null ? "Find this comment, open its menu and choose " : "Open the menu and choose ";
+        Panel.Builder sheet = reader.readerDialog().setTitle(mine ? "Your comment" : "Comment from " + author);
+        if (mine) sheet.item("edit", "Edit", () -> app.verifiedVisit(target, find + "Edit"));
+        else if (live) sheet.item("reply", hasDraft(id) ? "Continue reply" : "Reply", () -> app.writeReply(id));
+        else if (target != null) sheet.item("reply", "Reply", () -> reader.cards.open(row, null));
+        sheet.item("copy", "Copy text", () -> reader.menus.copy(row.optString("text"), "Text copied"))
+            .item("link", "Copy link", () -> reader.menus.copy(link, "Link copied"));
+        if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, find + "Delete"));
+        else {
+            if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row, Changes.key(target), false));
+            sheet.item("belloff", "Mute " + author, () -> app.verifiedVisit(target, find + "Mute"))
+                .item("warn", "Report", null, null, true, () -> app.verifiedVisit(target, find + "Report"));
+        }
+        sheet.show();
     }
 
     // Replies

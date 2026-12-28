@@ -1210,14 +1210,16 @@ final class Reader {
 
     // Likes, restacks and follows
 
-    boolean change(Changes.Kind kind, String key, boolean on) {
+    boolean change(Changes.Kind kind, String key, boolean on) { return change(kind, key, on, null); }
+
+    boolean change(Changes.Kind kind, String key, boolean on, Runnable confirmed) {
         Changes changes = app.changes;
         if (changes == null) { notice("Still checking your account"); return false; }
         if (changes.unsettled()) {
             notice("The last change got no answer. Check it on Substack first.", "Open", () -> { changes.looked(); app.site(null); });
             return false;
         }
-        if (!changes.set(kind, key, on)) { notice("One moment, the last change is still being sent"); return false; }
+        if (!changes.set(kind, key, on, confirmed)) { notice("One moment, the last change is still being sent"); return false; }
         return true;
     }
 

@@ -167,7 +167,7 @@ final class Cards {
     }
 
     /** Counts without buttons, for a note that Substack's own page is not showing. */
-    private View totals(JSONObject row) {
+    View totals(JSONObject row) {
         Kit kit = reader.kit;
         String likes = amount(row.optInt("likes")), replies = amount(row.optInt("comments")), restacks = amount(row.optInt("restacks"));
         TextView line = kit.text(reader.hideCounts() ? "" : join(likes.isEmpty() ? "" : likes + (likes.equals("1") ? " like" : " likes"),
@@ -616,10 +616,10 @@ final class Cards {
         private void tap() {
             if (on()) reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, key, false)).show();
-            else if (reader.change(Changes.Kind.FOLLOW, key, true)) {
+            else if (reader.change(Changes.Kind.FOLLOW, key, true,
+                    () -> reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, false)))) {
                 Motion.commit(button);
                 Motion.pop(button);
-                reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, false));
             }
         }
 

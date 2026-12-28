@@ -296,12 +296,12 @@ final class Place {
         return false;
     }
 
-    private static void put(JSONObject row, String key, Object value) {
+    static void put(JSONObject row, String key, Object value) {
         try { row.put(key, value); }
         catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
     }
 
-    private static String text(JSONObject from, String key) { return from == null || from.isNull(key) ? "" : from.optString(key).trim(); }
+    static String text(JSONObject from, String key) { return from == null || from.isNull(key) ? "" : from.optString(key).trim(); }
 
     private static LocalDate day(String date) {
         try { return java.time.Instant.parse(date).atZone(ZoneId.systemDefault()).toLocalDate(); }
