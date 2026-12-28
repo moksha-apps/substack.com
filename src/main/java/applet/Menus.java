@@ -1,0 +1,506 @@
+package applet;
+
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.Collections;
+import java.util.Set;
+import org.json.JSONObject;
+
+/** Every sheet of choices that opens from a row, a page or a tab. */
+final class Menus {
+    private static final String[] WIDTHS = {"Narrow", "Normal", "Wide"};
+    private final Reader reader;
+    private final MainActivity app;
+
+    Menus(Reader reader, MainActivity app) {
+        this.reader = reader;
+        this.app = app;
+    }
+
+    private Panel.Builder sheet(String title) { return reader.readerDialog().kind(Panel.Kind.SHEET).setTitle(title); }
+
+    private void show(Panel.Builder sheet) { reader.contents = sheet.show(); }
+
+    void copy(String words, String said) {
+        app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Substack", words));
+        if (said != null) reader.notice(said);
+    }
+
+    // Opening sections
+
+    /** Chat and Activity can mark things as read, so they ask once for each account. */
+    void openSection(String route) {
+        if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
+        String owner = app.owner(), original = reader.destination;
+        if (owner == null) { reader.notice("Still checking your account"); return; }
+        String key = "opens-" + owner + route;
+        if (reader.prefs.getBoolean(key, false)) { app.openConfirmed(route); return; }
+        show(reader.readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
+            .setMessage("Substack marks things as read when this page loads. You won't be asked again.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Open", (d, i) -> {
+                if (!original.equals(reader.destination) || !owner.equals(app.owner())) return;
+                reader.prefs.edit().putBoolean(key, true).apply();
+                app.openConfirmed(route);
+            }));
+    }
+
+    void readLink(String route) {
+        String original = reader.destination;
+        if (reader.page == null) return;
+        show(reader.readerDialog().setTitle("Open this link on Substack?")
+            .setMessage("Substack may mark items as read when this page loads.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Open", (d, i) -> {
+                if (reader.page != null && original.equals(reader.destination)) app.site(route);
+            }));
+    }
+
+    // Rows
+
+    void row(JSONObject row) {
+        if (row.optString("kind").equals("note") || row.optString("kind").equals("reply")) note(row); else post(row);
+    }
+
+    private void original(JSONObject row) {
+        String link = Shelf.link(row);
+        if (link.startsWith("https://substack.com/")) app.site(row.optString("target")); else app.link(link);
+    }
+
+    private void save(JSONObject row) { if (app.shelf != null) app.shelf.save(Shelf.item(row), true); }
+
+    private void saveLines(Panel.Builder sheet, JSONObject row, String link) {
+        if (app.shelf == null || !Library.allowed(link)) return;
+        boolean kept = app.shelf.has(link);
+        sheet.item("bookmark", kept ? "Saved. Change category" : "Save", () -> save(row));
+    }
+
+    private Publication place(JSONObject row, String fallback) {
+        Publication pub = Publication.from(row.optString("home", row.optString("source")));
+        return pub == null ? Publication.from(row.optString(fallback)) : pub;
+    }
+
+    private void post(JSONObject row) {
+        String link = Shelf.link(row);
+        Set<String> one = Collections.singleton(link);
+        String title = row.optString("headline", row.optString("articleTitle", "Post"));
+        Panel.Builder sheet = sheet(title.isEmpty() ? "Post" : title);
+        saveLines(sheet, row, link);
+        boolean own = Library.allowed(link);
+        if (reader.inbox() && own) {
+            boolean read = reader.isRead(link), away = reader.archived.contains(link);
+            sheet.item(read ? "mail" : "check", read ? "Mark as unread" : "Mark as read",
+                () -> reader.updateMarks(reader.readHere, one, !read, read ? "Marked as unread" : "Marked as read"));
+            sheet.item("archive", away ? "Move back to the inbox" : "Archive", away ? null : "On this phone",
+                null, false, () -> reader.updateMarks(reader.archived, one, !away, away ? "Back in the inbox" : "Archived"));
+        }
+        if (row.optString("kind").equals("episode")) {
+            sheet.item("play", "Play", () -> reader.play(row));
+            if (app.shelf != null) sheet.item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
+        } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> { reader.expect(row); app.navigate(row.optString("target")); });
+        sheet.item("share", "Share", () -> share(row));
+        hide(sheet, link, "Hide this post");
+        Publication pub = place(row, "article");
+        if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub));
+        sheet.item("globe", "Open original page", () -> original(row));
+        show(sheet);
+    }
+
+    private View kitChevron() { return reader.kit.chevron(); }
+
+    private void hide(Panel.Builder sheet, String link, String label) {
+        if (!reader.destination.equals("/") || !Library.allowed(link)) return;
+        boolean gone = reader.hidden.contains(link);
+        sheet.item(gone ? "eye" : "eyeoff", gone ? "Show again" : label,
+            () -> reader.updateMarks(reader.hidden, Collections.singleton(link), !gone, gone ? "Back in your feed" : "Hidden"));
+    }
+
+    private boolean mine(JSONObject row) {
+        return !reader.myPath().isEmpty() && ("/@" + row.optString("handle")).equalsIgnoreCase(reader.myPath());
+    }
+
+    private void note(JSONObject row) {
+        String link = Shelf.link(row), author = row.optString("author", "this person"), target = row.optString("target");
+        boolean mine = mine(row);
+        Panel.Builder sheet = sheet(mine ? "Your note" : "Note from " + author);
+        if (mine) sheet.item("edit", "Edit", () -> app.verifiedVisit(target, "Open the note's menu and choose Edit"));
+        sheet.item("copy", "Copy link", () -> copy(link, "Link copied"));
+        if (!mine && !row.optString("handle").isEmpty())
+            sheet.item("useradd", "See " + author, "Follow from their page", null, false, () -> reader.cards.openPerson(row, null));
+        saveLines(sheet, row, link);
+        if (mine) {
+            sheet.item("pin", "Pin to your profile", () -> app.verifiedVisit(target, "Open the note's menu and choose Pin"));
+            sheet.item("heart", "See reactions", () -> app.verifiedVisit(target, "Choose the like or restack count to see who"));
+        }
+        sheet.item("image", "Save as image", () -> quoteLook(row.optString("text"), author + " · Substack"));
+        if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Delete"));
+        else {
+            sheet.item("spark", "Scan for AI text", () -> app.verifiedVisit(target, "Open the note's menu and choose Scan for AI"));
+            hide(sheet, link, "Hide this note");
+            sheet.item("mute", "Mute " + author, () -> app.verifiedVisit(target, "Open the note's menu and choose Mute"));
+            sheet.item("block", "Block " + author, null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Block"));
+            sheet.item("warn", "Report note", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Report"));
+        }
+        show(sheet);
+    }
+
+    void place(JSONObject row) {
+        String target = row.optString("target"), name = row.optString("title", row.optString("author", "Publication"));
+        Panel.Builder sheet = sheet(name);
+        Publication pub = place(row, "target");
+        if (MainActivity.isProfile(target)) {
+            sheet.item("user", "Open profile", () -> app.navigate(target));
+            sheet.item("copy", "Copy link", () -> copy("https://substack.com" + target, "Link copied"));
+        }
+        if (pub != null) {
+            sheet.item("news", "Open publication", () -> app.link(pub.home));
+            sheet.item("archive", "Archive", () -> app.link(pub.home + "archive"));
+            sheet.item("copy", "Copy link", () -> copy(pub.home, "Link copied"));
+        }
+        sheet.item("mail", "Email, plan and unsubscribe", "Opens Substack's settings", null, false, app::manageSubscriptions);
+        show(sheet);
+    }
+
+    void chat(JSONObject row) {
+        String title = row.optString("title"), target = row.optString("target");
+        show(sheet(title)
+            .item("chat", "Open", () -> reader.openAccountRow(row))
+            .item("edit", reader.talk.hasDraft(target) ? "Continue your message" : "Write a message", () -> app.writeReply(target))
+            .item("mute", "Mute", () -> app.verifiedVisit(null, "Open " + title + " and choose Mute in its menu"))
+            .item("logout", "Leave", null, null, true, () -> app.verifiedVisit(null, "Open " + title + " and choose Leave in its menu")));
+    }
+
+    void newMessage() { app.verifiedVisit(null, "Choose New message, then the person to write to"); }
+
+    // Sharing
+
+    void share(JSONObject row) {
+        String link = Shelf.link(row), target = row.optString("target");
+        boolean note = row.optString("kind").equals("note") || row.optString("kind").equals("reply");
+        Panel.Builder sheet = sheet(note ? "Share note" : "Share post")
+            .item("copy", "Copy link", () -> copy(link, "Link copied"))
+            .item("edit", "Quote in a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link))
+            .item("send", "Send as message", "On Substack", null, false,
+                () -> app.verifiedVisit(target, "Choose Share, then Send as message"));
+        if (note) sheet.item("code", "Copy embed code", "On Substack", null, false,
+                () -> app.verifiedVisit(target, "Choose Share, then Embed"))
+            .item("image", "Save as image", () -> quoteLook(row.optString("text"), row.optString("author") + " · Substack"));
+        else sheet.item("mail", "Email it", () -> email(row.optString("headline", row.optString("text").split("\n", 2)[0]), link));
+        show(sheet.item("share", "Another app", () -> shareUrl(link)));
+    }
+
+    private void email(String subject, String link) {
+        Intent mail = new Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:"))
+            .putExtra(Intent.EXTRA_SUBJECT, subject).putExtra(Intent.EXTRA_TEXT, link);
+        try { app.startActivity(mail); }
+        catch (android.content.ActivityNotFoundException none) { reader.notice("This phone has no mail app"); }
+    }
+
+    void shareUrl(String link) {
+        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link);
+        app.startActivity(Intent.createChooser(send, "Share"));
+    }
+
+    void restack(JSONObject row, String key, boolean on) {
+        String target = row.optString("target"), link = Shelf.link(row);
+        Panel.Builder sheet = sheet(on ? "You restacked this" : "Restack");
+        if (on) sheet.item("repeat", "Remove restack", null, null, true, () -> reader.change(Changes.Kind.RESTACK, key, false));
+        else sheet.item("repeat", "Restack", "Your followers see it now", null, false, () -> {
+            if (reader.change(Changes.Kind.RESTACK, key, true))
+                reader.notice("Restacked", "Undo", () -> reader.change(Changes.Kind.RESTACK, key, false));
+        });
+        sheet.item("edit", "Restack with a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link));
+        sheet.item("user", "See who restacked", "On Substack", null, false,
+            () -> app.verifiedVisit(target, "Choose the restack count to see who"));
+        show(sheet);
+    }
+
+    /** Words as a picture: pick the background and shape, then save. */
+    void quoteLook(String words, String source) {
+        if (words.length() > 1200 || words.isBlank()) { reader.notice("Pictures hold up to 1,200 characters. Select a shorter part."); return; }
+        Kit kit = reader.kit;
+        QuoteImage.Look[] looks = {
+            new QuoteImage.Look(0xfff7f1e6, 0xff1e1419, 0xff5e1a14, 1), new QuoteImage.Look(0xff5e1a14, 0xfffbf7ef, 0xffecc6a0, 1),
+            new QuoteImage.Look(0xff231a1d, 0xfffbf7ef, 0xffecc6a0, 1), new QuoteImage.Look(0xffffffff, 0xff1e1419, 0xff65585e, 1)};
+        String[] names = {"Cream", "Wine", "Night", "Plain"}, shapes = {"Square", "Tall", "Wide"};
+        float[] ratios = {1, 1.5f, .5625f};
+        int[] pick = {0, 0};
+        Bitmap[] made = new Bitmap[1];
+        LinearLayout box = kit.column();
+        ImageView preview = new ImageView(app);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("Picture of the quote");
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, kit.dp(290));
+        size.setMargins(kit.dp(20), kit.dp(6), kit.dp(20), kit.dp(10));
+        box.addView(preview, size);
+        TextView small = kit.note("That's too long for this shape. Try Tall.");
+        small.setPadding(kit.dp(20), 0, kit.dp(20), kit.dp(6));
+        LinearLayout choices = kit.column();
+        box.addView(small);
+        box.addView(choices);
+        Runnable[] draw = new Runnable[1];
+        Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Save as image").setView(box)
+            .setPositiveButton("Save picture", (d, i) -> { if (made[0] != null) app.exportImage(made[0]); }).create();
+        draw[0] = () -> {
+            choices.removeAllViews();
+            View[] colors = new View[names.length], forms = new View[shapes.length];
+            for (int i = 0; i < names.length; i++) { int n = i; colors[i] = kit.chip(names[i], pick[0] == i, false, () -> { pick[0] = n; draw[0].run(); }); }
+            for (int i = 0; i < shapes.length; i++) { int n = i; forms[i] = kit.chip(shapes[i], pick[1] == i, false, () -> { pick[1] = n; draw[0].run(); }); }
+            choices.addView(kit.chips(colors));
+            choices.addView(kit.chips(forms));
+            QuoteImage.Look base = looks[pick[0]];
+            app.prepareQuote(words, source, new QuoteImage.Look(base.fill(), base.ink(), base.accent(), ratios[pick[1]]), image -> {
+                if (!sheet.isShowing()) return;
+                made[0] = image;
+                preview.setImageBitmap(image);
+                small.setVisibility(image == null ? View.VISIBLE : View.GONE);
+                TextView save = sheet.getButton(Panel.POSITIVE);
+                if (save != null) Kit.enable(save, image != null);
+            });
+        };
+        reader.contents = sheet;
+        sheet.show();
+        draw[0].run();
+    }
+
+    // Publications
+
+    void publication(Publication pub) {
+        if (reader.page == null) return;
+        JSONObject about = reader.page.optJSONObject("about");
+        String name = about == null || about.optString("pub").isEmpty() ? pub.host : about.optString("pub");
+        Panel.Builder sheet = sheet(name).item("news", "Open publication", pub.host, null, false, () -> app.link(pub.home));
+        if (pub.hosted) sheet.item("search", "Search its posts", () -> archiveSearch(pub))
+            .item("archive", "Archive", () -> app.link(pub.home + "archive"))
+            .item("info", "About", () -> app.link(pub.home + "about"))
+            .item("card", "Plans and subscribing", () -> app.link(pub.home + "subscribe"));
+        show(sheet.item("mail", "Email, plan and unsubscribe", "Opens Substack's settings", null, false, app::manageSubscriptions)
+            .item("copy", "Copy link", () -> copy(pub.home, "Link copied"))
+            .item("share", "Share", () -> shareUrl(pub.home)));
+    }
+
+    private void archiveSearch(Publication pub) {
+        Kit kit = reader.kit;
+        EditText field = reader.field("Words in a title or post", 120);
+        field.setSingleLine();
+        kit.box(field);
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(20), kit.dp(4), kit.dp(20), kit.dp(8));
+        box.addView(field, -1, -2);
+        show(reader.readerDialog().kind(Panel.Kind.ASK).setTitle("Search " + pub.host)
+            .setMessage("This opens the archive in a separate session. The publication sees this search.").setView(box)
+            .setNegativeButton("Cancel", null).setPositiveButton("Search", (d, i) -> {
+                String url = pub.search(field.getText().toString());
+                if (url != null && reader.page != null) app.link(url);
+            }));
+    }
+
+    // Tabs
+
+    void create() {
+        show(sheet("Create")
+            .item("edit", "Note", "Short, shows in Home", null, false, () -> app.writeNote())
+            .item("text", "Article", "Goes out from your publication", null, false, app::writeArticle)
+            .item("video", "Video", () -> studio("Video"))
+            .item("podcast", "Podcast episode", () -> studio("Podcast episode"))
+            .item("camera", "Go live", () -> studio("Go live"))
+            .item("mic", "Recording studio", () -> studio("Recording studio")));
+    }
+
+    private void studio(String choice) {
+        app.verifiedVisit("/", "Substack’s own page. Choose Create, then " + choice + ". It may ask for the camera and microphone. Nothing records until you press record.");
+    }
+
+    void feed() {
+        String[] names = {"Everything", "Notes only", "Posts only", "Hidden here"}, keys = {"All", "Notes", "Posts", "Hidden here"};
+        Panel.Builder sheet = sheet("Show")
+            .item("globe", "For you or Following", "Substack keeps this choice. Pick it on the page.", null, false,
+                () -> app.verifiedVisit("/", "Choose For you or Following at the top of Home"));
+        for (int i = 0; i < names.length; i++) {
+            int at = i;
+            sheet.line(reader.kit.choice(names[i], null, reader.category.equals(keys[i]), false, () -> { Panel.closeAll(); reader.pick(keys[at]); }));
+        }
+        show(sheet.line(reader.kit.toggle("sort", "Newest first", "Among what is loaded", reader.newest, reader::order)));
+    }
+
+    void inbox() {
+        Kit kit = reader.kit;
+        boolean unread = reader.category.equals("Unread here"), first = reader.prefs.getBoolean("unreadFirst", false);
+        show(sheet("Inbox options")
+            .line(kit.eyebrow("Show"))
+            .line(kit.choice("All posts", null, !unread, false, () -> { Panel.closeAll(); reader.pick("All"); }))
+            .line(kit.choice("Unread only", null, unread, false, () -> { Panel.closeAll(); reader.pick("Unread here"); }))
+            .line(kit.eyebrow("Order"))
+            .line(kit.choice("Newest first", null, !first, false, () -> order(false)))
+            .line(kit.choice("Unread first", null, first, false, () -> order(true)))
+            .item("archive", "Archived on this phone", () -> reader.pick("Archived here"))
+            .item("queue", "Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
+            .item("news", "Manage subscriptions", () -> {
+                if (reader.myPath().isEmpty()) app.manageSubscriptions(); else app.navigate(reader.myPath() + "/reads");
+            })
+            .item("check", "Mark all as read", reader::markLoadedRead));
+    }
+
+    private void order(boolean unreadFirst) {
+        Panel.closeAll();
+        reader.prefs.edit().putBoolean("unreadFirst", unreadFirst).apply();
+        reader.refreshFilter();
+    }
+
+    void story() {
+        if (reader.page == null) return;
+        JSONObject row = reader.original();
+        if (reader.note) { note(row); return; }
+        String link = reader.currentLink();
+        Publication pub = Publication.from(reader.page.optString("source"));
+        Panel.Builder sheet = sheet("Post options");
+        if (app.shelf != null) {
+            sheet.item("bookmark", app.shelf.has(link) ? "Saved. Change category" : "Save to a category", () -> reader.saveStory(true));
+        }
+        sheet.item("copy", "Copy link", () -> copy(link, "Link copied"))
+            .item("search", "Find in post", reader.story::find)
+            .item("list", "Contents", reader.story::contents)
+            .item("text", "Text", this::text);
+        if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
+            sheet.item("download", "Keep a text copy", "A file you choose where to put", null, false, this::offlineFile);
+        if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub));
+        show(sheet.item("globe", "Open original page", () -> app.site(null))
+            .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report")));
+    }
+
+    private void offlineFile() {
+        JSONObject selected = reader.page;
+        if (selected == null || reader.note || !reader.article || selected.optBoolean("truncated")) return;
+        String source = selected.optString("source"), text = selected.optString("offlineText");
+        if (!Library.allowed(source) || text.isBlank()) return;
+        show(reader.readerDialog().setTitle("Keep a text copy?")
+            .setMessage("The file holds the article's visible words and its link. Pictures, sound and comments stay on Substack. The file stays where you put it, even after you sign out or uninstall.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Choose folder", (d, i) -> {
+                if (reader.page == selected) app.exportArticle(text + "\n\n" + source + "\n");
+                else reader.notice("The post changed. Open the menu again.");
+            }));
+    }
+
+    void noRecording() {
+        show(reader.readerDialog().setTitle("No recording for this one")
+            .setMessage("Substack has no read-aloud here. Your phone can read it instead.")
+            .setNegativeButton("Close", null).setPositiveButton("Read with phone voice", (d, i) -> reader.startVoice()));
+    }
+
+    // Profiles
+
+    void profile() {
+        String target = "/" + reader.destination.split("/")[1], link = "https://substack.com" + target;
+        JSONObject about = reader.page == null ? null : reader.page.optJSONObject("about");
+        String name = about == null || about.optString("name").isEmpty() ? target.substring(2) : about.optString("name");
+        if (reader.own()) {
+            show(sheet("Your profile").item("copy", "Copy link", () -> copy(link, "Link copied"))
+                .item("eye", "See it as others do", () -> app.site(null))
+                .item("gear", "Settings", reader.you::settings));
+            return;
+        }
+        Panel.Builder sheet = sheet(name).item("copy", "Copy link", () -> copy(link, "Link copied"))
+            .item("share", "Share", () -> shareUrl(link))
+            .item("send", "Message", "On Substack", null, false, () -> app.verifiedVisit(null, "Choose Message on this profile"));
+        show(sheet.item("mute", "Mute " + name, () -> app.verifiedVisit(null, "Open the profile menu and choose Mute"))
+            .item("block", "Block " + name, null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Block"))
+            .item("warn", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the profile menu and choose Report")));
+    }
+
+    void shareProfile() {
+        String target = "/" + reader.destination.split("/")[1], link = "https://substack.com" + target;
+        JSONObject about = reader.page == null ? null : reader.page.optJSONObject("about");
+        String name = about == null ? target.substring(2) : about.optString("name", target.substring(2));
+        String bio = about == null ? "" : about.optString("bio");
+        show(sheet("Share profile").item("copy", "Copy link", () -> copy(link, "Link copied"))
+            .item("image", "Save as a card", () -> quoteLook(bio.isBlank() ? name : name + "\n\n" + bio, "substack.com" + target))
+            .item("share", "Another app", () -> shareUrl(link)));
+    }
+
+    // Text
+
+    void text() {
+        Kit kit = reader.kit;
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(20), 0, kit.dp(20), kit.dp(8));
+        box.addView(slider("Size", 8, (reader.size - 15) / 2, at -> {
+            reader.size = 15 + at * 2;
+            reader.prefs.edit().putInt("size", reader.size).apply();
+        }));
+        box.addView(slider("Line spacing", 2, reader.spacing, at -> {
+            reader.spacing = at;
+            reader.prefs.edit().putInt("spacing", at).apply();
+        }));
+        LinearLayout sheet = kit.column();
+        sheet.addView(box);
+        LinearLayout more = kit.column();
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            more.removeAllViews();
+            TextView width = kit.eyebrow("Width");
+            width.setPadding(kit.dp(20), kit.dp(10), kit.dp(20), kit.dp(4));
+            more.addView(width);
+            more.addView(chips(WIDTHS, reader.prefs.getInt("width", 1), at -> {
+                reader.prefs.edit().putInt("width", at).apply();
+                reader.redraw();
+                draw[0].run();
+            }));
+        };
+        draw[0].run();
+        sheet.addView(more);
+        sheet.addView(kit.toggle("eyeoff", "Hide like and restack counts", "Only in this applet", reader.hideCounts(), on -> {
+            reader.prefs.edit().putBoolean("hideCounts", on).apply();
+            reader.redraw();
+        }));
+        sheet.addView(kit.toggle("eye", "Keep the screen on", null, reader.screen.getKeepScreenOn(), on -> {
+            reader.screen.setKeepScreenOn(on);
+            reader.prefs.edit().putBoolean("keepAwake", on).apply();
+        }));
+        sheet.addView(kit.line("moon", "Theme", Reader.THEMES[reader.theme], kit.chevron(), this::theme));
+        show(sheet("Text").setView(kit.scroll(sheet)));
+    }
+
+    private LinearLayout slider(String name, int most, int now, java.util.function.IntConsumer changed) {
+        Kit kit = reader.kit;
+        LinearLayout box = kit.column();
+        box.addView(kit.text(name, 15, 500, kit.p.ink));
+        android.widget.SeekBar bar = new android.widget.SeekBar(app);
+        bar.setMax(most);
+        bar.setProgress(now);
+        bar.setMinimumHeight(kit.dp(48));
+        bar.setContentDescription(name);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
+        bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(android.widget.SeekBar of) { }
+            public void onStopTrackingTouch(android.widget.SeekBar of) { }
+            public void onProgressChanged(android.widget.SeekBar of, int at, boolean user) {
+                if (!user) return;
+                changed.accept(at);
+                reader.redraw();
+            }
+        });
+        box.addView(bar, -1, -2);
+        return box;
+    }
+
+    private View chips(String[] names, int on, java.util.function.IntConsumer pick) {
+        View[] chips = new View[names.length];
+        for (int i = 0; i < names.length; i++) { int at = i; chips[i] = reader.kit.chip(names[i], on == i, false, () -> pick.accept(at)); }
+        return reader.kit.chips(chips);
+    }
+
+    void theme() {
+        show(sheet("Theme").options(Reader.THEMES, reader.theme, (d, i) -> {
+            Panel.closeAll();
+            reader.prefs.edit().putString("theme", Reader.THEMES[i]).apply();
+            reader.palette(Reader.THEMES[i]);
+            reader.redraw();
+        }));
+    }
+}

@@ -72,6 +72,7 @@ final class Panel {
         private CharSequence[] choices;
         private Action pick;
         private Runnable dismissed, cancelled;
+        private java.util.function.BooleanSupplier back;
 
         Builder(ComponentActivity app, Kit kit) { this.app = app; this.kit = kit; }
 
@@ -88,6 +89,8 @@ final class Panel {
         private Builder button(int index, String label, Action action) { labels[index] = label; actions[index] = action; return this; }
         Builder setOnDismissListener(Runnable action) { dismissed = action; return this; }
         Builder setOnCancelListener(Runnable action) { cancelled = action; return this; }
+        /** Runs before Back or the close key. Returning true keeps the panel open. */
+        Builder setBack(java.util.function.BooleanSupplier action) { back = action; return this; }
         Builder setItems(CharSequence[] items, Action action) { choices = items; pick = action; return this; }
 
         /** One menu line. Its icon and color follow the action. */
@@ -283,6 +286,7 @@ final class Panel {
 
     void cancel() {
         if (leaving || cancelled || fixed) return;
+        if (spec.back != null && spec.back.getAsBoolean()) { back.handleOnBackCancelled(); return; }
         cancelled = true;
         if (spec.cancelled != null) { cancelled = false; spec.cancelled.run(); if (leaving || !showing) return; }
         dismiss();

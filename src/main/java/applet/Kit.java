@@ -427,7 +427,7 @@ final class Kit {
         return field;
     }
 
-    void plain(EditText field) {
+    <T extends EditText> T plain(T field) {
         field.setTypeface(face(400));
         field.setTextColor(p.ink);
         field.setHintTextColor(p.muted);
@@ -437,6 +437,7 @@ final class Kit {
             caret.setSize(dp(2), dp(20));
             field.setTextCursorDrawable(caret);
         }
+        return field;
     }
 
     TextView avatar(String name, int size, boolean person) {
@@ -465,6 +466,17 @@ final class Kit {
         bar.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         for (View action : actions) if (action != null) bar.addView(action);
         return bar;
+    }
+
+    /** A row of equal tools above the keyboard. */
+    LinearLayout tools(View... keys) {
+        LinearLayout bar = row();
+        bar.setBackgroundColor(p.card);
+        for (View key : keys) bar.addView(key, new LinearLayout.LayoutParams(0, dp(52), 1));
+        LinearLayout whole = column();
+        whole.addView(hairline());
+        whole.addView(bar);
+        return whole;
     }
 
     LinearLayout banner(String icon, CharSequence words, String action, Runnable tap) {

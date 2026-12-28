@@ -50,10 +50,10 @@ public final class MainActivity extends ComponentActivity {
         pickLibrary(observedScope,"txt",false);
     }
 
-    void prepareQuote(String value, String source, int paper, int ink, int accent, java.util.function.Consumer<android.graphics.Bitmap> result) {
+    void prepareQuote(String value, String source, QuoteImage.Look look, java.util.function.Consumer<android.graphics.Bitmap> result) {
         long ticket = generation;
         if (!current(ticket) || observedScope == null) return;
-        CompletableFuture.supplyAsync(() -> QuoteImage.render(value,source,paper,ink,accent),worker)
+        CompletableFuture.supplyAsync(() -> QuoteImage.render(this,value,source,look),worker)
             .whenCompleteAsync((image,error) -> {
                 if (current(ticket) && observedScope != null) result.accept(error == null ? image : null);
             }, main);
@@ -88,7 +88,7 @@ public final class MainActivity extends ComponentActivity {
             pickerOwner = null;
             pickedImage = null;
             pickedArticle = null;
-            android.widget.Toast.makeText(this,"No file picker available",android.widget.Toast.LENGTH_SHORT).show();
+            reader.notice("No file picker available");
         }
     }
 
@@ -127,10 +127,15 @@ public final class MainActivity extends ComponentActivity {
 
     void libraryReady(Shelf target, String owner, boolean check) {
         if (target != shelf || !owner.equals(observedScope)) return;
+        if (savedVisit != null && savedVisit.left()) {
+            SavedVisit from = savedVisit;
+            savedVisit = null;
+            if (from.owner().equals(owner)) target.reopen(from.tag());
+        }
         if (pickedFile != null) { finishPicker(target,owner); return; }
         if (!owner.equals(checkedAtLaunch)) {
             if (path.equals("/") && draft != null && !draft.editing() && !commentsBusy && articleDraft == null)
-                reader.firstUse(owner);
+                reader.you.firstUse(owner);
             checkedAtLaunch = owner;
             if (check && path.equals("/")) {
                 reader.notice("Check website saves?", "Check", () -> requestSaves(owner));
@@ -143,7 +148,7 @@ public final class MainActivity extends ComponentActivity {
     private Panel articlePicker;
     private String failedDraft;
     private boolean commentsBusy, waitingForComments;
-    private Reader.PlayerBar player;
+    private Player player;
     private String observedScope;
     private boolean ownProfile;
     private String composeOnHome;
@@ -195,11 +200,24 @@ public final class MainActivity extends ComponentActivity {
             }
         }, 8000);
     }
+    /** A saved post that was opened from the saved list, so Back can return to that list. */
+    record SavedVisit(String owner, String path, String tag, boolean left) {
+        SavedVisit leaving() { return new SavedVisit(owner, path, tag, true); }
+    }
+    SavedVisit savedVisit;
+
+    Changes changes;
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
-            if (player != null) { stopMedia(); return; }
-            if (!history.isEmpty()) display(history.removeLast());
+            if (player != null && !player.compact) { stopMedia(); return; }
+            if (reader.leaveFind()) return;
+            if (!history.isEmpty()) {
+                String target = history.removeLast();
+                if (savedVisit != null) savedVisit = savedVisit.path().equals(path) ? savedVisit.leaving() : null;
+                reader.arrive(Stage.Move.POP, target, path);
+                display(target);
+            }
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
             else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
         }
@@ -314,7 +332,10 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
-    private void invalidate() {
+    private void invalidate() { invalidate(false); }
+
+    /** Retires every request for this page. The page itself leaves the screen too, unless another one follows it. */
+    private void invalidate(boolean keep) {
         expanding = retryExpansion = false;
         if (restorePrompt != null && !website) restorePrompt.dismiss();
         stopMedia();
@@ -336,8 +357,8 @@ public final class MainActivity extends ComponentActivity {
         subscription = null;
         if (visit != null) visit.cancel(false);
         visit = null;
-        reader.clear();
-        reader.artwork.clear();
+        changes = null;
+        if (keep) reader.clear(); else reader.wipe();
     }
 
     private boolean current(long ticket) {
@@ -347,7 +368,7 @@ public final class MainActivity extends ComponentActivity {
     private void recoverRoute(long ticket) {
         if (++recoveryAttempts > 2) return;
         handler.postDelayed(() -> {
-            if (current(ticket) && !reader.hasRows()) read(true);
+            if (current(ticket) && (!reader.hasRows() || reader.preview)) read(true);
         }, 1200);
     }
 
@@ -363,11 +384,11 @@ public final class MainActivity extends ComponentActivity {
             if (decoded != null && decoded.matches("/(?:chat|activity)(?:/.*)?")) {
                 String section = decoded.startsWith("/chat") ? "/chat" : "/activity";
                 if (decoded.replaceAll("/+$", "").equals(section)) reader.openSection(section);
-                else reader.confirmReadLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
+                else reader.menus.readLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
                 return;
             }
             if (uri.getFragment() != null && samePage(path, route)) {
-                if (!reader.jumpToFragment(uri.getFragment())) site(null);
+                if (!reader.story.jumpTo(uri.getFragment())) site(null);
                 return;
             }
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
@@ -380,8 +401,7 @@ public final class MainActivity extends ComponentActivity {
                 .whenCompleteAsync((shown, error) -> {
                     pendingLinks--;
                     if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
-                        android.widget.Toast.makeText(this, "This browser can’t open a separate session. Check Moksha Settings.",
-                            android.widget.Toast.LENGTH_LONG).show();
+                        reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
                 }, main);
         }
     }
@@ -413,6 +433,7 @@ public final class MainActivity extends ComponentActivity {
     void openConfirmed(String target) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
         history.clear();
+        reader.arrive(direction(target), target, path);
         path = target;
         back.setEnabled(true);
         proofAttempts = recoveryAttempts = 0;
@@ -429,7 +450,21 @@ public final class MainActivity extends ComponentActivity {
                 history.addLast(path);
             }
         } else if (!target.startsWith("/search/")) history.clear();
+        reader.arrive(direction(target), target, path);
         display(target);
+    }
+
+    /** The signed-in account behind this page. Null until the page proves it. */
+    String owner() { return observedScope; }
+
+    /** The direction a page comes from: deeper, a neighbouring tab, or simply another place. */
+    private Stage.Move direction(String target) {
+        if (isDetail(target) || isProfile(target) && !isProfile(path) || isPodcastList(target)) return Stage.Move.PUSH;
+        int from = Bars.tab(path), to = Bars.tab(target);
+        if (from != to) return from < 0 || to < 0 ? Stage.Move.FADE : to > from ? Stage.Move.NEXT : Stage.Move.PREVIOUS;
+        java.util.List<String> tabs = java.util.Arrays.asList(target.startsWith("/inbox/podcasts") ? Bars.PODCASTS : Bars.INBOX);
+        int left = tabs.indexOf(path), right = tabs.indexOf(target);
+        return left < 0 || right < 0 || left == right ? Stage.Move.FADE : right > left ? Stage.Move.NEXT : Stage.Move.PREVIOUS;
     }
 
     private void display(String target) {
@@ -454,17 +489,31 @@ public final class MainActivity extends ComponentActivity {
             back.setEnabled(false);
         }
         String samePageEpoch = dirty ? null : epoch;
-        invalidate();
+        invalidate(true);
         epoch = samePageEpoch;
         long ticket = generation;
         reader.destination(path);
         if (path.equals("/") && lastOwner == null) reader.welcome();
-        else reader.message("Opening Substack…", false);
+        else {
+            reader.message("Opening Substack…", false);
+            recall(ticket);
+        }
         CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
             if (error != null || !ok) fail(ticket);
             else prove(ticket, SystemClock.elapsedRealtime() + 14000);
+        }, main);
+    }
+
+    /** Shows the last copy of a page at once, after the same account answers. The live page then replaces it. */
+    private void recall(long ticket) {
+        JSONObject copy = lastOwner == null ? null : reader.keptPage(path);
+        if (copy == null) return;
+        String owner = lastOwner;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (current(ticket) && error == null && scope.filter(owner::equals).isPresent() && reader.page == null
+                    && reader.waitingForFirstPage()) reader.preview(copy);
         }, main);
     }
 
@@ -486,6 +535,7 @@ public final class MainActivity extends ComponentActivity {
                 pickedImage = null;
                 pickedArticle = null;
                 pickedFile = null;
+                reader.wipe();
                 reader.verifyOwner(scope.get());
                 failedDraft = null;
                 limits.clear();
@@ -583,11 +633,16 @@ public final class MainActivity extends ComponentActivity {
                         }
                         if (firstProof) {
                             shelf = new Shelf(this,reader,owner,worker);
+                            changes = new Changes(this, owner, session, main, worker,
+                                () -> current(ticket) && owner.equals(observedScope), new Changes.Listener() {
+                                    public void moved(Changes.Kind kind, String key) { reader.moved(kind, key); }
+                                    public void refused(Changes.Kind kind, String key, boolean unsure) { reader.refused(kind, key, unsure); }
+                                });
+                            changes.recover();
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
-                                android.widget.Toast.makeText(this, "Previous draft save failed. Check your local draft.",
-                                    android.widget.Toast.LENGTH_LONG).show();
+                                reader.notice("Previous draft save failed. Check your local draft.");
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
@@ -610,7 +665,10 @@ public final class MainActivity extends ComponentActivity {
             else subscription = sub;
         }, main);
         handler.postDelayed(() -> {
-            if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
+            if (revision == feedRevision && current(ticket) && reader.preview) {
+                reader.refreshing(false);
+                reader.notice("Substack hasn't answered. This is the last copy.", "Retry", this::reload);
+            } else if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
                 reader.message(sensitive(path) || path.equals("/settings")
                     ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
         }, 8000);
@@ -624,8 +682,7 @@ public final class MainActivity extends ComponentActivity {
         if (owner == null || !current(ticket) || player != null) return;
         EpisodeRun run = new EpisodeRun(owner,links);
         if (run.count() == 0 || quiet) {
-            android.widget.Toast.makeText(this,quiet ? "Restore browser sound first" : "No playable episode links",
-                android.widget.Toast.LENGTH_SHORT).show();
+            reader.notice(quiet ? "Restore browser sound first" : "No playable episode links");
             return;
         }
         session.accountScope("main").whenCompleteAsync((proof,error) -> {
@@ -642,7 +699,7 @@ public final class MainActivity extends ComponentActivity {
         handler.postDelayed(() -> {
             if (current(ticket) && episodes == run && player == null) {
                 episodes = null;
-                android.widget.Toast.makeText(this,"Play all stopped. Check this episode.",android.widget.Toast.LENGTH_LONG).show();
+                reader.notice("Play all stopped. Check this episode.");
             }
         },15000);
     }
@@ -671,9 +728,10 @@ public final class MainActivity extends ComponentActivity {
                 }).setNegativeButton("Cancel", null).show();
             return;
         }
+        reader.stopVoice();
         exposedMedia = true;
         pauseTicket++;
-        Reader.PlayerBar strip = reader.new PlayerBar();
+        Player strip = new Player(reader);
         player = strip;
         session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
             if (!current(ticket) || player != strip) return;
@@ -690,7 +748,7 @@ public final class MainActivity extends ComponentActivity {
     // Only the native controls move. The current media element, playback key,
     // timer and queued commands stay with the same mounted page.
     void togglePlayer() {
-        Reader.PlayerBar strip = player;
+        Player strip = player;
         long ticket = generation;
         String owner = observedScope;
         String key = resumeKey;
@@ -729,8 +787,7 @@ public final class MainActivity extends ComponentActivity {
         handler.removeCallbacks(sleep);
         if (episodes != null) episodes.pauseAt = minutes > 0 ? SystemClock.elapsedRealtime() + minutes * 60000L : 0;
         if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
-        android.widget.Toast.makeText(this,minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off",
-            android.widget.Toast.LENGTH_SHORT).show();
+        reader.notice(minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off");
     }
 
     void speed(double value) {
@@ -777,7 +834,7 @@ public final class MainActivity extends ComponentActivity {
             }
             return;
         }
-        Reader.PlayerBar strip = player;
+        Player strip = player;
         long ticket = generation;
         controlling = true;
         handler.removeCallbacks(refreshPlayer);
@@ -803,15 +860,14 @@ public final class MainActivity extends ComponentActivity {
                     queuedControls.remove("resume");
                     if (operation.equals("startEpisode")) {
                         episodes = null;
-                        android.widget.Toast.makeText(this,"Play all stopped. Check the website player.",android.widget.Toast.LENGTH_LONG).show();
+                        reader.notice("Play all stopped. Check the website player.");
                     } else if (operation.equals("speed") || operation.equals("captions")) {
-                        android.widget.Toast.makeText(this, "Control unavailable on this player", android.widget.Toast.LENGTH_SHORT).show();
+                        reader.notice("Control unavailable on this player");
                     } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
-                        android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
+                        reader.notice("Seek unconfirmed. Check the player.");
                     } else if (!operation.equals("status") || ++statusFailures >= 3) {
                         stopMedia();
-                        android.widget.Toast.makeText(this, "Player unavailable. Open the original on Substack.",
-                            android.widget.Toast.LENGTH_LONG).show();
+                        reader.notice("Player unavailable. Open the original on Substack.");
                         return;
                     }
                 } else {
@@ -841,6 +897,11 @@ public final class MainActivity extends ComponentActivity {
                         queuedControls.remove("resume");
                     resumeKey = state.optString("key");
                     strip.update(state);
+                    // Once the sound plays, the article comes back above a small player.
+                    if (strip.started && !strip.settled && !resumeKey.isEmpty()) {
+                        strip.settled = true;
+                        if (!strip.compact && reader.hearing()) togglePlayer();
+                    }
                 }
                 if (!queuedControls.isEmpty()) mediaCommand(queuedControls.removeFirst());
                 else handler.postDelayed(refreshPlayer, 1200);
@@ -884,7 +945,7 @@ public final class MainActivity extends ComponentActivity {
         }
         String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
             : "Sound state unknown. Check the website player and Menu.";
-        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show();
+        reader.notice(message);
     }
 
     private void setQuiet(boolean muted) { setQuiet(muted, null); }
@@ -906,7 +967,7 @@ public final class MainActivity extends ComponentActivity {
             } else if (!muted && !wasConfirmed) {
                 // Unsupported WebViews cannot confirm a mute or its removal.
                 quiet = false;
-                android.widget.Toast.makeText(this, "Check sound in the website player.", android.widget.Toast.LENGTH_LONG).show();
+                reader.notice("Check sound in the website player.");
             }
             if (!quiet) getSharedPreferences("sound", MODE_PRIVATE).edit().remove("quiet-" + slot).apply();
             if (started && quiet) soundNotice();
@@ -983,17 +1044,17 @@ public final class MainActivity extends ComponentActivity {
         if (!current(ticket) || owner == null || !owner.equals(observedScope)) return;
         if (draft != null && owner.equals(composeOnHome)) {
             composeOnHome = null;
-            draft.edit();
+            editNote();
             return;
         }
         SharedPreferences state = interruption(owner);
         if (state.getBoolean("reply", false)) {
             state.edit().remove("reply").apply();
-            android.widget.Toast.makeText(this, "Reopen the conversation to continue your private draft.", android.widget.Toast.LENGTH_LONG).show();
+            reader.notice("Reopen the conversation to continue your private draft.");
         }
         if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0));
         else if (draft != null && state.getBoolean("note", false)) {
-            draft.edit();
+            draft.edit(null);
             if (draft.editing()) state.edit().remove("note").apply();
         } else if (draft != null) draft.recover();
     }
@@ -1003,9 +1064,9 @@ public final class MainActivity extends ComponentActivity {
         resumeEditor(observedScope, generation);
         if (!waitingForComments) return;
         waitingForComments = false;
-        if (reader.awaitingComments()) {
+        if (reader.talk.awaiting()) {
             if (resolved) openComments();
-            else reader.commentsUnavailable();
+            else reader.talk.unavailable();
         }
     }
 
@@ -1060,7 +1121,7 @@ public final class MainActivity extends ComponentActivity {
         commentsBusy = true;
         session.actionRevision("main", "openComments", target).whenCompleteAsync((revision, failure) -> {
             if (!current(ticket)) return;
-            if (failure != null) { commentsBusy = false; reader.commentsUnavailable(); return; }
+            if (failure != null) { commentsBusy = false; reader.talk.unavailable(); return; }
             String id = java.util.UUID.randomUUID().toString(), attempt = java.util.UUID.randomUUID().toString();
             Submission action = new Submission("main", "openComments", target, id, attempt, revision);
             String key = String.join(",", target, id, attempt, revision);
@@ -1069,17 +1130,17 @@ public final class MainActivity extends ComponentActivity {
                     if (!current(ticket)) return;
                     if (error != null || !saved || !target.equals(path) || !owner.equals(observedScope)) {
                         commentsBusy = false;
-                        reader.commentsUnavailable();
+                        reader.talk.unavailable();
                         return;
                     }
                     session.perform(action, "{}", JSON).getOutcome().whenCompleteAsync((receipt, problem) -> {
                         if (!current(ticket)) return;
                         commentsBusy = false;
                         if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {
-                            reader.commentsUnavailable();
+                            reader.talk.unavailable();
                             return;
                         }
-                        if (!"confirmed".equals(receipt.getStatus())) reader.commentsUnavailable();
+                        if (!"confirmed".equals(receipt.getStatus())) reader.talk.unavailable();
                         if ("cancelled".equals(receipt.getStatus())) recoverComments(owner, ticket);
                         else finishComments(action, owner, ticket);
                     }, main);
@@ -1088,17 +1149,17 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private boolean sameComment(String id, JSONObject selected) {
-        JSONObject live = reader.selectedComment(id);
+        JSONObject live = reader.talk.selected(id);
         if (live != null && selected != null && id.equals(selected.optString("id")) &&
                 selected.optString("author").equals(live.optString("author")) &&
                 selected.optString("text").equals(live.optString("text"))) return true;
-        android.widget.Toast.makeText(this, "This conversation changed. Check the original.", android.widget.Toast.LENGTH_SHORT).show();
+        reader.notice("This conversation changed. Check the original.");
         return false;
     }
 
     void writeReply(String id) {
         long ticket = generation;
-        JSONObject selected = reader.selectedComment(id);
+        JSONObject selected = reader.talk.selected(id);
         if (selected == null || !current(ticket)) return;
         worker.execute(() -> main.execute(() -> {
             if (current(ticket) && sameComment(id, selected)) withReply(id, null);
@@ -1108,13 +1169,20 @@ public final class MainActivity extends ComponentActivity {
     void reviewReply(String id, Panel editor) { withReply(id, editor); }
 
     static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
+    /** Where the private draft for one reply is kept. */
+    static String replyKey(String route, String id) {
+        if (chatThread(id)) return id;
+        if (noteTarget(id)) return id.substring(id.lastIndexOf('/') + 1) + "-original";
+        return route.substring(route.lastIndexOf('/') + 1).replaceFirst("^p-", "") + "-" + id;
+    }
+
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
     private void withReply(String id, Panel editor) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
-        JSONObject selected = reader.selectedComment(id);
+        JSONObject selected = reader.talk.selected(id);
         boolean chat = route.equals("/chat") && chatThread(id);
         boolean nested = noteTarget(route) && noteTarget(id);
         boolean local = isDetail(route) && id.matches("original|comment-[0-9]{1,24}");
@@ -1127,9 +1195,7 @@ public final class MainActivity extends ComponentActivity {
                 if (!editor.isShowing()) return;
                 site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
             } else {
-                String post = route.substring(route.lastIndexOf('/') + 1).replaceFirst("^p-", "");
-                String key = chat ? id : nested ? id.substring(id.lastIndexOf('/') + 1) + "-original" : post + "-" + id;
-                reader.composeReply(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), key, worker, () -> failedDraft = owner);
+                reader.talk.compose(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), replyKey(route, id), worker, () -> failedDraft = owner);
             }
         }, main);
     }
@@ -1156,24 +1222,19 @@ public final class MainActivity extends ComponentActivity {
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             if (articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
             if (articleDraft != null && articleDraft.needsRecovery()) {
-                android.widget.Toast.makeText(this, "Reopening the article with unsaved changes. Save it before switching drafts.",
-                    android.widget.Toast.LENGTH_LONG).show();
-                articleDraft.show();
+                reopenArticle();
                 return;
             }
             SharedPreferences storage = getSharedPreferences("article-" + owner, MODE_PRIVATE);
             if (index < 0 || index >= ArticleDraft.COUNT) {
-                worker.execute(() -> {
-                    ArticlePicker articles = new ArticlePicker(storage);
-                    main.execute(() -> {
-                        if (!current(ticket) || !owner.equals(observedScope) || articlePicker != null
-                                || (articleDraft != null && (articleDraft.editing() || articleDraft.needsRecovery()))) return;
-                        showArticles(articles, owner, ticket);
-                    });
-                });
+                int free = ArticleDraft.free(storage);
+                if (free < 0) {
+                    reader.notice("All five article drafts are in use. Delete one to start another.");
+                    showDrafts(1);
+                } else openArticleDraft(owner, ticket, free);
                 return;
             }
-            if (articleDraft == null || articleDraft.index != index) {
+            if (articleDraft == null || articleDraft.index != index || articleDraft.finished()) {
                 articleDraft = new ArticleDraft(this, reader, index, storage, worker, () -> failedDraft = owner,
                     () -> current(ticket) && owner.equals(observedScope));
             }
@@ -1182,30 +1243,65 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    private void showArticles(ArticlePicker articles, String owner, long ticket) {
-        Panel picker = articles.dialog(this, reader, (source, selected) -> {
-            if (articlePicker != source || !source.isShowing() || !current(ticket) || !owner.equals(observedScope)) return;
-            articlePicker.dismiss();
-            articlePicker = null;
-            writeArticle(selected);
-        });
-        picker.setOnDismissListener(() -> { if (articlePicker == picker) articlePicker = null; });
-        articlePicker = picker;
-        picker.show();
+    /** A closed editor whose last save failed still holds the words. */
+    void reopenArticle() {
+        String owner = observedScope;
+        long ticket = generation;
+        if (articleDraft == null || owner == null || !current(ticket)) return;
+        DraftText.Article words = articleDraft.unsaved();
+        if (words == null) { writeArticle(articleDraft.index); return; }
+        articleDraft = new ArticleDraft(this, reader, articleDraft.index, getSharedPreferences("article-" + owner, MODE_PRIVATE),
+            worker, () -> failedDraft = owner, () -> current(ticket) && owner.equals(observedScope));
+        articleDraft.show();
+        articleDraft.recover(words);
+    }
+
+    /** Notes and articles that wait on this phone. */
+    void showDrafts(int tab) {
+        String owner = observedScope;
+        long ticket = generation;
+        if (owner == null || !current(ticket) || articlePicker != null) return;
+        session.accountScope("main").whenCompleteAsync((scope, failure) -> {
+            if (!current(ticket) || !owner.equals(observedScope) || articlePicker != null) return;
+            if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            Drafts drafts = new Drafts(this, reader, owner, worker, () -> current(ticket) && owner.equals(observedScope));
+            Panel page = drafts.open(tab);
+            articlePicker = page;
+            page.setOnDismissListener(() -> { if (articlePicker == page) articlePicker = null; });
+            page.show();
+        }, main);
+    }
+
+    void openArticle(int index) { writeArticle(index); }
+
+    /** The words are already the working copy when this runs. */
+    void openNote() { writeNote(); }
+
+    private String quoted;
+
+    /** Opens the note draft with a quote or link at its end. */
+    void writeNote(String words) {
+        quoted = words;
+        writeNote();
+    }
+
+    private void editNote() {
+        String add = quoted;
+        quoted = null;
+        draft.edit(add);
     }
 
     void writeNote() {
         if (commentsBusy) {
-            android.widget.Toast.makeText(this, "Checking the previous discussion. Try again shortly.", android.widget.Toast.LENGTH_SHORT).show();
-        } else if (draft != null) draft.edit();
+            reader.notice("Checking the previous discussion. Try again shortly.");
+        } else if (draft != null) editNote();
         else if (current(generation) && observedScope != null) {
             // The official composer only accepts transfers from Home. Opening
             // this private editor still requires a fresh proof of the same owner.
             String expected = observedScope;
             navigate("/");
             composeOnHome = expected;
-        } else android.widget.Toast.makeText(this, "Check your sign-in before writing a Note.",
-            android.widget.Toast.LENGTH_SHORT).show();
+        } else reader.notice("Check your sign-in before writing a Note.");
     }
 
     void verifiedVisit(String target, String hint) {
@@ -1221,10 +1317,6 @@ public final class MainActivity extends ComponentActivity {
 
     void manageSubscriptions() {
         verifiedVisit("/settings","Choose Subscriptions, then the publication to review its plan and email settings");
-    }
-
-    void createOnSite() {
-        site("/", "Choose Create for a Note, article, video or podcast");
     }
 
     void openAccountLink(String target, String title) {
@@ -1367,8 +1459,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void showPauseWarning() {
         pauseUnconfirmed = false;
-        android.widget.Toast.makeText(this, "Check playback on Substack. Pause was not confirmed.",
-            android.widget.Toast.LENGTH_LONG).show();
+        reader.notice("Check playback on Substack. Pause was not confirmed.");
     }
 
     @Override public void onConfigurationChanged(android.content.res.Configuration config) {
@@ -1395,7 +1486,7 @@ public final class MainActivity extends ComponentActivity {
         if (!switching && !website && observedScope != null) {
             boolean article = articleDraft != null && articleDraft.editing();
             boolean note = draft != null && draft.editing();
-            boolean reply = reader.editingReply();
+            boolean reply = reader.talk.editing();
             if (article || note || reply) interruption(observedScope).edit().putBoolean("reply", reply)
                 .putBoolean("article", article).putInt("articleIndex", article ? articleDraft.index : 0).putBoolean("note", note).apply();
         }
@@ -1409,7 +1500,7 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onResume() {
         super.onResume();
         // A brief interruption may have left the editor open.
-        if (observedScope != null && (reader.editingReply() || (articleDraft != null && articleDraft.editing()) ||
+        if (observedScope != null && (reader.talk.editing() || (articleDraft != null && articleDraft.editing()) ||
                 (draft != null && draft.editing()))) {
             interruption(observedScope).edit().remove("article").remove("note").remove("reply").apply();
         }

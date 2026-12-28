@@ -1,16 +1,14 @@
 package applet;
 
 import android.content.SharedPreferences;
-import android.graphics.Typeface;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.Editable;
-import android.text.InputFilter;
-import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowManager;
-import android.widget.*;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import static applet.DraftText.Article;
 import static applet.DraftText.Style;
@@ -25,6 +23,29 @@ final class ArticleDraft {
 
     static Article read(SharedPreferences storage, String key) {
         return Article.read(key, name -> storage.getString(name, ""));
+    }
+
+    private static final String[] PARTS = {"title", "subtitle", "body", "header", "footer"};
+
+    /** The first unused place, or -1 when all five are taken. */
+    static int free(SharedPreferences storage) {
+        for (int i = 0; i < COUNT; i++) {
+            String key = prefix(i);
+            if (read(storage, key).empty() && !storage.contains(key + "version-current")) return i;
+        }
+        return -1;
+    }
+
+    /** Removes one article with its older versions. */
+    static boolean erase(SharedPreferences storage, int index) {
+        String key = prefix(index);
+        SharedPreferences.Editor editor = storage.edit().remove(key + "cursor").remove(key + "modified").remove(key + "version-current");
+        for (String part : PARTS) editor.remove(key + part);
+        for (int i = 0; i < 5; i++) {
+            editor.remove(key + "version-" + i + "-time");
+            for (String part : PARTS) editor.remove(key + "version-" + i + "-" + part);
+        }
+        return editor.commit();
     }
 
     private Article snapshot() {
@@ -48,43 +69,21 @@ final class ArticleDraft {
 
     private final MainActivity app;
     private final Reader reader;
+    private final Kit kit;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final SharedPreferences storage;
-    private final Panel dialog;
     private final EditText title, subtitle, body, header, footer;
-    private Panel preview, tools;
-    private final TextView count, status;
-    private final Runnable recount = this::updateCount;
+    private final TextView status, next;
+    private final Panel page;
+    private Panel sheet;
     private final BooleanSupplier live;
     private final Runnable saveFailed;
     private final Runnable save = this::saveChanges;
-    private boolean dirty;
-    private int revision, lifetime;
-    private final java.util.concurrent.Executor worker;
+    private boolean dirty, over;
+    private int revision;
+    private final Executor worker;
 
-    private void updateCount() {
-        if (!active()) return;
-        String source = body.getText().toString();
-        int edit = revision, session = lifetime;
-        worker.execute(() -> {
-            String label = DraftText.count(source);
-            main.post(() -> {
-                if (active() && edit == revision && session == lifetime) count.setText(label);
-            });
-        });
-    }
-
-    static EditText field(MainActivity app, Reader reader, String hint, int max, int size, boolean bold) {
-        EditText input = draftField(app, hint, max);
-        input.setTextColor(reader.ink);
-        input.setHintTextColor(reader.muted);
-        input.setTextSize(size);
-        input.setTypeface(reader.draftFace(bold));
-        input.setBackgroundTintList(android.content.res.ColorStateList.valueOf(reader.muted));
-        return input;
-    }
-
-    ArticleDraft(MainActivity app, Reader reader, int index, SharedPreferences storage, java.util.concurrent.Executor worker, Runnable saveFailed, BooleanSupplier live) {
+    ArticleDraft(MainActivity app, Reader reader, int index, SharedPreferences storage, Executor worker, Runnable saveFailed, BooleanSupplier live) {
         this.app = app;
         this.reader = reader;
         this.live = live;
@@ -92,117 +91,142 @@ final class ArticleDraft {
         this.saveFailed = saveFailed;
         this.index = index;
         this.storage = storage;
+        kit = reader.kit;
         prefix = prefix(index);
-        LinearLayout page = reader.column();
-        page.setBackgroundColor(reader.paper);
-        int pad = reader.dp(16);
-        page.setPadding(pad, reader.dp(8), pad, 0);
-        title = field(app, reader, "Title", 240, 25, true);
-        title.setSingleLine(true);
-        subtitle = field(app, reader, "Subtitle (optional)", 500, 17, false);
-        body = field(app, reader, "Write an article", DraftText.LIMIT, 18, false);
-        body.setGravity(Gravity.TOP | Gravity.START);
-        body.setMinLines(6);
-        body.setLineSpacing(0, 1.25f);
-        header = field(app, reader, "Email header", 1000, 16, false);
-        footer = field(app, reader, "Email footer", 1000, 16, false);
-        LinearLayout mail = reader.column();
-        mail.addView(reader.text("Email preview only", 14, reader.muted, Typeface.DEFAULT_BOLD));
-        mail.addView(header);
-        mail.addView(footer);
-        mail.setVisibility(View.GONE);
-        LinearLayout fields = reader.column();
+        title = words("Title", 240, 25, 700);
+        subtitle = words("Subtitle", 500, 17, 400);
+        body = words("Start writing", DraftText.LIMIT, 17, 400);
+        body.setMinLines(8);
+        body.setLineSpacing(0, 1.35f);
+        header = kit.box(reader.field("Above the article", 1000));
+        footer = kit.box(reader.field("Below the article", 1000));
+
+        LinearLayout byline = kit.row();
+        byline.setGravity(Gravity.CENTER_VERTICAL);
+        byline.setPadding(0, kit.dp(10), 0, kit.dp(14));
+        byline.addView(reader.cards.face(reader.myFace(), reader.myName(), 26, true));
+        TextView name = kit.text(reader.myName(), 14, 700, kit.p.ink);
+        name.setPadding(kit.dp(9), 0, 0, 0);
+        byline.addView(name);
+        byline.addView(kit.icon("plus", "Add a writer", kit.p.accent, () -> there("another writer")));
+
+        LinearLayout fields = kit.column();
+        fields.setPadding(kit.dp(18), kit.dp(14), kit.dp(18), kit.dp(32));
         fields.addView(title);
         fields.addView(subtitle);
-        fields.addView(mail);
+        fields.addView(byline);
         fields.addView(body);
-        ScrollView scroll = new ScrollView(app);
-        scroll.addView(fields);
-        page.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        count = reader.text("", 14, reader.muted, Typeface.DEFAULT);
-        status = reader.text("Private copy on this phone", 14, reader.muted, Typeface.DEFAULT);
-        page.addView(count);
-        page.addView(status);
-        HorizontalScrollView toolsScroll = new HorizontalScrollView(app);
-        LinearLayout actions = new LinearLayout(app);
-        toolsScroll.addView(actions);
-        page.addView(toolsScroll);
-        actions.addView(reader.button("Preview", this::preview));
-        actions.addView(reader.button("Format", this::format));
-        actions.addView(reader.button("Email text", () -> {
-            if (!active()) return;
-            boolean show = mail.getVisibility() != View.VISIBLE;
-            mail.setVisibility(show ? View.VISIBLE : View.GONE);
-            (show ? header : body).requestFocus();
-        }));
-        actions.addView(reader.button("Keep version", () -> {
-            if (!active()) return;
-            if (title.getText().toString().trim().isEmpty() && body.getText().toString().trim().isEmpty()) {
-                body.setError("Add text before saving a version");
-                return;
-            }
-            keepVersion();
-        }));
-        actions.addView(reader.button("Versions", this::versions));
+        LinearLayout whole = kit.column();
+        whole.addView(kit.scroll(fields), new LinearLayout.LayoutParams(-1, 0, 1));
+        whole.addView(kit.tools(
+            tool("text", "Text style", this::styles),
+            tool("bold", "Bold", () -> apply(Style.BOLD)),
+            tool("italic", "Italic", () -> apply(Style.ITALIC)),
+            tool("link", "Add a link", this::link),
+            tool("list", "Bullets", () -> apply(Style.BULLET)),
+            tool("plus", "Insert", this::insert)));
+
+        status = kit.note("");
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        next = kit.button("Next", null, Kit.Look.FILLED, true, this::beforePublishing);
+        LinearLayout top = kit.row();
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.setMinimumHeight(kit.dp(56));
+        top.setPadding(kit.dp(5), kit.dp(4), kit.dp(12), kit.dp(4));
+        top.setBackground(kit.ruled(kit.p.paper));
+        top.addView(kit.icon("x", "Close", kit.p.ink, this::leave));
+        top.addView(status, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(kit.icon("dots", "Article options", kit.p.ink, this::menu));
+        top.addView(next);
+
         load(read(storage, prefix));
         body.setSelection(Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0))));
-        TextWatcher changes = new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            public void afterTextChanged(Editable value) {
-                if (!active()) return;
-                revision++;
-                main.removeCallbacks(recount);
-                main.postDelayed(recount, 250);
-                dirty = true;
-                status.setText("Editing local copy · " + body.length() + " / " + DraftText.LIMIT);
+        for (EditText field : new EditText[]{title, subtitle, body, header, footer})
+            field.addTextChangedListener(new Drafts.Typed(value -> changed()));
+        page = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Article").header(top).setView(whole)
+            .setBack(() -> { leave(); return true; }).setOnDismissListener(() -> {
+                over = true;
+                if (sheet != null) sheet.dismiss();
                 main.removeCallbacks(save);
-                main.postDelayed(save, 500);
-            }
-        };
-        for (EditText field : new EditText[]{title, subtitle, body, header, footer}) field.addTextChangedListener(changes);
-        dialog = reader.readerDialog().setTitle("Article draft " + (index + 1)).setView(page)
-            .setPositiveButton("Next", null).setNeutralButton("Select text", null).setNegativeButton("Close", null).create();
-        dialog.setOnDismissListener(() -> {
-            lifetime++;
-            main.removeCallbacks(recount);
-            if (tools != null) tools.dismiss();
-            if (preview != null) preview.dismiss();
-            main.removeCallbacks(save);
-            saveChanges();
-        });
+                saveChanges();
+            }).create();
+        say(blank() ? "Not saved yet" : "Saved on this phone");
+    }
+
+    private EditText words(String hint, int max, float size, int weight) {
+        EditText input = reader.field(hint, max);
+        input.setTextSize(size);
+        input.setTypeface(kit.face(weight));
+        input.setPadding(0, kit.dp(5), 0, kit.dp(5));
+        input.setGravity(Gravity.TOP | Gravity.START);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        return input;
+    }
+
+    private View tool(String icon, String label, Runnable action) { return kit.icon(icon, label, kit.p.accent, action); }
+
+    private void say(String words) {
+        status.setText(words);
+        Kit.enable(next, !blank());
+    }
+
+    private boolean blank() { return title.getText().toString().isBlank() && body.getText().toString().isBlank(); }
+
+    private void changed() {
+        if (!active()) return;
+        revision++;
+        dirty = true;
+        say(body.length() > DraftText.LIMIT - 3000 ? String.format("%,d of %,d", body.length(), DraftText.LIMIT) : "Saving…");
+        main.removeCallbacks(save);
+        main.postDelayed(save, 500);
     }
 
     private boolean active() { return live.getAsBoolean() && editing(); }
 
-    private void preview() {
-        if (!active() || preview != null) return;
-        saveChanges();
-        preview = reader.readerDialog().setTitle("Private preview")
-            .setView(reader.localPreview(snapshot())).setPositiveButton("Back to editing", null).create();
-        preview.setOnDismissListener(() -> preview = null);
-        preview.show();
+    private void show(Panel.Builder spec) { sheet = spec.show(); }
+
+    private Panel.Builder sheet(String name) { return reader.readerDialog().kind(Panel.Kind.SHEET).setTitle(name); }
+
+    // Text tools
+
+    private void apply(Style style) {
+        if (!active()) return;
+        if (!body.isFocused()) body.requestFocus();
+        int start = start(), end = end();
+        replace(start, end, DraftText.format(body.getText().toString(), start, end, style));
     }
 
-    private void format() {
+    private int start() { return Math.max(0, Math.min(body.getSelectionStart(), body.getSelectionEnd())); }
+    private int end() { return Math.max(start(), Math.max(body.getSelectionStart(), body.getSelectionEnd())); }
+
+    private void styles() {
         if (!active()) return;
-        int start = Math.max(0, Math.min(body.getSelectionStart(), body.getSelectionEnd()));
-        int end = Math.max(start, Math.max(body.getSelectionStart(), body.getSelectionEnd()));
-        int edit = revision;
-        Style[] styles = Style.values();
-        String[] labels = new String[styles.length];
-        for (int i = 0; i < styles.length; i++) labels[i] = styles[i].label;
-        tools = reader.readerDialog().setTitle("Format text").setItems(labels, (d, option) -> {
-                if (!active() || revision != edit) return;
-                Style style = styles[option];
-                if (style == Style.LINK) link(start, end, edit);
-                else replace(start, end, DraftText.format(body.getText().toString(), start, end, style));
-            }).show();
+        Panel.Builder menu = sheet("Text style");
+        String[] icons = {"text", "text", "text", "bold", "italic", "link", "quote", "list", "code"};
+        for (Style style : Style.values())
+            if (style != Style.LINK) menu.item(icons[style.ordinal()], style.label, () -> apply(style));
+        show(menu);
+    }
+
+    private void insert() {
+        if (!active()) return;
+        show(sheet("Insert").item("link", "Post or link", this::link)
+            .item("quote", "Quote", () -> apply(Style.QUOTE))
+            .item("code", "Code block", () -> apply(Style.CODE))
+            .item("image", "Picture, audio or video", "Added in Substack’s editor", null, false, () -> there("pictures, audio and video"))
+            .item("poll", "Poll, buttons or paywall", "Added in Substack’s editor", null, false, () -> there("polls, buttons and the paywall")));
+    }
+
+    private void there(String what) {
+        if (!active()) return;
+        show(reader.readerDialog().setTitle("Substack adds " + what)
+            .setMessage("Finish your words here. Next takes you to Substack’s editor, where you add the rest.")
+            .setPositiveButton("Keep writing", null));
     }
 
     private void replace(int start, int end, DraftText.Edit edit) {
         if (!edit.fits(body.length(), end - start)) {
-            body.setError("Too long to format");
+            reader.notice("The article is at its longest. Shorten it first.");
             return;
         }
         body.getText().replace(start, end, edit.replacement());
@@ -210,130 +234,209 @@ final class ArticleDraft {
         body.setSelection(start + edit.cursor());
     }
 
-    private void link(int start, int end, int edit) {
-        if (end - start > 240) { body.setError("Select up to 240 characters for a link"); return; }
-        LinearLayout page = reader.column();
-        page.setBackgroundColor(reader.paper);
-        page.setPadding(reader.dp(16), reader.dp(12), reader.dp(16), reader.dp(12));
-        EditText words = field(app, reader, "Link text", 240, 17, false);
+    private void link() {
+        if (!active()) return;
+        int start = start(), end = end(), edit = revision;
+        if (end - start > 240) { reader.notice("Select up to 240 characters for a link."); return; }
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), kit.dp(2), kit.dp(16), kit.dp(8));
+        EditText words = kit.box(reader.field("The seagull problem", 240)), url = kit.box(reader.field("https://", 2048));
+        words.setSingleLine(true);
         words.setText(body.getText().subSequence(start, end).toString());
-        EditText url = field(app, reader, "Website address", 2048, 17, false);
         url.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        page.addView(words);
-        page.addView(url);
-        ScrollView scroll = new ScrollView(app);
-        scroll.addView(page);
-        Panel link = reader.readerDialog().setTitle("Link").setView(scroll)
-            .setNegativeButton("Cancel", null).setPositiveButton("Add link", null).show();
-        tools = link;
+        labelled(box, "Words", words);
+        labelled(box, "Address", url);
+        Panel link = sheet("Add a link").setView(kit.scroll(box))
+            .setPositiveButton("Add link", null).setNegativeButton("Cancel", null).show();
+        sheet = link;
         link.getButton(Panel.POSITIVE).setOnClickListener(v -> {
             if (!active() || revision != edit || !link.isShowing()) return;
             String label = words.getText().toString(), address = DraftText.address(url.getText().toString());
-            if (!DraftText.validLabel(label)) { words.setError("Enter one line without square brackets"); return; }
-            if (address == null) { url.setError("Use a web address without credentials or parentheses"); return; }
+            if (!DraftText.validLabel(label)) { words.setError("Use one line without square brackets"); return; }
+            if (address == null) { url.setError("Check the address. It starts with https://"); return; }
             String source = "[" + label + "](" + address + ")";
             link.dismiss();
             replace(start, end, new DraftText.Edit(source, source.length()));
         });
+        (words.length() == 0 ? words : url).requestFocus();
+    }
+
+    private void labelled(LinearLayout box, String label, EditText field) {
+        TextView name = kit.text(label, 13, 700, kit.p.ink);
+        name.setPadding(0, kit.dp(10), 0, kit.dp(6));
+        field.setContentDescription(label);
+        box.addView(name);
+        box.addView(field);
+    }
+
+    // The three dots
+
+    private void menu() {
+        if (!active()) return;
+        saveChanges();
+        show(sheet("Article")
+            .item("eye", "Preview", this::preview)
+            .item("refresh", "Older versions", this::versions)
+            .item("hash", "Count", this::count)
+            .item("mail", "Email header and footer", this::email)
+            .item("copy", "Copy the text", this::copy)
+            .item("gear", "Post settings", "Set in Substack’s editor", null, false, () -> there("the address, cover, section and tags"))
+            .item("trash", "Delete draft", null, null, true, this::delete));
+    }
+
+    private void preview() {
+        if (active()) show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Preview").setView(reader.localPreview(snapshot())));
+    }
+
+    private void count() {
+        if (!active()) return;
+        String source = body.getText().toString(), label = DraftText.count(source);
+        int split = label.indexOf(" · ");
+        LinearLayout box = kit.column();
+        String[][] rows = {{"Words", label.substring(0, split).replaceAll("\\D", "")},
+            {"Characters", String.format("%,d", source.length())}, {"Reading time", label.substring(split + 3).replace(" read", "")}};
+        for (String[] row : rows) box.addView(kit.line((View) null, row[0], null, kit.mono(row[1], kit.p.ink), kit.p.ink, null));
+        show(sheet("Count").setView(box));
+    }
+
+    private void email() {
+        if (!active()) return;
+        Article before = snapshot();
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), kit.dp(4), kit.dp(16), kit.dp(20));
+        box.addView(kit.note("These only show in the email, not on the web."));
+        for (EditText field : new EditText[]{header, footer}) {
+            if (field.getParent() instanceof android.view.ViewGroup old) old.removeView(field);
+            field.setMinLines(3);
+            field.setGravity(Gravity.TOP | Gravity.START);
+            labelled(box, field == header ? "Header" : "Footer", field);
+        }
+        boolean[] kept = {false};
+        Panel[] shown = {null};
+        View done = kit.button("Save", null, Kit.Look.FILLED, true, () -> { kept[0] = true; shown[0].dismiss(); });
+        sheet = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Email header and footer")
+            .header(kit.header("Email header and footer", () -> shown[0].cancel(), done)).setView(kit.scroll(box))
+            .setOnDismissListener(() -> {
+                if (kept[0] || over) return;
+                header.setText(before.header());
+                footer.setText(before.footer());
+            }).create();
+        shown[0].show();
+    }
+
+    private void copy() {
+        Article article = snapshot();
+        StringBuilder text = new StringBuilder();
+        for (String part : new String[]{article.title(), article.subtitle(), article.body()})
+            if (!part.isBlank()) text.append(text.length() == 0 ? "" : "\n\n").append(part);
+        reader.menus.copy(text.toString(), "Article copied");
+    }
+
+    private void delete() {
+        if (!active()) return;
+        show(reader.readerDialog().setTitle("Delete this draft?").setMessage("This can’t be undone. Its older versions go too.").danger()
+            .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> {
+                if (!active()) return;
+                main.removeCallbacks(save);
+                int edit = ++revision;
+                worker.execute(() -> {
+                    boolean gone = erase(storage, index);
+                    main.post(() -> {
+                        if (!active() || edit != revision) return;
+                        if (!gone) { reader.notice("The draft couldn’t be deleted. Try again."); return; }
+                        dirty = false;
+                        page.dismiss();
+                        reader.notice("Draft deleted");
+                    });
+                });
+            }));
+    }
+
+    // Leaving and handing over
+
+    private void leave() {
+        if (!active()) return;
+        if (blank()) { page.dismiss(); return; }
+        show(sheet("Leave the article?").setMessage(dirty ? "The last words are still being saved." : "Everything is saved on this phone.")
+            .setPositiveButton("Leave and keep the draft", (d, which) -> page.dismiss())
+            .setNeutralButton("Delete the draft", (d, which) -> delete()).setNegativeButton("Keep writing", null));
     }
 
     private void beforePublishing() {
-        if (!active()) return;
-        tools = reader.readerDialog().setTitle("Finish on Substack")
-            .setMessage("This draft stays on your phone. Copy your text manually, then choose Create and the right publication.\n\n"
-                + "Review formatting, coauthors, cover, tags, comments and email text. Check the audience, delivery method and time zone. "
-                + "Send a test and confirm the recipient count before emailing. Keep your draft until you verify the published link.")
-            .setNegativeButton("Back to draft", null).setPositiveButton("Open Substack", (d, which) -> {
+        if (!active() || blank()) return;
+        saveChanges();
+        LinearLayout steps = kit.column();
+        String[][] lines = {{"copy", "Copy the text", "Title, subtitle and words"}, {"edit", "Paste it in Substack’s editor", "Choose Create, then Article"},
+            {"users", "Choose who gets it", "Check the audience and the time. An email can’t be called back."}};
+        for (int i = 0; i < lines.length; i++)
+            steps.addView(kit.line(lines[i][0], lines[i][1], lines[i][2], null, i == 0 ? this::copy : null));
+        show(sheet("Publish on Substack").setMessage("Substack sends the article. This draft stays here until you delete it.")
+            .setView(steps).setNegativeButton("Go back", null).setPositiveButton("Open Substack", (d, which) -> {
                 if (!active()) return;
-                saveChanges();
-                int edit = revision, session = lifetime;
+                int edit = revision;
                 // The single writer posts the save result before this continuation.
                 worker.execute(() -> main.post(() -> {
-                    if (!active() || lifetime != session || revision != edit || dirty) return;
-                    dialog.dismiss();
-                    app.verifiedVisit("/", "Choose Create, then an article. Paste manually and review publishing options.");
+                    if (!active() || revision != edit) return;
+                    if (dirty) { reader.notice("The draft isn’t saved yet. Try again."); return; }
+                    page.dismiss();
+                    app.verifiedVisit("/", "Choose Create, then Article. Paste your text, then check who gets it before you publish.");
                 }));
-            }).show();
+            }));
     }
 
-    private void keepVersion() {
-        Article copy = snapshot();
-        int edit = revision, session = lifetime;
-        String base = prefix + "version-";
-        worker.execute(() -> {
-            int next = (storage.getInt(base+"current",-1)+1)%5;
-            String key = base + next + "-";
-            boolean saved = write(key, copy).putInt(base+"current",next)
-                .putLong(key+"time",System.currentTimeMillis()).commit();
-            main.post(() -> {
-                if (active() && session == lifetime && edit == revision)
-                    status.setText(saved ? "Version kept · Last five on this phone" : "Couldn’t keep version");
-            });
-        });
+    // Older versions
+
+    private String version(int slot) { return prefix + "version-" + slot + "-"; }
+
+    /** Keeps the present text in the ring of five. Runs on the writer. */
+    private boolean keep(Article copy) {
+        int slot = (storage.getInt(prefix + "version-current", -1) + 1) % 5;
+        return write(version(slot), copy).putInt(prefix + "version-current", slot)
+            .putLong(version(slot) + "time", System.currentTimeMillis()).commit();
     }
 
     private void versions() {
         if (!active()) return;
-        String base = prefix + "version-";
-        int session = lifetime;
-        worker.execute(() -> main.post(() -> {
-            if (!active() || lifetime != session || preview != null || (tools != null && tools.isShowing())) return;
-            int current = storage.getInt(base+"current",-1);
-            if (current < 0) { status.setText("Use Keep version to save a checkpoint."); return; }
-            java.util.List<String> keys = new java.util.ArrayList<>();
-            java.util.List<String> labels = new java.util.ArrayList<>();
-            for (int i=0;i<5;i++) {
-                String key = base + ((current+5-i)%5) + "-";
-                if (!storage.contains(key+"time")) continue;
-                keys.add(key);
-                String stamp = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(storage.getLong(key+"time",0)));
-                labels.add(stamp + " · " + read(storage, key).heading());
-            }
-            tools = reader.readerDialog().setTitle("Local versions").setItems(labels.toArray(new String[0]),(d,i) -> {
-                if (!active() || lifetime != session) return;
-                Article copy = read(storage, keys.get(i));
-                int edit = revision;
-                tools = reader.readerDialog().setTitle("Replace draft and email text?")
-                    .setView(reader.localPreview(copy)).setNegativeButton("Cancel",null)
-                    .setPositiveButton("Restore",(dialog,which) -> {
-                        if (!active() || lifetime != session || edit != revision) return;
-                        load(copy);
-                        body.setSelection(body.length());
-                        saveChanges();
-                    }).show();
-            }).setNegativeButton("Back",null).show();
+        LinearLayout list = kit.column();
+        list.addView(kit.line("plus", "Keep this version", "The last five stay on this phone", null, () -> {
+            if (blank()) { reader.notice("Write something first."); return; }
+            Article copy = snapshot();
+            sheet.dismiss();
+            worker.execute(() -> {
+                boolean kept = keep(copy);
+                main.post(() -> { if (active()) reader.notice(kept ? "Version kept" : "The version couldn’t be kept. Try again."); });
+            });
         }));
+        int current = storage.getInt(prefix + "version-current", -1);
+        for (int i = 0; current >= 0 && i < 5; i++) {
+            String key = version((current + 5 - i) % 5);
+            if (!storage.contains(key + "time")) continue;
+            Article old = read(storage, key);
+            String time = Drafts.when(storage.getLong(key + "time", 0));
+            list.addView(kit.line((View) null, Character.toUpperCase(time.charAt(0)) + time.substring(1), DraftText.count(old.body()),
+                kit.button("Bring back", null, Kit.Look.OUTLINED, true, () -> restore(old)), kit.p.ink,
+                () -> show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older version").setView(reader.localPreview(old)))));
+        }
+        show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older versions").setView(kit.scroll(list)));
     }
 
-    static EditText draftField(MainActivity app, String hint, int max) {
-        EditText input = new EditText(app);
-        input.setHint(hint);
-        input.setSaveEnabled(false);
-        input.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
-        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        InputFilter limit = new InputFilter.LengthFilter(max);
-        input.setFilters(new InputFilter[]{(source, start, end, dest, left, right) -> {
-            CharSequence allowed = limit.filter(source, start, end, dest, left, right);
-            if (allowed != null && allowed.length() < end - start) {
-                android.widget.Toast.makeText(app, hint + " has a " + max + " character limit. Some text was omitted.",
-                    android.widget.Toast.LENGTH_LONG).show();
-            }
-            return allowed;
-        }});
-        return input;
-    }
-
-    void show() {
-        if (!live.getAsBoolean() || dialog.isShowing()) return;
-        dialog.show();
-        updateCount();
-        dialog.getButton(Panel.POSITIVE).setOnClickListener(v -> beforePublishing());
-        dialog.getButton(Panel.NEUTRAL).setOnClickListener(v -> {
-            if (!active()) return;
-            body.requestFocus();
-            body.selectAll();
-            status.setText("Copy manually if you want to paste this text into the website editor.");
-        });
+    private void restore(Article old) {
+        Panel list = sheet;
+        Article now = snapshot();
+        int edit = revision;
+        reader.readerDialog().setTitle("Bring this one back?").setMessage("The version you have now stays in the list.")
+            .setNegativeButton("Cancel", null).setPositiveButton("Bring back", (d, which) -> worker.execute(() -> {
+                boolean kept = now.empty() || keep(now);
+                main.post(() -> {
+                    if (!active() || edit != revision) return;
+                    if (!kept) { reader.notice("Nothing changed. The present version couldn’t be kept."); return; }
+                    list.dismiss();
+                    load(old);
+                    body.setSelection(body.length());
+                    saveChanges();
+                    reader.notice("Older version is back");
+                });
+            })).show();
     }
 
     private void saveChanges() {
@@ -343,7 +446,6 @@ final class ArticleDraft {
         SharedPreferences.Editor pending = write(prefix, snapshot())
             .putLong(prefix + "modified", System.currentTimeMillis()).putInt(prefix + "cursor", body.getSelectionStart());
         dirty = false;
-        if (live.getAsBoolean()) status.setText("Saving on this device…");
         worker.execute(() -> {
             boolean saved = pending.commit();
             main.post(() -> {
@@ -353,24 +455,37 @@ final class ArticleDraft {
                     return;
                 }
                 dirty = !saved;
-                status.setText(saved ? "Local copy · " + body.length() + " / 60000 · Not sent"
-                    : "Could not save. Keep the editor open and copy your text.");
-                if (!saved && !dialog.isShowing()) android.widget.Toast.makeText(body.getContext(),
-                    "Draft save failed. Reopen the local editor.", android.widget.Toast.LENGTH_LONG).show();
+                say(saved ? "Saved on this phone" : "Not saved");
+                if (!saved) reader.notice(editing() ? "The phone couldn’t save the draft. Keep this open." : "The article wasn’t saved.",
+                    editing() ? "Retry" : "Reopen", editing() ? this::saveChanges : app::reopenArticle);
             });
         });
     }
 
+    /** Words that never reached the phone's storage, for a new editor on the same draft. */
+    Article unsaved() { return dirty ? snapshot() : null; }
+
+    void recover(Article words) {
+        load(words);
+        dirty = true;
+        saveChanges();
+    }
+
     boolean needsRecovery() { return dirty; }
 
-    boolean editing() { return dialog.isShowing(); }
+    boolean finished() { return over; }
+
+    boolean editing() { return page.isShowing(); }
+
+    void show() {
+        if (!live.getAsBoolean() || over || page.isShowing()) return;
+        page.show();
+        if (blank()) title.requestFocus();
+    }
 
     void close() {
-        if (tools != null) tools.dismiss();
-        main.removeCallbacks(recount);
-        if (preview != null) preview.dismiss();
         main.removeCallbacks(save);
         saveChanges();
-        dialog.dismiss();
+        page.dismiss();
     }
 }

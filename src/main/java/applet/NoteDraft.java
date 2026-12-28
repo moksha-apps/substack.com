@@ -1,18 +1,22 @@
 package applet;
 
 import android.content.SharedPreferences;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.EditText;
-import android.widget.Toast;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import computer.nirvana.moksha.client.Codec;
 import computer.nirvana.moksha.javasdk.Session;
 import computer.nirvana.moksha.runtime.Submission;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 /** One private working copy per account. A handoff never presses Post. */
@@ -39,7 +43,7 @@ final class NoteDraft {
         this.main = main;
         this.worker = worker;
         this.live = live;
-        this.prefs = app.getSharedPreferences("note-" + scope, MainActivity.MODE_PRIVATE);
+        prefs = storage(app, scope);
     }
 
     void close() {
@@ -52,21 +56,74 @@ final class NoteDraft {
     private boolean active() { return !closed && live.getAsBoolean(); }
 
     private void notice(String message) {
-        if (active()) Toast.makeText(app, message, Toast.LENGTH_LONG).show();
+        if (active()) reader.notice(message);
+    }
+
+    static SharedPreferences storage(MainActivity app, String scope) {
+        return app.getSharedPreferences("note-" + scope, MainActivity.MODE_PRIVATE);
+    }
+
+    // Notes put aside. The working copy stays under "body"; the others wait in "kept".
+
+    record Kept(String text, long time) {}
+
+    static List<Kept> kept(SharedPreferences prefs) {
+        List<Kept> notes = new ArrayList<>();
+        String body = prefs.getString("body", "");
+        if (!body.isBlank() && !prefs.getBoolean("transferred", false)) notes.add(new Kept(body, prefs.getLong("edited", 0)));
+        notes.addAll(aside(prefs));
+        return notes;
+    }
+
+    private static List<Kept> aside(SharedPreferences prefs) {
+        List<Kept> notes = new ArrayList<>();
+        try {
+            JSONArray rows = new JSONArray(prefs.getString("kept", "[]"));
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                notes.add(new Kept(row.getString("text"), row.getLong("time")));
+            }
+        } catch (JSONException broken) { return notes; }
+        return notes;
+    }
+
+    private static String pack(List<Kept> notes) {
+        JSONArray rows = new JSONArray();
+        try {
+            for (Kept note : notes) rows.put(new JSONObject().put("text", note.text()).put("time", note.time()));
+        } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+        return rows.toString();
+    }
+
+    /** Makes one note the working copy and puts the present one aside. */
+    static boolean resume(SharedPreferences prefs, Kept note) {
+        String body = prefs.getString("body", "");
+        boolean sent = prefs.getBoolean("transferred", false);
+        if (body.equals(note.text()) && !sent) return true;
+        if (prefs.contains("pending")) return false;
+        List<Kept> notes = aside(prefs);
+        if (!notes.remove(note)) return false;
+        if (!body.isBlank() && !sent) notes.add(0, new Kept(body, prefs.getLong("edited", 0)));
+        return prefs.edit().putString("body", note.text()).putLong("edited", note.time())
+            .putString("kept", pack(notes)).remove("transferred").commit();
+    }
+
+    static boolean drop(SharedPreferences prefs, Kept note) {
+        List<Kept> notes = aside(prefs);
+        if (notes.remove(note)) return prefs.edit().putString("kept", pack(notes)).commit();
+        if (!prefs.getString("body", "").equals(note.text()) || prefs.contains("pending")) return false;
+        return prefs.edit().remove("body").remove("edited").remove("transferred").commit();
     }
 
     private void pendingCopy() {
-        android.widget.TextView copy = new android.widget.TextView(app);
-        copy.setText(prefs.getString("body", ""));
+        TextView copy = reader.kit.body(prefs.getString("body", ""));
         copy.setTextIsSelectable(true);
         copy.setSaveEnabled(false);
-        int inset = Math.round(20 * app.getResources().getDisplayMetrics().density);
-        copy.setPadding(inset, inset, inset, inset);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(app);
-        scroll.addView(copy);
-        dialog = reader.readerDialog().setTitle("Transfer pending")
-            .setMessage("You can select your local text. Check Substack Drafts before trying again.")
-            .setView(scroll).setNegativeButton("Close", null).create();
+        copy.setPadding(reader.dp(20), 0, reader.dp(20), reader.dp(12));
+        dialog = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Your note may be in Substack’s editor")
+            .setMessage("Check your drafts on Substack before you send it again. The words are safe here.")
+            .setView(reader.kit.scroll(copy)).setPositiveButton("Open Substack", (d, which) -> app.site(null))
+            .setNegativeButton("Close", null).create();
         dialog.show();
     }
 
@@ -105,14 +162,14 @@ final class NoteDraft {
     private void acknowledge(Submission action, String status) {
         if (!active()) return;
         String detail = switch (status) {
-            case "confirmed" -> "The text reached the website editor.";
-            case "cancelled" -> "The transfer was cancelled. Your local copy is still here.";
-            default -> "Check Substack Drafts before transferring again. Your local copy is still here.";
+            case "confirmed" -> "The words reached Substack’s editor.";
+            case "cancelled" -> "It was cancelled. The words are safe here.";
+            default -> "Check your drafts on Substack before you send it again. The words are safe here.";
         };
         if (status.equals("confirmed")) prefs.edit().putBoolean("transferred", true).apply();
-        dialog = reader.readerDialog().setTitle("Previous Note transfer")
-            .setMessage(detail + " The applet did not press Post.")
-            .setPositiveButton("Acknowledge", (d, which) -> review(action, false))
+        dialog = reader.readerDialog().setTitle("Your last note")
+            .setMessage(detail + " Nothing was posted from here.")
+            .setPositiveButton("Got it", (d, which) -> review(action, false))
             .setNegativeButton("Open Substack", (d, which) -> app.site(null)).show();
     }
 
@@ -127,145 +184,252 @@ final class NoteDraft {
                     busy = false;
                     if (error == null) clearKey();
                     else if (!showEditor) { pendingCopy(); return; }
-                    else notice("Couldn’t finish checking the transfer.");
+                    else notice("Substack’s answer couldn’t be checked.");
                     if (showEditor) app.site(null);
                     else if (error == null) app.reload();
                 }, main);
             }, main);
     }
 
-    private Panel editor;
-    boolean editing() { return editor != null && editor.isShowing(); }
+    private Editor editor;
+    boolean editing() { return editor != null && editor.page.isShowing(); }
 
-    void edit() {
-        if (!active() || busy || (dialog != null && dialog.isShowing())) return;
+    /** Opens the note, with a quote or a link added at its end when one is given. */
+    void edit(String add) {
+        if (!active() || busy || editing() || (dialog != null && dialog.isShowing())) return;
         if (prefs.contains("pending")) { recover(); return; }
-        boolean transferred = prefs.getBoolean("transferred", false);
-        EditText input = ArticleDraft.draftField(app, "What’s on your mind?", 3000);
-        input.setGravity(Gravity.TOP | Gravity.START);
-        input.setMinLines(5);
-        input.setMaxLines(12);
-        input.setText(prefs.getString("body", ""));
-        input.setSelection(input.length());
-        // Submit only the latest edit after a typing burst. A proof change flushes
-        // the original owner's editor before dismissal, even when it is no longer live.
-        class Save implements Runnable {
-            boolean dirty, saving, closeWhenSaved;
-            public void run() {
-                input.removeCallbacks(this);
-                if (!dirty) return;
-                dirty = false;
-                saving = true;
-                int ticket = revision;
-                String body = input.getText().toString();
-                CompletableFuture.supplyAsync(() -> prefs.edit().putString("body", body)
-                    .remove("transferred").commit(), worker).whenCompleteAsync((saved, error) -> {
-                    if (ticket != revision) return;
-                    boolean ok = error == null && Boolean.TRUE.equals(saved);
-                    if (!active() || !editing()) {
-                        if (!ok) failed.run();
-                        return;
-                    }
-                    saving = false;
-                    dirty = !ok;
-                    dialog.setMessage(ok ? "Saved on this device. Review copies the text to Substack."
-                        : "Couldn’t save. Copy your text or try closing again to retry.");
-                    dialog.getButton(Panel.POSITIVE).setEnabled(ok);
-                    dialog.getButton(Panel.NEGATIVE).setEnabled(true);
-                    // Keep a failed draft open, but allow an explicit exit after copying.
-                    dialog.setCancelable(ok);
-                    if (!ok) {
-                        android.widget.TextView leave = dialog.getButton(Panel.NEUTRAL);
-                        leave.setText("Leave unsaved");
-                        leave.setVisibility(android.view.View.VISIBLE);
-                        leave.setOnClickListener(v -> {
-                            if (!active() || !dirty || saving) return;
-                            reader.readerDialog().setMessage("Leave without saving the latest changes?")
-                                .setNegativeButton("Keep editing", null)
-                                .setPositiveButton("Leave", (d, which) -> {
-                                    if (active() && editing() && ticket == revision && dirty && !saving) {
-                                        dirty = false;
-                                        dialog.dismiss();
-                                    }
-                                }).show();
-                        });
-                    }
-                    if (ok) dialog.getButton(Panel.NEUTRAL).setVisibility(android.view.View.GONE);
-                    if (ok && closeWhenSaved) dialog.dismiss();
-                    closeWhenSaved = false;
-                }, main);
-            }
+        editor = new Editor();
+        dialog = editor.page;
+        flush = editor;
+        if (add != null) {
+            String body = editor.input.getText().toString();
+            boolean fresh = body.isBlank() || editor.sent;
+            editor.input.setText(fresh ? "\n\n" + add : body + "\n\n" + add);
+            editor.input.setSelection(fresh ? 0 : editor.input.length());
         }
-        revision = 0;
-        Save save = new Save();
-        flush = save;
-        input.addTextChangedListener(new TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
-            public void onTextChanged(CharSequence s, int start, int before, int count) { }
-            public void afterTextChanged(Editable value) {
+        dialog.show();
+        editor.input.requestFocus();
+    }
+
+    /** Every pause in typing is written to the phone. A proof change flushes the first owner's words. */
+    private final class Editor implements Runnable {
+        final Kit kit = reader.kit;
+        final EditText input = reader.field("What’s on your mind?", 3000);
+        final TextView status = kit.note("");
+        final TextView next = kit.button("Next", null, Kit.Look.FILLED, true, this::send);
+        final LinearLayout warning;
+        final Panel page;
+        boolean dirty, saving, sent = prefs.getBoolean("transferred", false);
+
+        Editor() {
+            revision = 0;
+            input.setGravity(Gravity.TOP | Gravity.START);
+            input.setTextSize(17);
+            input.setLineSpacing(0, 1.3f);
+            input.setMinLines(5);
+            input.setPadding(0, kit.dp(3), 0, kit.dp(24));
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+            input.setText(prefs.getString("body", ""));
+            input.setSelection(input.length());
+
+            LinearLayout words = kit.column();
+            words.addView(kit.text(reader.myName(), 14.5f, 700, kit.p.ink));
+            words.addView(input);
+            LinearLayout sheet = kit.row();
+            sheet.setGravity(Gravity.TOP);
+            sheet.setPadding(kit.dp(16), kit.dp(14), kit.dp(16), 0);
+            sheet.addView(reader.cards.face(reader.myFace(), reader.myName(), 38, true));
+            LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
+            wide.setMarginStart(kit.dp(12));
+            sheet.addView(words, wide);
+
+            warning = kit.banner("info", "These words are already in Substack’s editor. Check your drafts there before you send them again.",
+                "Start new", () -> reader.readerDialog().setTitle("Start a new note?").setMessage("This copy goes. Drafts on Substack don’t change.")
+                    .setNegativeButton("Keep editing", null).setPositiveButton("Start new", (d, which) -> { if (active()) input.setText(""); }).show());
+            warning.setVisibility(sent ? View.VISIBLE : View.GONE);
+
+            LinearLayout body = kit.column();
+            body.addView(warning);
+            android.widget.ScrollView scroll = kit.scroll(sheet);
+            scroll.setOnClickListener(v -> input.requestFocus());
+            body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+            status.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(8));
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            body.addView(status);
+            body.addView(kit.tools(
+                tool("image", "Add a photo or video", () -> there("a photo or video")),
+                tool("poll", "Add a poll", () -> there("a poll")),
+                tool("smile", "Add an emoji", () -> Emoji.pick(reader, face -> insert(face))),
+                tool("link", "Add a link", this::link),
+                tool("clock", "Schedule", () -> there("a time to post")),
+                tool("dots", "More", this::more)));
+
+            page = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("New note").header(head()).setView(body)
+                .setBack(() -> { leave(); return true; })
+                .setOnDismissListener(() -> { if (flush == this) flush = null; if (dirty) run(); }).create();
+            input.addTextChangedListener(new Drafts.Typed(value -> {
                 if (!active()) return;
                 revision++;
-                save.dirty = true;
-                dialog.getButton(Panel.NEUTRAL).setVisibility(android.view.View.GONE);
-                save.closeWhenSaved = false;
-                input.removeCallbacks(save);
-                input.postDelayed(save, 400);
-                dialog.setCancelable(false);
-                dialog.setMessage("Saving on this device…");
-                dialog.getButton(Panel.POSITIVE).setEnabled(false);
-                dialog.getButton(Panel.NEGATIVE).setEnabled(true);
-            }
-        });
-        dialog = reader.readerDialog().setTitle("Note")
-            .setMessage(transferred ? "Already copied to Substack. Check your profile and Drafts before posting again. Edit to transfer a new version."
-                : "Saved on this device. Review copies the text to Substack. Only Post publishes it.")
-            .setNeutralButton(transferred ? "Start new Note" : null, null)
-            .setView(input).setNegativeButton("Close", null)
-            .setPositiveButton("Review on Substack", null).create();
-        editor = dialog;
-        dialog.show();
-        dialog.setOnDismissListener(() -> { if (flush == save) flush = null; });
-        dialog.getButton(Panel.NEGATIVE).setOnClickListener(v -> {
-            if (!active()) return;
-            if (!save.dirty && !save.saving) {
-                dialog.dismiss();
-            } else {
-                save.closeWhenSaved = true;
-                dialog.getButton(Panel.NEGATIVE).setEnabled(false);
-                save.run();
-            }
-        });
-        if (transferred) {
-            dialog.getButton(Panel.POSITIVE).setEnabled(false);
-            dialog.getButton(Panel.NEUTRAL).setOnClickListener(v -> {
-                if (!active()) return;
-                reader.readerDialog().setMessage("Replace the local copy with a blank Note? Substack drafts stay unchanged.")
-                    .setNegativeButton("Keep editing", null)
-                    .setPositiveButton("Start new Note", (d, which) -> { if (active()) input.setText(""); }).show();
-            });
+                dirty = true;
+                if (sent) { sent = false; Motion.expand(warning, false); }
+                input.removeCallbacks(this);
+                input.postDelayed(this, 400);
+                draw(null);
+            }));
+            draw(null);
         }
-        dialog.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+
+        private View head() {
+            LinearLayout bar = kit.row();
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.setMinimumHeight(kit.dp(56));
+            bar.setPadding(kit.dp(5), kit.dp(4), kit.dp(12), kit.dp(4));
+            bar.setBackground(kit.ruled(kit.p.paper));
+            bar.addView(kit.icon("x", "Close", kit.p.ink, this::leave));
+            bar.addView(new View(app), new LinearLayout.LayoutParams(0, 1, 1));
+            bar.addView(kit.button("Drafts", null, Kit.Look.QUIET, true, () -> { if (settle()) { page.dismiss(); app.showDrafts(0); } }));
+            LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-2, -2);
+            gap.setMarginStart(kit.dp(6));
+            bar.addView(next, gap);
+            return bar;
+        }
+
+        private View tool(String icon, String label, Runnable action) { return kit.icon(icon, label, kit.p.accent, action); }
+
+        private void draw(String words) {
+            int length = input.length();
+            boolean blank = input.getText().toString().isBlank();
+            Kit.enable(next, !blank && !sent);
+            status.setText(words != null ? words : length > 2700 ? length + " of 3,000" : blank ? "" : dirty || saving ? "Saving…" : "Saved on this phone");
+        }
+
+        @Override public void run() {
+            input.removeCallbacks(this);
+            if (!dirty) return;
+            dirty = false;
+            saving = true;
+            int ticket = revision;
             String body = input.getText().toString();
-            if (body.trim().isEmpty()) { input.setError("Enter a Note first"); return; }
-            if (!active() || busy) return;
-            dialog.dismiss();
-            notice("Opening the Substack editor…");
+            CompletableFuture.supplyAsync(() -> prefs.edit().putString("body", body).putLong("edited", System.currentTimeMillis())
+                .remove("transferred").commit(), worker).whenCompleteAsync((saved, error) -> {
+                if (ticket != revision) return;
+                boolean ok = error == null && Boolean.TRUE.equals(saved);
+                saving = false;
+                if (!active() || !page.isShowing()) {
+                    if (!ok) failed.run();
+                    return;
+                }
+                dirty = !ok;
+                draw(ok ? null : "Not saved. Copy your words, then try again.");
+            }, main);
+        }
+
+        /** Starts the last write before another page opens. */
+        private boolean settle() {
+            if (!active()) return false;
+            run();
+            return true;
+        }
+
+        private void leave() {
+            if (!active() || !page.isShowing()) return;
+            if (input.getText().toString().isBlank()) { run(); page.dismiss(); return; }
+            if (sent) { page.dismiss(); return; }
+            reader.readerDialog().setTitle("Leave the note?").setMessage("It can wait in Drafts on this phone.")
+                .setNegativeButton("Delete", (d, which) -> close(false))
+                .setPositiveButton("Save draft", (d, which) -> close(true)).show();
+        }
+
+        /** Puts the note aside or drops it. The editor stays open when the phone can't write. */
+        private void close(boolean keep) {
+            if (!active() || !page.isShowing()) return;
+            input.removeCallbacks(this);
+            String body = input.getText().toString();
+            int ticket = ++revision;
+            CompletableFuture.supplyAsync(() -> {
+                SharedPreferences.Editor write = prefs.edit().remove("body").remove("edited").remove("transferred");
+                if (keep) {
+                    List<Kept> notes = aside(prefs);
+                    notes.add(0, new Kept(body, System.currentTimeMillis()));
+                    write.putString("kept", pack(notes));
+                }
+                return write.commit();
+            }, worker).whenCompleteAsync((saved, error) -> {
+                if (!active() || ticket != revision) return;
+                if (error != null || !saved) {
+                    dirty = true;
+                    draw("Not saved. Copy your words, then try again.");
+                    return;
+                }
+                dirty = saving = false;
+                page.dismiss();
+                if (keep) reader.notice("Saved to drafts", "Open", () -> app.showDrafts(0));
+                else notice("Note deleted");
+            }, main);
+        }
+
+        private void insert(String words) {
+            int start = Math.max(0, Math.min(input.getSelectionStart(), input.getSelectionEnd()));
+            int end = Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd()));
+            input.getText().replace(start, end, words);
+        }
+
+        private void link() {
+            EditText address = kit.box(reader.field("https://", 2048));
+            address.setSingleLine(true);
+            address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+            LinearLayout box = kit.column();
+            box.setPadding(kit.dp(16), kit.dp(4), kit.dp(16), kit.dp(8));
+            box.addView(address);
+            Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Add a link").setView(box)
+                .setPositiveButton("Add link", null).setNegativeButton("Cancel", null).show();
+            sheet.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+                String url = DraftText.address(address.getText().toString());
+                if (url == null) { address.setError("Check the address. It starts with https://"); return; }
+                sheet.dismiss();
+                if (active()) insert((input.length() == 0 ? "" : "\n") + url);
+            });
+            address.requestFocus();
+        }
+
+        /** Photos, polls and times belong to Substack's own editor. */
+        private void there(String what) {
+            reader.readerDialog().setTitle("Substack adds " + what)
+                .setMessage("Write your words here first. Next puts them in Substack’s editor, where you add " + what + " and post.")
+                .setPositiveButton("Next", (d, which) -> send()).setNegativeButton("Keep writing", null).show();
+        }
+
+        private void more() {
+            reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("This note")
+                .item("chat", "Who can reply", "Chosen in Substack’s editor", null, false, () -> there("who can reply"))
+                .item("draft", "Save to drafts", null, null, false, () -> { if (!input.getText().toString().isBlank()) close(true); })
+                .item("copy", "Copy the words", null, null, false, () -> reader.menus.copy(input.getText().toString(), "Words copied"))
+                .show();
+        }
+
+        private void send() {
+            String body = input.getText().toString();
+            if (body.isBlank()) { reader.notice("Write something first."); return; }
+            if (!active() || busy || sent) return;
+            run();
+            page.dismiss();
+            notice("Opening Substack’s editor…");
             prepare(body);
-        });
+        }
     }
 
     private void prepare(String body) {
         busy = true;
         session.actionRevision("main", "prepareNote", "note-editor").whenCompleteAsync((revision, failure) -> {
             if (!active()) return;
-            if (failure != null) { busy = false; notice("Couldn’t open the editor. Local draft retained."); return; }
+            if (failure != null) { busy = false; notice("Substack’s editor didn’t open. The words are safe here."); return; }
             String id = UUID.randomUUID().toString(), attempt = UUID.randomUUID().toString();
             Submission action = new Submission("main", "prepareNote", "note-editor", id, attempt, revision);
             CompletableFuture.supplyAsync(() -> prefs.edit().putString("pending", id + "," + attempt + "," + revision)
                 .putBoolean("reviewed", false).putString("body", body).commit(), worker)
                 .whenCompleteAsync((ok, error) -> {
                     if (!active()) return;
-                    if (error != null || !ok) { busy = false; notice("Couldn’t save the draft. Nothing transferred."); return; }
+                    if (error != null || !ok) { busy = false; notice("The note couldn’t be saved, so nothing was sent."); return; }
                     session.accountScope("main").whenCompleteAsync((owner, missing) -> {
                         if (!active()) return;
                         if (missing != null || !owner.filter(scope::equals).isPresent()) {
@@ -289,17 +453,17 @@ final class NoteDraft {
         }).getOutcome().whenCompleteAsync((receipt, error) -> {
             if (!active()) return;
             busy = false;
-            if (error != null || receipt == null) { notice("Transfer not confirmed. Check Substack Drafts."); recover(); }
+            if (error != null || receipt == null) { notice("Substack didn’t confirm it. Check your drafts there."); recover(); }
             else if ("confirmed".equals(receipt.getStatus())) {
                 prefs.edit().putBoolean("transferred", true).apply();
                 review(action, true);
             }
             else if ("cancelled".equals(receipt.getStatus())) {
-                notice("Transfer cancelled. Your local copy is still here.");
+                notice("Cancelled. The words are safe here.");
                 recover();
             }
             else if (!"dispatched".equals(receipt.getStatus())) acknowledge(action, receipt.getStatus());
-            else notice("Transfer pending. Check Substack Drafts.");
+            else notice("Still waiting for Substack. Check your drafts there.");
         }, main);
     }
 }

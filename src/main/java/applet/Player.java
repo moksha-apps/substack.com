@@ -1,0 +1,331 @@
+package applet;
+
+import android.content.res.ColorStateList;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.LinearLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import org.json.JSONObject;
+
+/**
+ * Controls for the one player on the open page. Open, it sits under Substack's own player, which needs the
+ * first tap. Compact, the page is covered and a small bar stays above the tabs; tapping it opens the full player.
+ */
+final class Player extends LinearLayout {
+    private static final String[] SPEEDS = {"0.75", "1", "1.25", "1.5", "1.75", "2"};
+    private static final int[] MINUTES = {0, 10, 20, 30, 60};
+
+    private final Reader reader;
+    private final MainActivity app;
+    private final Kit kit;
+    private final Palette p;
+    private final JSONObject story;
+    private Panel full;
+    private Controls strip, page;
+    private TextView label, detail;
+    private ImageButton toggle;
+    private android.widget.ProgressBar line;
+    private JSONObject state = new JSONObject();
+    private int sleep;
+    boolean compact, changingSize, started, settled;
+
+    Player(Reader reader) {
+        super(reader.app);
+        this.reader = reader;
+        app = reader.app;
+        kit = reader.kit;
+        p = kit.p;
+        story = reader.original();
+        setOrientation(VERTICAL);
+        setBackgroundColor(p.night);
+        strip = new Controls(false);
+        addView(strip, -1, -2);
+        ViewCompat.setOnApplyWindowInsetsListener(this, (v, insets) -> {
+            if (compact) return insets; // The reader already pads for system bars.
+            var edges = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            v.setPadding(edges.left, 0, edges.right, edges.bottom);
+            return insets;
+        });
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ViewCompat.requestApplyInsets(this);
+    }
+
+    void refreshMetrics() { ViewCompat.requestApplyInsets(this); }
+
+    String headline() {
+        String title = story.optString("headline");
+        if (title.isEmpty()) title = reader.headline();
+        return title.isEmpty() ? story.optString("text", "Now playing") : title;
+    }
+
+    /** Moves between the strip under Substack's player and the small bar. The caller has moved the page. */
+    void resize(boolean collapse) {
+        compact = collapse;
+        removeAllViews();
+        strip = null;
+        label = detail = null;
+        toggle = null;
+        line = null;
+        if (compact) {
+            setPadding(0, 0, 0, 0);
+            small();
+            reader.screen.addView(this, reader.screen.indexOfChild(reader.dock), new LayoutParams(-1, -2));
+            Motion.fadeIn(this);
+        } else {
+            if (full != null) full.dismiss();
+            strip = new Controls(false);
+            addView(strip, -1, -2);
+        }
+        update(state);
+    }
+
+    private void small() {
+        line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+        line.setMax(1000);
+        line.setProgressTintList(ColorStateList.valueOf(p.peach));
+        line.setProgressBackgroundTintList(ColorStateList.valueOf(Palette.fade(p.onNight, .18f)));
+        line.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        addView(line, -1, kit.dp(2));
+        LinearLayout bar = kit.row();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(kit.dp(12), kit.dp(7), kit.dp(4), kit.dp(7));
+        String cover = story.optString("cover", story.optString("src"));
+        if (!cover.isEmpty()) {
+            View art = reader.cards.picture(cover, "", 3, kit.dp(42));
+            bar.addView(art, kit.dp(42), kit.dp(42));
+        }
+        LinearLayout words = kit.column();
+        words.setPadding(kit.dp(11), 0, kit.dp(6), 0);
+        label = Kit.clamp(kit.text(headline(), 14, 700, p.onNight), 1);
+        detail = Kit.clamp(kit.text("", 12.5f, 400, p.nightMuted), 1);
+        words.addView(label);
+        words.addView(detail);
+        kit.tap(words, this::open);
+        words.setContentDescription("Open player, " + headline());
+        Kit.role(words, android.widget.Button.class);
+        bar.addView(words, new LayoutParams(0, -2, 1));
+        bar.addView(kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.mediaCommand("rewind")));
+        toggle = kit.icon("pause", "Pause", p.onNight, this::toggle);
+        bar.addView(toggle);
+        bar.addView(kit.icon("x", "Stop playing", p.nightMuted, app::stopMedia));
+        addView(bar, -1, -2);
+    }
+
+    private void toggle() { app.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
+
+    /** The full player, over the covered page. */
+    private void open() {
+        if (full != null && full.isShowing()) return;
+        LinearLayout box = kit.column();
+        box.setBackgroundColor(p.night);
+        box.setPadding(kit.dp(24), kit.dp(8), kit.dp(24), kit.dp(20));
+        LinearLayout head = kit.row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(kit.icon("cd", "Close player", p.onNight, () -> full.dismiss()));
+        TextView show = Kit.clamp(kit.text(story.optString("pub", story.optString("author")), 14, 500, p.nightMuted), 1);
+        show.setGravity(Gravity.CENTER);
+        head.addView(show, new LayoutParams(0, -2, 1));
+        head.addView(kit.icon("dots", "More for this episode", p.onNight, reader::storyMenu));
+        box.addView(head, -1, -2);
+        String cover = story.optString("cover", story.optString("src"));
+        FrameLayout art = new FrameLayout(app);
+        int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
+        if (!cover.isEmpty()) art.addView(reader.cards.picture(cover, "", 3, side), new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+        box.addView(art, new LayoutParams(-1, 0, 1));
+        TextView title = Kit.clamp(kit.text(headline(), 21, 700, p.onNight), 3);
+        title.setPadding(0, kit.dp(14), 0, kit.dp(10));
+        box.addView(title);
+        page = new Controls(true);
+        box.addView(page, -1, -2);
+        full = reader.readerDialog().kind(Panel.Kind.PAGE).setView(box).create();
+        full.setOnDismissListener(() -> page = null);
+        full.show();
+        update(state);
+    }
+
+    void close() { if (full != null) full.dismiss(); }
+
+    void update(JSONObject next) {
+        state = next;
+        boolean paused = next.optBoolean("paused", true), bound = !next.optString("key").isEmpty();
+        if (!paused) started = true;
+        if (strip != null) strip.update(next);
+        if (page != null) page.update(next);
+        if (toggle == null) return;
+        int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
+        line.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
+        String at = paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+            : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
+        if (!at.contentEquals(detail.getText())) detail.setText(at);
+        face(toggle, paused, p.onNight, 21);
+        Kit.enable(toggle, bound);
+    }
+
+    private void face(ImageButton button, boolean paused, int color, int size) {
+        String name = paused ? "play" : "pause";
+        if (name.equals(button.getTag())) return;
+        button.setTag(name);
+        button.setImageDrawable(new Glyph(name, color, kit.dp(size)));
+        button.setContentDescription(paused ? "Play" : "Pause");
+    }
+
+    private void speeds() {
+        int now = 1;
+        for (int i = 0; i < SPEEDS.length; i++) if (Double.parseDouble(SPEEDS[i]) == state.optDouble("rate", 1)) now = i;
+        String[] names = new String[SPEEDS.length];
+        for (int i = 0; i < names.length; i++) names[i] = SPEEDS[i] + "×";
+        reader.readerDialog().setTitle("Speed").options(names, now, (d, i) -> { d.dismiss(); app.speed(Double.parseDouble(SPEEDS[i])); }).show();
+    }
+
+    private void timers() {
+        reader.readerDialog().setTitle("Stop playing after").options(
+            new String[]{"Off", "10 minutes", "20 minutes", "30 minutes", "An hour"}, sleep, (d, i) -> {
+                d.dismiss();
+                sleep = i;
+                app.sleepTimer(MINUTES[i]);
+                update(state);
+            }).show();
+    }
+
+    /** Seek bar, transport and options. Large in the full player. */
+    private final class Controls extends LinearLayout implements SeekBar.OnSeekBarChangeListener {
+        private final boolean large;
+        private final Seek seek = new Seek();
+        private final TextView from = time(), to = time(), hint, words, rate, timer, captions;
+        private final ImageButton back, play, forward;
+        private String key = "", dragging;
+
+        Controls(boolean large) {
+            super(app);
+            this.large = large;
+            setOrientation(VERTICAL);
+            if (!large) setPadding(kit.dp(14), kit.dp(10), kit.dp(14), kit.dp(8));
+            hint = kit.text("Tap Play on Substack's player to start.", 14, 500, p.onNight);
+            hint.setPadding(kit.dp(6), 0, kit.dp(6), kit.dp(6));
+            words = kit.text("", 16, 500, p.onNight);
+            words.setGravity(Gravity.CENTER);
+            words.setMaxLines(3);
+            words.setPadding(0, 0, 0, kit.dp(8));
+            seek.setProgressTintList(ColorStateList.valueOf(p.peach));
+            seek.setProgressBackgroundTintList(ColorStateList.valueOf(Palette.fade(p.onNight, .3f)));
+            GradientDrawable thumb = new GradientDrawable();
+            thumb.setColor(p.peach);
+            thumb.setCornerRadius(kit.dp(3));
+            thumb.setSize(kit.dp(14), kit.dp(14));
+            seek.setThumb(thumb);
+            seek.setContentDescription("Position");
+            seek.setMinimumHeight(kit.dp(48));
+            seek.setOnSeekBarChangeListener(this);
+            LinearLayout clock = kit.row();
+            clock.addView(from, new LayoutParams(0, -2, 1));
+            to.setGravity(Gravity.END);
+            clock.addView(to, new LayoutParams(0, -2, 1));
+            back = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.mediaCommand("rewind"));
+            play = kit.icon("play", "Play", p.night, Player.this::toggle);
+            play.setBackground(kit.touch(kit.shape(p.peach, 40), 40));
+            forward = kit.icon("fwd15", "Forward 15 seconds", p.onNight, () -> app.mediaCommand("forward"));
+            LinearLayout transport = kit.row();
+            transport.setGravity(Gravity.CENTER);
+            int side = kit.dp(large ? 68 : 52);
+            transport.addView(back, kit.dp(52), kit.dp(52));
+            LayoutParams middle = new LayoutParams(side, side);
+            middle.setMargins(kit.dp(24), 0, kit.dp(24), 0);
+            transport.addView(play, middle);
+            transport.addView(forward, kit.dp(52), kit.dp(52));
+            rate = option("1×", Player.this::speeds);
+            timer = option("Sleep", Player.this::timers);
+            captions = option("Words", () -> app.mediaCommand("captions"));
+            LinearLayout options = kit.row();
+            options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
+            for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
+            options.addView(large ? option("Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
+                : option("Done", app::stopMedia), new LayoutParams(0, -2, 1));
+            addView(hint, -1, -2);
+            addView(words, -1, -2);
+            addView(seek, -1, -2);
+            addView(clock, -1, -2);
+            addView(transport, -1, -2);
+            addView(options, -1, -2);
+            if (!large) addView(option("Hide the page and keep playing", app::togglePlayer), -1, -2);
+            else addView(option("Show Substack's player", app::togglePlayer), -1, -2);
+        }
+
+        private TextView time() {
+            TextView view = kit.mono("", p.nightMuted);
+            view.setTextDirection(TEXT_DIRECTION_LTR);
+            return view;
+        }
+
+        private TextView option(String name, Runnable action) {
+            TextView view = kit.button(name, null, Kit.Look.PLAIN, true, action);
+            view.setTextColor(p.onNight);
+            view.setMinHeight(kit.dp(44));
+            return view;
+        }
+
+        private void clock(int elapsed, int length) {
+            from.setText(EpisodeProgress.stamp(elapsed));
+            to.setText(length > 0 ? EpisodeProgress.stamp(length) : "");
+        }
+
+        void update(JSONObject next) {
+            int length = next.optInt("duration");
+            key = next.optString("key");
+            boolean bound = !key.isEmpty(), paused = next.optBoolean("paused", true);
+            boolean allowed = bound && length > 0 && next.optBoolean("seekable");
+            seek.setVisibility(allowed ? VISIBLE : GONE);
+            if (dragging != null && !dragging.equals(key)) dragging = "";
+            if (dragging == null || !allowed) clock(next.optInt("elapsed"), length);
+            if (!allowed && dragging != null) dragging = "";
+            if (allowed && dragging == null) {
+                seek.setMax(length);
+                seek.setProgress(next.optInt("elapsed"));
+            }
+            hint.setVisibility(bound || large ? GONE : VISIBLE);
+            words.setText(next.optString("caption"));
+            words.setVisibility(words.length() > 0 ? VISIBLE : GONE);
+            captions.setVisibility(next.optBoolean("available") ? VISIBLE : GONE);
+            captions.setText(next.optBoolean("captions") ? "Hide words" : "Words");
+            rate.setText(next.optString("rate", "1") + "×");
+            timer.setText(sleep == 0 ? "Sleep" : "Sleep " + MINUTES[sleep] + " min");
+            Kit.enable(rate, bound);
+            Kit.enable(back, allowed);
+            Kit.enable(forward, allowed);
+            Kit.enable(play, bound);
+            face(play, paused, p.night, large ? 30 : 24);
+        }
+
+        public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
+        public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
+            if (user) clock(seconds, seek.getMax());
+            if (user && dragging == null) app.seekMedia(key, seconds);
+        }
+        public void onStopTrackingTouch(SeekBar bar) {
+            if (dragging != null && dragging.equals(key)) app.seekMedia(key, seek.getProgress());
+            dragging = null;
+        }
+
+        // A drag belongs to the episode it started on. It never seeks the next one.
+        private final class Seek extends SeekBar {
+            Seek() { super(app); }
+            @Override public boolean onTouchEvent(MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) dragging = key;
+                if (action == MotionEvent.ACTION_CANCEL) dragging = "";
+                boolean handled = super.onTouchEvent(event);
+                if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_UP) dragging = null;
+                return handled;
+            }
+        }
+    }
+}

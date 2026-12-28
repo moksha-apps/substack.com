@@ -1,7 +1,6 @@
 package applet;
 
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.style.*;
@@ -16,21 +15,16 @@ final class ArticlePreview {
     private final Reader reader;
     private final DraftText.Article article;
     private final CharSequence body;
-    private final LinearLayout tabs, copy;
+    private final LinearLayout copy;
+    private final Kit kit;
     private final ScrollView scroll;
-    private final int size;
-    private final float leading;
-    private final int surface;
     private Mode mode;
 
-    ArticlePreview(MainActivity app, Reader reader, DraftText.Article article, int size, float leading, int surface) {
+    ArticlePreview(MainActivity app, Reader reader, DraftText.Article article) {
         this.reader = reader;
         this.article = article;
-        this.size = size;
-        this.leading = leading;
-        this.surface = surface;
+        kit = reader.kit;
         body = styled(article.preview());
-        tabs = reader.bar();
         scroll = new ScrollView(app);
         scroll.setBackgroundColor(reader.paper);
         copy = new LinearLayout(app) {
@@ -45,72 +39,46 @@ final class ArticlePreview {
     }
 
     View view() {
-        LinearLayout panel = reader.column();
-        panel.setBackgroundColor(reader.paper);
-        HorizontalScrollView choices = new HorizontalScrollView(tabs.getContext());
-        choices.addView(tabs);
-        panel.addView(choices);
-        for (Mode option : Mode.values()) {
-            Button tab = reader.button(option.label, () -> select(option));
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-            params.setMarginEnd(reader.dp(8));
-            tabs.addView(tab, params);
-        }
-        panel.addView(scroll, new LinearLayout.LayoutParams(-1, -2, 1));
-        select(Mode.PHONE);
+        LinearLayout panel = kit.column();
+        Mode[] modes = Mode.values();
+        panel.addView(kit.tabs(true, 0, at -> { select(modes[at]); Motion.fadeIn(copy); }, java.util.Arrays.stream(modes).map(m -> m.label).toArray(String[]::new)));
+        panel.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        select(modes[0]);
         return panel;
     }
 
     private void select(Mode next) {
         if (mode == next) return;
         mode = next;
-        for (int i = 0; i < tabs.getChildCount(); i++) {
-            Button tab = (Button) tabs.getChildAt(i);
-            boolean active = i == next.ordinal();
-            tab.setSelected(active);
-            tab.setTextColor(active ? reader.paper : reader.ink);
-            GradientDrawable fill = new GradientDrawable();
-            fill.setColor(active ? reader.accent : surface);
-            fill.setCornerRadius(reader.dp(4));
-            fill.setStroke(reader.dp(1), active ? reader.accent : reader.muted);
-            tab.setBackground(fill);
-        }
         copy.removeAllViews();
         int inset = reader.dp(next == Mode.WEB ? 28 : 18);
         copy.setPadding(inset, reader.dp(12), inset, reader.dp(28));
-        boolean web = next == Mode.WEB;
         if (next == Mode.EMAIL) {
-            add("SUBJECT", 12, reader.accent, Typeface.MONOSPACE, 0);
-            add(article.heading(), 17, reader.ink, Typeface.DEFAULT_BOLD, 4);
+            copy.addView(kit.eyebrow("Subject"));
+            add(article.heading(), 16, 700, kit.p.ink, 4);
             divider();
-            if (!article.headerFor(next).isBlank()) add(article.headerFor(next), 15, reader.muted, Typeface.DEFAULT, 0);
+            if (!article.headerFor(next).isBlank()) add(article.headerFor(next), 15, 400, kit.p.muted, 0);
         }
-        TextView title = add(article.heading(), size + (web ? 12 : 8), reader.ink,
-            web ? Typeface.create(Typeface.SERIF, Typeface.BOLD) : Typeface.DEFAULT_BOLD, 8);
-        ViewCompat.setAccessibilityHeading(title, true);
-        if (!article.subtitle().isBlank()) add(article.subtitle(), size - 1, reader.muted, Typeface.DEFAULT, 8);
-        TextView text = add(body, size, reader.ink, web ? Typeface.SERIF : Typeface.DEFAULT, 20);
-        text.setLineSpacing(0, leading);
-        if (android.os.Build.VERSION.SDK_INT >= 29)
-            text.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+        ViewCompat.setAccessibilityHeading(add(article.heading(), next == Mode.WEB ? 28 : 25, 700, kit.p.heading, 8), true);
+        if (!article.subtitle().isBlank()) add(article.subtitle(), 17, 400, kit.p.muted, 8);
+        TextView text = add(body, 17, 400, kit.p.ink, 20);
+        text.setLineSpacing(0, 1.45f);
         if (!article.footerFor(next).isBlank()) {
             divider();
-            add(article.footerFor(next), 15, reader.muted, Typeface.DEFAULT, 0);
+            add(article.footerFor(next), 15, 400, kit.p.muted, 0);
         }
         scroll.scrollTo(0, 0);
     }
 
     private void divider() {
-        View line = new View(copy.getContext());
-        line.setBackgroundColor(reader.muted);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, reader.dp(1));
-        params.setMargins(0, reader.dp(16), 0, reader.dp(16));
-        copy.addView(line, params);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, kit.dp(1));
+        params.setMargins(0, kit.dp(16), 0, kit.dp(16));
+        copy.addView(kit.hairline(), params);
     }
 
-    private TextView add(CharSequence text, int sp, int color, Typeface face, int gap) {
-        TextView label = reader.text(text, sp, color, face);
-        label.setPadding(0, reader.dp(gap), 0, 0);
+    private TextView add(CharSequence text, float size, int weight, int color, int gap) {
+        TextView label = kit.text(text, size, weight, color);
+        label.setPadding(0, kit.dp(gap), 0, 0);
         copy.addView(label);
         return label;
     }
@@ -134,7 +102,7 @@ final class ArticlePreview {
                 }
                 case CODE -> {
                     text.setSpan(new TypefaceSpan("monospace"), start, end, flags);
-                    text.setSpan(new BackgroundColorSpan(surface), start, end, flags);
+                    text.setSpan(new BackgroundColorSpan(kit.p.fog), start, end, flags);
                 }
                 case LINK -> {
                     text.setSpan(new UnderlineSpan(), start, end, flags);

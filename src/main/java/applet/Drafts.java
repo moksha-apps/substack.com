@@ -1,0 +1,193 @@
+package applet;
+
+import android.content.SharedPreferences;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import java.text.DateFormat;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.List;
+import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
+
+/** Notes and articles of one account that wait on this phone. Never website or scheduled posts. */
+final class Drafts {
+    private record Row(String title, String detail, long time, String search, Runnable open, Runnable erase) {}
+
+    private final MainActivity app;
+    private final Reader reader;
+    private final Kit kit;
+    private final Executor worker;
+    private final BooleanSupplier live;
+    private final SharedPreferences notes, articles;
+    private final FrameLayout top, body;
+    private Panel panel;
+    private int tab;
+    private String query;
+
+    Drafts(MainActivity app, Reader reader, String owner, Executor worker, BooleanSupplier live) {
+        this.app = app;
+        this.reader = reader;
+        this.worker = worker;
+        this.live = live;
+        kit = reader.kit;
+        notes = NoteDraft.storage(app, owner);
+        articles = app.getSharedPreferences("article-" + owner, MainActivity.MODE_PRIVATE);
+        top = new FrameLayout(app);
+        body = new FrameLayout(app);
+    }
+
+    Panel open(int start) {
+        tab = start;
+        panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Drafts").header(top).setView(body)
+            .setBack(() -> {
+                if (query == null) return false;
+                query = null;
+                head();
+                draw();
+                return true;
+            }).create();
+        head();
+        draw();
+        return panel;
+    }
+
+    private void head() {
+        top.removeAllViews();
+        if (query != null) {
+            LinearLayout bar = kit.row();
+            bar.setPadding(kit.dp(5), kit.dp(5), kit.dp(12), kit.dp(5));
+            bar.setGravity(Gravity.CENTER_VERTICAL);
+            bar.addView(kit.icon("left", "Back", kit.p.ink, () -> panel.cancel()));
+            EditText field = kit.box(reader.field("Search drafts", 120));
+            field.setSingleLine(true);
+            field.addTextChangedListener(new Typed(words -> { query = words; draw(); }));
+            bar.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+            top.addView(bar, -1, -2);
+            field.requestFocus();
+            return;
+        }
+        LinearLayout whole = kit.column();
+        View add = kit.icon("plus", tab == 1 ? "Write an article" : "Write a note", kit.p.accent, () -> {
+            panel.dismiss();
+            if (tab == 1) app.writeArticle(); else app.writeNote();
+        });
+        whole.addView(kit.header("Drafts", () -> panel.cancel(),
+            kit.icon("search", "Search drafts", kit.p.ink, () -> { query = ""; head(); draw(); }), add));
+        whole.addView(kit.tabs(true, tab, next -> { tab = next; head(); draw(); }, "Notes", "Articles", "Scheduled"));
+        top.addView(whole, -1, -2);
+    }
+
+    private void draw() {
+        View next = view();
+        body.removeAllViews();
+        body.addView(next, -1, -1);
+        if (query == null) Motion.fadeIn(next);
+    }
+
+    private View view() {
+        if (query == null && tab == 2) return kit.scroll(kit.empty(false, "Scheduled posts are on Substack",
+            "Substack keeps the time and sends them. You can change or cancel one there.",
+            kit.button("See them on Substack", "open", Kit.Look.FILLED, false, () -> {
+                panel.dismiss();
+                app.verifiedVisit("/", "Choose Create, then Drafts, to see what is scheduled.");
+            })));
+        List<Row> rows = new ArrayList<>();
+        if (query != null || tab == 0) rows.addAll(noteRows());
+        if (query != null || tab == 1) rows.addAll(articleRows());
+        rows.sort(Comparator.comparingLong(Row::time).reversed());
+        if (query != null) {
+            String term = query.trim().toLowerCase(java.util.Locale.ROOT);
+            if (term.isEmpty()) return new View(app);
+            rows.removeIf(row -> !row.search().contains(term));
+            if (rows.isEmpty()) return kit.scroll(kit.empty(false, "Nothing for “" + query.trim() + "”", "Search looks at the words in your notes and articles."));
+        }
+        if (rows.isEmpty()) return kit.scroll(tab == 1
+            ? kit.empty(false, "No articles yet", "Articles you start on this phone wait here.",
+                kit.button("Write an article", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeArticle(); }))
+            : kit.empty(false, "No drafts", "Notes you don’t finish wait here.",
+                kit.button("Write a note", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeNote(); })));
+        LinearLayout list = kit.column();
+        for (Row row : rows) list.addView(kit.line((View) null, row.title(), row.detail(),
+            kit.icon("trash", "Delete " + row.title(), kit.p.muted, () -> ask(row)), kit.p.ink, row.open()));
+        return kit.scroll(list);
+    }
+
+    private List<Row> noteRows() {
+        List<Row> rows = new ArrayList<>();
+        for (NoteDraft.Kept note : NoteDraft.kept(notes)) rows.add(new Row(first(note.text()),
+            (query == null ? "" : "Note · ") + when(note.time()), note.time(), note.text().toLowerCase(java.util.Locale.ROOT),
+            () -> worker.execute(() -> {
+                boolean ready = NoteDraft.resume(notes, note);
+                body.post(() -> {
+                    if (!live.getAsBoolean()) return;
+                    if (!ready) { reader.notice("That draft couldn’t be opened. It is still here."); return; }
+                    panel.dismiss();
+                    app.openNote();
+                });
+            }),
+            () -> erase(() -> NoteDraft.drop(notes, note))));
+        return rows;
+    }
+
+    private List<Row> articleRows() {
+        List<Row> rows = new ArrayList<>();
+        for (int i = 0; i < ArticleDraft.COUNT; i++) {
+            int index = i;
+            String key = ArticleDraft.prefix(i);
+            DraftText.Article article = ArticleDraft.read(articles, key);
+            // A cleared article can still have versions to bring back.
+            if (article.empty() && !articles.contains(key + "version-current")) continue;
+            DraftText.Entry entry = new DraftText.Entry(i, article, articles.getLong(key + "modified", 0));
+            String edited = entry.modified() > 0 ? "Edited " + when(entry.modified()) + " · " : "";
+            rows.add(new Row(entry.title(), (query == null ? "" : "Article · ") + edited + entry.count(), entry.modified(),
+                entry.search(), () -> { panel.dismiss(); app.openArticle(index); },
+                () -> erase(() -> ArticleDraft.erase(articles, index))));
+        }
+        return rows;
+    }
+
+    private void ask(Row row) {
+        reader.readerDialog().setTitle("Delete this draft?").setMessage("This can’t be undone.").danger()
+            .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> row.erase().run()).show();
+    }
+
+    private void erase(java.util.function.BooleanSupplier write) {
+        worker.execute(() -> {
+            boolean gone = write.getAsBoolean();
+            body.post(() -> {
+                if (!live.getAsBoolean() || !panel.isShowing()) return;
+                reader.notice(gone ? "Draft deleted" : "The draft couldn’t be deleted. Try again.");
+                draw();
+            });
+        });
+    }
+
+    private static String first(String words) {
+        String line = words.strip();
+        int end = line.indexOf('\n');
+        return end < 0 ? line : line.substring(0, end);
+    }
+
+    /** "today, 09:12", "yesterday" or a date. */
+    static String when(long time) {
+        long days = java.time.temporal.ChronoUnit.DAYS.between(
+            java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()).toLocalDate(), java.time.LocalDate.now());
+        if (days == 0) return "today, " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(time));
+        if (days == 1) return "yesterday";
+        return DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(time));
+    }
+
+    /** Text watcher that only cares about the new words. */
+    static final class Typed implements android.text.TextWatcher {
+        private final java.util.function.Consumer<String> changed;
+        Typed(java.util.function.Consumer<String> changed) { this.changed = changed; }
+        @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
+        @Override public void onTextChanged(CharSequence s, int start, int before, int count) { }
+        @Override public void afterTextChanged(android.text.Editable value) { changed.accept(value.toString()); }
+    }
+}

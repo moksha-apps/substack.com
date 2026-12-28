@@ -1,42 +1,53 @@
 package applet;
 
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
-import android.graphics.Typeface;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 
-/** Render only the selected text and its attribution. Never capture a private screen. */
+/** Draws only the chosen words and their source. Never captures a private screen. */
 final class QuoteImage {
-    static Bitmap render(String excerpt, String source, int paper, int ink, int accent) {
-        TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        body.setColor(ink);
-        body.setTypeface(Typeface.SERIF);
-        body.setTextSize(46);
-        StaticLayout quote = layout(excerpt, body);
+    private static final int WIDTH = 1080, EDGE = 84;
+
+    record Look(int fill, int ink, int accent, float shape) { }
+
+    /** Null when the words do not fit the shape at a readable size. */
+    static Bitmap render(Context context, String words, String source, Look look) {
+        int height = Math.round(WIDTH * look.shape);
         TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        label.setColor(accent);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setColor(look.accent);
+        label.setTypeface(Fonts.display(context, 700));
         label.setTextSize(30);
-        StaticLayout byline = layout(source,label);
-        int height = quote.getHeight() + byline.getHeight() + 210;
-        if (height > 3400) return null;
-        Bitmap result = Bitmap.createBitmap(1080,height,Bitmap.Config.ARGB_8888);
+        StaticLayout byline = layout(source, label, 1.2f);
+        TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        body.setColor(look.ink);
+        body.setTypeface(Fonts.display(context, 500));
+        int room = height - byline.getHeight() - EDGE * 2 - 100;
+        StaticLayout quote = null;
+        for (int size = 66; size >= 26; size -= 4) {
+            body.setTextSize(size);
+            quote = layout(words, body, 1.35f);
+            if (quote.getHeight() <= room) break;
+            if (size - 4 < 26) return null;
+        }
+        Bitmap result = Bitmap.createBitmap(WIDTH, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(result);
-        canvas.drawColor(paper);
-        canvas.drawRect(68,48,186,56,label);
-        canvas.translate(68,88);
+        canvas.drawColor(look.fill);
+        canvas.drawRect(EDGE, EDGE, EDGE + 110, EDGE + 7, label);
+        canvas.save();
+        canvas.translate(EDGE, EDGE + 50 + Math.max(0, (room - quote.getHeight()) / 3f));
         quote.draw(canvas);
-        canvas.translate(0,quote.getHeight()+60);
+        canvas.restore();
+        canvas.translate(EDGE, height - EDGE - byline.getHeight());
         byline.draw(canvas);
         return result;
     }
 
-    private static StaticLayout layout(String text, TextPaint paint) {
-        return StaticLayout.Builder.obtain(text,0,text.length(),paint,944)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(0,1.15f)
-            .build();
+    private static StaticLayout layout(String text, TextPaint paint, float spacing) {
+        return StaticLayout.Builder.obtain(text, 0, text.length(), paint, WIDTH - EDGE * 2)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL).setLineSpacing(0, spacing).build();
     }
 }

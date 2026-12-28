@@ -8,7 +8,7 @@ import java.util.*;
 /** One verified reader's bounded text library. Never stores player URLs or site credentials. */
 final class Library {
     static final int LIMIT = 500, CATEGORIES = 48;
-    static final String[] COLORS = {"Wine", "Amber", "Olive", "Teal", "Blue", "Violet"};
+    static final String[] COLORS = {"Wine", "Ember", "Gold", "Plum", "Slate", "Sand"};
     static final class Item {
         final String link, author, text;
         final long saved;
