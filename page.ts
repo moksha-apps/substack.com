@@ -646,7 +646,7 @@ startAgent(definePageModule({
       section.scrollIntoView({block: 'center', behavior: 'instant'});
       return true;
     },
-    playback(args: {route: string; operation: string; key?: string; seconds?: number}, doc: Document) {
+    playback(args: {route: string; operation: string; key?: string; seconds?: number; rate?: number}, doc: Document) {
       if (args.operation === 'stopLocal') return pauseLocal(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
@@ -658,6 +658,19 @@ startAgent(definePageModule({
       else {
         if (!owner(doc)) return null;
         switch (args.operation) {
+          case 'speed':
+            if (!key || key !== args.key || doc.hidden || ![0.75, 1, 1.25, 1.5, 1.75, 2].includes(args.rate ?? 0)) return null;
+            player.playbackRate = args.rate!;
+            break;
+          case 'captions': {
+            if (!key || key !== args.key || doc.hidden) return null;
+            const tracks = Array.from(player.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
+            if (!tracks.length) return null;
+            const current = tracks.find(t => t.mode === 'showing');
+            if (current) current.mode = 'disabled';
+            else tracks[0].mode = 'showing';
+            break;
+          }
           case 'resume':
             if (!key || key !== args.key || doc.hidden || !player.paused) return null;
             // Never hold up Pause waiting on the network. The next status refresh confirms play.
@@ -688,7 +701,10 @@ startAgent(definePageModule({
           default: return null;
         }
       }
-      return { key, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      const tracks = Array.from(player.textTracks).filter(t => t.kind === 'captions' || t.kind === 'subtitles');
+      const current = tracks.find(t => t.mode === 'showing');
+      const caption = Array.from(current?.activeCues ?? []).map(cue => 'text' in cue ? String(cue.text) : '').join(' ').slice(0,300);
+      return { key, rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {

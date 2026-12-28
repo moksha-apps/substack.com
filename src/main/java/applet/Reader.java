@@ -1060,6 +1060,9 @@ final class Reader {
             LinearLayout actions = bar();
             actions.setPadding(0,0,0,0);
             actions.addView(save);
+            if (episode) actions.addView(button("Queue", () -> {
+                if (app.shelf != null) app.shelf.enqueue(row);
+            }));
             actions.addView(button("Share", () -> shareUrl(Shelf.item(row).link)));
             actions.addView(icon("Menu",ink,() -> rowMenu(row)));
             box.addView(actions);
@@ -1525,6 +1528,28 @@ final class Reader {
         strip.addView(position, -1, -2);
         strip.addView(controls, -1, -2);
         strip.addView(position.clock,-1,-2);
+        LinearLayout extras = bar();
+        Button rate = button("Speed",() -> {
+            String[] speeds = {"0.75","1","1.25","1.5","1.75","2"};
+            contents = readerDialog().setTitle("Playback speed").setItems(speeds,
+                (d,i) -> app.speed(Double.parseDouble(speeds[i]))).show();
+        });
+        rate.setEnabled(false);
+        extras.addView(rate,new LinearLayout.LayoutParams(0,-2,1));
+        extras.addView(button("Timer", () -> {
+            int[] minutes = {0, 10, 20, 30, 60};
+            contents = readerDialog().setTitle("Pause after").setItems(
+                new String[]{"Off","10 minutes","20 minutes","30 minutes","An hour"},(d,i) -> app.sleepTimer(minutes[i])).show();
+        }),new LinearLayout.LayoutParams(0,-2,1));
+        Button captions = button("Captions",() -> app.mediaCommand("captions"));
+        captions.setVisibility(View.GONE);
+        extras.addView(captions,new LinearLayout.LayoutParams(0,-2,1));
+        strip.addView(extras,-1,-2);
+        TextView caption = text("",16,ink,Typeface.DEFAULT);
+        caption.setGravity(Gravity.CENTER);
+        caption.setMaxLines(3);
+        caption.setVisibility(View.GONE);
+        strip.addView(caption,-1,-2);
         strip.setBackgroundColor(paper);
         controls.addView(button("Done", app::stopMedia), new LinearLayout.LayoutParams(0, -2, 1));
         controls.addView(button("−15s", () -> app.mediaCommand("rewind")), new LinearLayout.LayoutParams(0, -2, 1));
@@ -1549,6 +1574,16 @@ final class Reader {
 
     void playerState(LinearLayout strip, JSONObject state) {
         ((Position) strip.getChildAt(0)).update(state);
+        LinearLayout extras = (LinearLayout) strip.getChildAt(3);
+        Button rate = (Button) extras.getChildAt(0);
+        rate.setText(state.optString("rate","1") + "×");
+        rate.setEnabled(!state.optString("key").isEmpty());
+        Button captions = (Button) extras.getChildAt(2);
+        captions.setVisibility(state.optBoolean("available") ? View.VISIBLE : View.GONE);
+        captions.setText(state.optBoolean("captions") ? "Hide text" : "Captions");
+        TextView caption = (TextView) strip.getChildAt(4);
+        caption.setText(state.optString("caption"));
+        caption.setVisibility(caption.length() == 0 ? View.GONE : View.VISIBLE);
         LinearLayout controls = (LinearLayout) strip.getChildAt(1);
         boolean seekable = !state.optString("key").isEmpty() && state.optBoolean("seekable") && state.optInt("duration") > 0;
         controls.getChildAt(1).setEnabled(seekable);
@@ -1780,6 +1815,7 @@ final class Reader {
             add.accept("Followers, messages & profile options",() -> app.site(null));
         }
         if (destination.startsWith("/inbox")) {
+            if (app.shelf != null) add.accept("Episode queue", () -> { if (app.shelf != null) app.shelf.queue(); });
             add.accept("Manage subscriptions", () -> app.site("/settings"));
             add.accept("Read or archive on Substack", () -> app.site(null));
         }

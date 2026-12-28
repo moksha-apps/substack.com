@@ -578,6 +578,24 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    private double rate = 1;
+    private final Runnable sleep = () -> {
+        if (player != null) mediaCommand("pause");
+    };
+
+    void sleepTimer(int minutes) {
+        handler.removeCallbacks(sleep);
+        if (minutes > 0) handler.postDelayed(sleep, minutes * 60000L);
+        android.widget.Toast.makeText(this,minutes > 0 ? "Pause in " + minutes + " minutes" : "Timer off",
+            android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    void speed(double value) {
+        rate = value;
+        queuedControls.remove("speed");
+        mediaCommand("speed");
+    }
+
     private int seekSeconds = -1;
     private String seekKey = "";
 
@@ -592,6 +610,7 @@ public final class MainActivity extends ComponentActivity {
     private CompletableFuture<JSONObject> control(String operation) {
         String args = "{\"route\":" + JSONObject.quote(path) + ",\"operation\":" + JSONObject.quote(operation)
             + ",\"key\":" + JSONObject.quote(resumeKey)
+            + (operation.equals("speed") ? ",\"rate\":" + rate : "")
             + (operation.equals("seek") ? ",\"seconds\":" + seekSeconds : "") + "}";
         return session.control("main", "playback", args, JSON, value -> {
             try { return new JSONObject(value); }
@@ -634,7 +653,9 @@ public final class MainActivity extends ComponentActivity {
                 controlling = false;
                 if (error != null || state == null) {
                     queuedControls.remove("resume");
-                    if (seek || operation.equals("rewind") || operation.equals("forward")) {
+                    if (operation.equals("speed") || operation.equals("captions")) {
+                        android.widget.Toast.makeText(this, "Control unavailable on this player", android.widget.Toast.LENGTH_SHORT).show();
+                    } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
                         android.widget.Toast.makeText(this, "Seek unconfirmed. Check the player.", android.widget.Toast.LENGTH_SHORT).show();
                     } else if (!operation.equals("status") || ++statusFailures >= 3) {
                         stopMedia();
@@ -645,6 +666,8 @@ public final class MainActivity extends ComponentActivity {
                 } else {
                     statusFailures = 0;
                     if (!resumeKey.equals(state.optString("key"))) {
+                        queuedControls.remove("speed");
+                        queuedControls.remove("captions");
                         queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
                         queuedControls.remove("resume");
                     } else if (!state.optBoolean("paused"))
@@ -767,6 +790,7 @@ public final class MainActivity extends ComponentActivity {
     void stopMedia() {
         if (player == null) return;
         handler.removeCallbacks(refreshPlayer);
+        handler.removeCallbacks(sleep);
         root.removeView(player);
         player = null;
         resumeKey = "";

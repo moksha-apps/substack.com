@@ -134,6 +134,45 @@ final class Shelf {
         });
     }
 
+    void enqueue(JSONObject row) {
+        if (!ready()) return;
+        Library.Item episode = item(row);
+        if (book.queue.contains(episode.link)) { queue(); return; }
+        if (book.queue.size() >= Library.LIMIT || !Library.allowed(episode.link)) {
+            toast("Couldn’t add to the queue");
+            return;
+        }
+        book.queue.add(episode.link);
+        book.titles.put(episode.link,episode.text.split("\\n",2)[0]);
+        persist();
+        reader.notice("Added to queue", "View",this::queue);
+    }
+
+    void queue() {
+        if (!ready()) return;
+        if (book.queue.isEmpty()) { toast("Queue empty. Add episodes from Podcasts or Listen."); return; }
+        String[] labels = new String[book.queue.size()];
+        for (int i=0; i<labels.length; i++) {
+            String link = book.queue.get(i);
+            labels[i] = (i+1) + " · " + book.titles.getOrDefault(link, "Episode " + link.substring(link.lastIndexOf('/')+1));
+        }
+        show(reader.readerDialog().setTitle("Episode queue").setItems(labels,(d,i) -> {
+            if (!ready()) return;
+            String link = book.queue.get(i);
+            show(reader.readerDialog().setTitle(labels[i]).setItems(new String[]{"Open episode","Move earlier","Move later","Remove from queue"},(choice,n) -> {
+                if (!ready()) return;
+                if (n == 0) { app.link(link); return; }
+                if (n == 3) { book.queue.remove(i); book.titles.remove(link); }
+                else {
+                    int to = i + (n == 1 ? -1 : 1);
+                    if (to >= 0 && to < book.queue.size()) Collections.swap(book.queue,i,to);
+                }
+                persist();
+                queue();
+            }).setNegativeButton("Back",(choice,n) -> queue()));
+        }).setNegativeButton("Close",null));
+    }
+
     void browse() {
         if (!ready()) return;
         selected.clear();

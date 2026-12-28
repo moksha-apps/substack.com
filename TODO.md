@@ -84,10 +84,12 @@ Use the matching sections of the [product specification](SPEC.md) for scope. An 
 - [x] ✅ Find a podcast.
 - [x] ✅ Order a show's episodes.
 - [ ] Play an episode.
-- [ ] Change the speed.
-- [ ] Set a sleep timer.
-- [ ] Read along.
-- [ ] Arrange what plays next.
+- [x] ✅ Change the speed of a single recognized website player.
+- [x] ✅ Set a foreground pause timer.
+- [x] ✅ Follow active caption cues when a text track is available.
+- [ ] Verify episode transcripts without a caption track.
+- [x] ✅ Order a private queue and choose the next episode.
+- [ ] Check continuous playback and background restrictions on a device.
 - [ ] Act on an episode.
 - [ ] Download episodes and tidy them.
 

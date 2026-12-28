@@ -32,6 +32,7 @@ final class Library {
     final Map<String, Item> items = new LinkedHashMap<>();
     final List<String> categories = new ArrayList<>();
     final Map<String, Integer> colors = new HashMap<>();
+    final Map<String,String> titles = new HashMap<>();
     final List<String> queue = new ArrayList<>();
     boolean prompt = true, checkAtLaunch;
     String defaultTag = "", importTag = "";
@@ -113,6 +114,7 @@ final class Library {
             copy.items.put(item.link,cloned);
         }
         copy.queue.addAll(queue);
+        copy.titles.putAll(titles);
         copy.prompt = prompt;
         copy.checkAtLaunch = checkAtLaunch;
         copy.defaultTag = defaultTag;
@@ -144,7 +146,10 @@ final class Library {
             out.writeUTF(defaultTag);
             out.writeUTF(importTag);
             out.writeInt(queue.size());
-            for (String url : queue) out.writeUTF(url);
+            for (String url : queue) {
+                out.writeUTF(url);
+                out.writeUTF(titles.getOrDefault(url,""));
+            }
         }
         out.flush();
     }
@@ -186,6 +191,9 @@ final class Library {
             for (int i = 0; i < queued; i++) {
                 String link = in.readUTF();
                 if (!allowed(link) || result.queue.contains(link)) throw new IOException();
+                String title = in.readUTF();
+                if (title.length() > 500) throw new IOException();
+                if (!title.isEmpty()) result.titles.put(link,title);
                 result.queue.add(link);
             }
         }

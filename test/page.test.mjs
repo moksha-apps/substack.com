@@ -31,8 +31,9 @@ function fixture(path) {
     definePageModule:identity, feed:identity, value:identity,
     startAgent(value) { module = value; }
   };
+  class Media {}
   runInNewContext(source, {
-    document, ...page,
+    document, ...page, HTMLMediaElement:Media, crypto:{randomUUID:()=>"synthetic-key"},
     URLSearchParams, TextEncoder, URL, window:{setTimeout: fn => fn(),clearTimeout(){}},
     MutationObserver:class { constructor(fn) { observer=fn; } observe(){} disconnect(){} }
   });
@@ -48,7 +49,7 @@ function fixture(path) {
       batches.push(body ? JSON.parse(body) : null);
     }
   });
-  return {module,profile,document,link,load,batches,signal,update:()=>observer([])};
+  return {module,profile,document,link,load,batches,signal,Media,update:()=>observer([])};
 }
 
 test('chat keeps valid thread links, drops duplicates and clears rows when proof changes', () => {
@@ -96,4 +97,27 @@ test('commands refuse an ambiguous or missing editor and discussion', () => {
   const args={target:'note-editor',submissionId:'test',attemptId:'test',text:'Synthetic'};
   assert.throws(()=>f.module.commands.prepareNote(context,args),/unavailable/);
   assert.throws(()=>f.module.commands.openComments(context,{target:'/'}),/unavailable/);
+});
+
+test('speed and caption controls bind to a previously played source and route', () => {
+  const route = '/home/post/p-1';
+  const {module,document,Media} = fixture(route);
+  const events = {};
+  document.addEventListener = (name,fn) => { events[name]=fn; };
+  const track = {kind:'captions',mode:'disabled',activeCues:[{text:'Synthetic caption'}]};
+  const player = Object.assign(new Media(), {currentSrc:'synthetic',closest:()=>true,playbackRate:1,
+    seekable:{length:1},duration:120,currentTime:10,textTracks:[track]});
+  const query = document.querySelectorAll;
+  document.querySelectorAll = selector => selector === 'article video,article audio' ? [player] : query(selector);
+  module.start({document,net:{holdMedia(){},supported:false}});
+  const control = (operation,rate) => module.controls.playback({route,operation,key:'synthetic-key',rate},document);
+  assert.equal(control('speed',1.25),null);
+  events.playing({target:player});
+  assert.equal(control('speed',1.25).rate,1.25);
+  assert.equal(control('speed',10),null);
+  assert.equal(control('captions').caption,'Synthetic caption');
+  assert.equal(control('captions').caption,'');
+  player.currentSrc='replacement';
+  assert.equal(control('speed',2),null);
+  assert.equal(control('captions'),null);
 });

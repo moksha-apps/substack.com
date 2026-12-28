@@ -38,6 +38,7 @@ public class LibraryTest {
         book.defaultTag = "Fiction";
         book.checkAtLaunch = true;
         book.queue.add(first.link);
+        book.titles.put(first.link,"Synthetic episode");
         Library copy = book.snapshot();
         copy.items.get(first.link).note = "New text";
         assert first.note.equals("Private note");
@@ -46,6 +47,7 @@ public class LibraryTest {
         assert reopened.items.get(first.link).note.equals(first.note);
         assert reopened.checkAtLaunch && reopened.defaultTag.equals("Fiction");
         assert reopened.queue.equals(book.queue);
+        assert reopened.titles.equals(book.titles);
         byte[] backup = encode(book,false,false);
         Library restored = Library.read(new ByteArrayInputStream(backup),false);
         assert restored.items.get(first.link).note.isEmpty();
