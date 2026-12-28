@@ -36,17 +36,23 @@ final class Positions {
         open = null;
     }
 
-    EpisodeProgress.Position get(JSONObject row) { return heard.get(row.optString("target"), row.optInt("seconds")); }
+    /** One name for an episode, whichever link it was opened from. */
+    private static String route(String target) {
+        String id = Downloads.id(target);
+        return id.isEmpty() ? target : "/home/post/p-" + id;
+    }
+
+    EpisodeProgress.Position get(JSONObject row) { return heard.get(route(row.optString("target")), row.optInt("seconds")); }
 
     /** Notes where a player is. A pause and an end are written at once, the rest every fifteen seconds. */
     void observe(String route, String previousKey, JSONObject state) {
-        if (heard.observe(route, previousKey, state.optString("key"), state.optString("endedKey"),
+        if (heard.observe(route(route), previousKey, state.optString("key"), state.optString("endedKey"),
                 state.optInt("elapsed", -1), state.optInt("duration", -1))) changed = true;
         if (state.optBoolean("paused") || !state.optString("endedKey").isEmpty() || SystemClock.elapsedRealtime() - written >= 15000) save();
     }
 
     boolean mark(JSONObject row, boolean played) {
-        if (!heard.mark(row.optString("target"), row.optInt("seconds"), played)) return false;
+        if (!heard.mark(route(row.optString("target")), row.optInt("seconds"), played)) return false;
         changed = true;
         save();
         return true;
