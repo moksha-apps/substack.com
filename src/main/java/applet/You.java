@@ -14,7 +14,6 @@ import org.json.JSONObject;
 final class You {
     private final Reader reader;
     private final MainActivity app;
-    private TextView follow;
     private String followKey = "";
 
     You(Reader reader, MainActivity app) {
@@ -97,8 +96,9 @@ final class You {
         if (reader.prefs.getBoolean(key, false) || reader.contents != null && reader.contents.isShowing()) return;
         reader.prefs.edit().putBoolean(key, true).apply();
         reader.contents = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Make Substack yours")
-            .item("spark", "Choose interests", "On Substack", null, false, () -> app.site("/settings", "Choose Interests in your content preferences"))
+            .item("spark", "Choose interests", "On Substack", null, false, reader.topics::interests)
             .item("search", "Find publications", () -> app.navigate("/explore"))
+            .item("user", "People to follow", () -> app.navigate(Topics.PEOPLE))
             .item("bell", "Alerts on this phone", this::alerts)
             .setNegativeButton("Not now", null).show();
     }
@@ -109,7 +109,6 @@ final class You {
     View profile(JSONObject page) {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
-        follow = null;
         JSONObject about = page.optJSONObject("about");
         if (about != null && !about.optString("name").isEmpty()) box.addView(card(about));
         box.addView(reader.bars.shelves(reader.destination));
@@ -159,9 +158,7 @@ final class You {
             followKey = handle.substring(1).toLowerCase(java.util.Locale.ROOT);
             if (about.has("follows")) {
                 if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, followKey, about.optBoolean("follows"));
-                follow = kit.button("", null, Kit.Look.FILLED, true, this::tapFollow);
-                paint();
-                actions.addView(follow, wide(0));
+                actions.addView(reader.cards.followButton(followKey, about.optBoolean("follows")), wide(0));
             }
             String home = about.optString("home");
             if (!home.isEmpty()) actions.addView(kit.button(about.optBoolean("subscribed") ? "Subscribed" : "Subscribe", null,
@@ -189,34 +186,5 @@ final class You {
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, -2, 1);
         at.setMarginStart(reader.dp(start));
         return at;
-    }
-
-    private void tapFollow() {
-        boolean on = !following();
-        if (!on) {
-            reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, followKey, false)).show();
-        } else if (reader.change(Changes.Kind.FOLLOW, followKey, true)) {
-            Motion.commit(follow);
-            Motion.pop(follow);
-            String key = followKey;
-            reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, false));
-        }
-    }
-
-    private boolean following() {
-        JSONObject about = reader.page == null ? null : reader.page.optJSONObject("about");
-        boolean site = about != null && about.optBoolean("follows");
-        return app.changes == null ? site : app.changes.on(Changes.Kind.FOLLOW, followKey, site);
-    }
-
-    void moved(String key) { if (follow != null && key.equals(followKey)) paint(); }
-
-    private void paint() {
-        Kit kit = reader.kit;
-        boolean on = following();
-        follow.setText(on ? "Following" : "Follow");
-        follow.setTextColor(on ? kit.p.ink : kit.p.onAccent);
-        follow.setBackground(kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
     }
 }

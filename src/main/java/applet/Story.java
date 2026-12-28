@@ -52,7 +52,7 @@ final class Story {
         String kind = row.optString("kind");
         if (kind.equals("reply")) return reader.cards.card(row, convert, index);
         String sign = row + "|" + index + (index == matchRow ? phrase + matchOffset : "") + reader.size + reader.spacing + side()
-            + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") ? reader.page.optJSONObject("about") : "") + reader.newest;
+            + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") ? reader.page.optJSONObject("about") : "") + reader.newest + reader.category;
         if (kind.equals("player")) sign += app.shelf != null && app.shelf.downloads.has(reader.original());
         if (convert != null && sign.equals(convert.getTag())) return convert;
         View view = reader.note ? note(row, kind, index) : article(row, kind, index);
@@ -96,7 +96,7 @@ final class Story {
                 bar.addView(kit.text(replies == 0 ? "No replies yet" : replies + (replies == 1 ? " reply" : " replies"), 16, 700, kit.p.heading),
                     new LinearLayout.LayoutParams(0, -2, 1));
                 if (reader.countReplies() > 1)
-                    bar.addView(kit.chip(reader.newest ? "Newest" : "Top", false, true, reader::sortReplies));
+                    bar.addView(kit.chip(reader.newest ? "Newest" : reader.category.equals("Oldest") ? "Oldest" : "Top", false, true, reader::sortReplies));
                 box.addView(bar);
                 if (reader.page.optBoolean("closed")) box.addView(kit.note("The writer limits who can reply here."));
                 else if (replies == 0) box.addView(kit.note("Be the first to answer."));

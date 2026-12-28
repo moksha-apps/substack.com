@@ -383,10 +383,19 @@ final class Cards {
         Kit kit = reader.kit;
         String kind = row.optString("category"), title = row.optString("title");
         boolean person = "profile".equals(kind);
-        View end = kind.equals("topic") || kind.equals("collection") ? kit.chevron()
+        Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
+        View end = row.optBoolean("follow") ? followButton(row)
+            : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.link(pub.home + "subscribe"))
+            : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
         View line = kit.line(face(row.optString("avatar", row.optString("src", row.optString("logo"))), title, 46, person),
             title, row.optString("text"), end, kit.p.ink, () -> openPlace(row));
+        if (row.optInt("rank") > 0 && line instanceof LinearLayout ranked) {
+            TextView place = kit.mono(String.valueOf(row.optInt("rank")), kit.p.muted);
+            place.setGravity(Gravity.CENTER);
+            ranked.addView(place, 0, new LinearLayout.LayoutParams(-2, -2));
+            place.setMinWidth(kit.dp(28));
+        }
         return line;
     }
 
@@ -556,6 +565,53 @@ final class Cards {
     /** Redraws the buttons for one note or post wherever it shows. */
     void moved(String key) {
         for (Act act : new ArrayList<>(live)) if (key == null || key.equals(act.key)) act.draw(true);
+        for (Follow button : new ArrayList<>(follows)) if (key == null || key.equals(button.key)) button.draw();
+    }
+
+    private final Set<Follow> follows = Collections.newSetFromMap(new WeakHashMap<>());
+
+    View followButton(JSONObject row) {
+        return followButton(row.optString("target").replaceFirst("^/@", "").toLowerCase(java.util.Locale.ROOT), row.optBoolean("follows"));
+    }
+
+    /** Follows at once and puts it back if Substack refuses. Unfollowing asks first. */
+    View followButton(String key, boolean site) { return new Follow(key, site).button; }
+
+    private final class Follow {
+        private final String key;
+        private final boolean site;
+        private final TextView button;
+
+        Follow(String key, boolean site) {
+            this.key = key;
+            this.site = site;
+            if (app.changes != null) app.changes.seen(Changes.Kind.FOLLOW, key, site);
+            button = reader.kit.button("", null, Kit.Look.FILLED, true, this::tap);
+            // The set forgets a button once its page is gone.
+            button.setTag(this);
+            follows.add(this);
+            draw();
+        }
+
+        private boolean on() { return app.changes == null ? site : app.changes.on(Changes.Kind.FOLLOW, key, site); }
+
+        private void tap() {
+            if (on()) reader.readerDialog().setTitle("Unfollow?").setMessage("Their notes leave your feed. You stay subscribed to their publication.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Unfollow", (d, i) -> reader.change(Changes.Kind.FOLLOW, key, false)).show();
+            else if (reader.change(Changes.Kind.FOLLOW, key, true)) {
+                Motion.commit(button);
+                Motion.pop(button);
+                reader.notice("Following", "Undo", () -> reader.change(Changes.Kind.FOLLOW, key, false));
+            }
+        }
+
+        private void draw() {
+            Kit kit = reader.kit;
+            boolean on = on();
+            button.setText(on ? "Following" : "Follow");
+            button.setTextColor(on ? kit.p.ink : kit.p.onAccent);
+            button.setBackground(kit.touch(on ? kit.outline(kit.p.paper, kit.p.edge, 3) : kit.shape(kit.p.accent, 3), 3));
+        }
     }
 
     /** A heart or a restack. The icon answers the finger at once and the number rolls. */

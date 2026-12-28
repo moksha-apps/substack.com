@@ -50,7 +50,7 @@ final class Bars {
     static int tab(String route) {
         if (route.startsWith("/inbox/podcasts")) return 2;
         if (route.startsWith("/inbox")) return 1;
-        return switch (route) { case "/" -> 0; case "/chat" -> 3; case "/activity" -> 4; default -> -1; };
+        return switch (route) { case "/", Topics.FOLLOWING -> 0; case "/chat" -> 3; case "/activity" -> 4; default -> -1; };
     }
 
     void draw() {
@@ -86,13 +86,18 @@ final class Bars {
                 kit.icon("search", own ? "Search your posts" : "Search their posts", kit.p.ink, this::find),
                 own ? kit.icon("share", "Share your profile", kit.p.ink, reader::shareProfile) : null,
                 kit.icon("dots", "Options", kit.p.ink, reader::profileMenu));
+        } else if (Topics.branch(route)) {
+            bar = kit.header(reader.sectionName(), app::back,
+                Topics.of(route) != null ? kit.button("Follow", null, Kit.Look.OUTLINED, true, reader.topics::interests) : null,
+                route.equals("/explore") ? kit.icon("search", "Search", kit.p.ink, reader::search) : null,
+                Topics.board(route) ? kit.icon("search", "Find in this list", kit.p.ink, this::find) : null);
         } else bar = root(kit, route);
         header.addView(bar, -1, -2);
     }
 
     private LinearLayout root(Kit kit, String route) {
         int at = tab(route);
-        String title = route.equals("/") ? reader.category.equals("Hidden here") ? "Hidden notes" : "For you" : at < 0 ? reader.sectionName() : NAMES[at];
+        String title = at == 0 ? reader.category.equals("Hidden here") ? "Hidden notes" : route.equals("/") ? "For you" : "Following" : at < 0 ? reader.sectionName() : NAMES[at];
         View first = null, second = null;
         switch (at) {
             case 0 -> {
@@ -127,7 +132,7 @@ final class Bars {
         bar.setPadding(kit.dp(8), kit.dp(4), kit.dp(6), kit.dp(4));
         TextView name = (TextView) bar.getChildAt(1);
         name.setPadding(kit.dp(6), 0, 0, 0);
-        if (route.equals("/")) {
+        if (at == 0) {
             name.setCompoundDrawablesRelative(null, null, sized(new Glyph("cd", kit.p.muted, kit.dp(18)), kit.dp(18)), null);
             name.setCompoundDrawablePadding(kit.dp(4));
             name.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
@@ -241,6 +246,11 @@ final class Bars {
             names = new String[]{"For you", "Latest", "Saved", "History"};
             at = Arrays.asList(PODCASTS).indexOf(route);
             choose = i -> go(PODCASTS[i]);
+        } else if (Topics.of(route) != null) {
+            String[] routes = Topics.tabs(Topics.of(route));
+            names = new String[]{"Top", "Bestsellers", "Rising"};
+            at = Topics.tab(route);
+            choose = i -> go(routes[i]);
         } else if (MainActivity.isProfile(route) && ready) {
             // Profile tabs scroll with the page, under the name and the numbers.
             names = null;
@@ -251,7 +261,7 @@ final class Bars {
             strip.setVisibility(View.GONE);
             return;
         }
-        String key = System.identityHashCode(reader.kit) + String.join("|", names) + route.split("[?]", 2)[0].split("/")[1];
+        String key = System.identityHashCode(reader.kit) + String.join("|", names) + (Topics.of(route) == null ? route.split("[?]", 2)[0].split("/")[1] : "topic");
         strip.setVisibility(View.VISIBLE);
         if (key.equals(stripKey) && strip.getChildAt(0) instanceof Kit.Tabs tabs) {
             if (!tabs.tab(at).isSelected()) tabs.select(at, true);

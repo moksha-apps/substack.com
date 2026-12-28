@@ -613,7 +613,19 @@ const pressed = (button: Element) => button.getAttribute('aria-pressed') === 'tr
 function changeButton(doc: Document, op: string, key: string): HTMLElement | undefined {
   const visible = (list: Iterable<HTMLElement>) => [...list].filter(item => item.getClientRects().length && !item.matches('[disabled]'));
   if (op.endsWith('follow')) {
-    if (doc.location.pathname.split('/')[1]?.toLowerCase() !== '@' + key) return undefined;
+    if (doc.location.pathname.split('/')[1]?.toLowerCase() !== '@' + key) {
+      // In a list, the button must share a card with this person and nobody else.
+      const link = [...doc.querySelectorAll<HTMLAnchorElement>('a[href^="/@"],a[href^="https://substack.com/@"]')].find(item =>
+        item.pathname.toLowerCase() === '/@' + key && item.getClientRects().length && !item.closest('[data-entity-key]'));
+      for (let card = link?.parentElement; card && card !== doc.body; card = card.parentElement) {
+        const others = [...card.querySelectorAll<HTMLAnchorElement>('a[href*="/@"]')].some(item => item.pathname.split('/')[1].toLowerCase() !== '@' + key);
+        if (others) return undefined;
+        const buttons = visible(card.querySelectorAll<HTMLElement>('button')).filter(button =>
+          /^(?:Follow|Follow back|Following|Unfollow)$/i.test(button.textContent?.trim() ?? ''));
+        if (buttons.length) return buttons.length === 1 ? buttons[0] : undefined;
+      }
+      return undefined;
+    }
     const area = doc.querySelector('main,[role="main"]');
     const found = visible(area?.querySelectorAll<HTMLElement>('button') ?? []).filter(button =>
       !button.closest('[data-entity-key],aside,[role="dialog"]') && /^(?:Follow|Following|Unfollow)$/.test(button.textContent?.trim() ?? ''));
@@ -635,6 +647,40 @@ function changeButton(doc: Document, op: string, key: string): HTMLElement | und
     if (buttons.length) return buttons.length === 1 ? buttons[0] : undefined;
   }
   return undefined;
+}
+
+// Home's two feeds and the feed of one topic share one layout.
+const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
+const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
+const suggestionsPath = '/home/suggestions';
+// Lists that only arrive as replies, kept for the page that asked for them.
+let listing: {path: string; ranked: Json[]; people: Map<string, string>; read: boolean; end: boolean} | undefined;
+
+function learnList(path: string, url: URL, reply: Json) {
+  if (listing?.path !== path) listing = {path, ranked: [], people: new Map(), read: false, end: false};
+  const list = listing;
+  if (boardPath.test(path) && Array.isArray(reply.items) && reply.items[0]?.publication) for (const item of reply.items) {
+    const place = publicationFact(item.publication);
+    if (place.home && list.ranked.length < 120 && !list.ranked.some(row => row.target === place.home))
+      list.ranked.push({kind: 'directory', category: 'publication', rank: list.ranked.length + 1, title: place.pub, avatar: place.logo,
+        text: words(item.publication.hero_text, 200), author: words(item.user?.name ?? item.publication.author_name, 120), target: place.home});
+  }
+  const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])];
+  for (const group of offered) for (const {user} of Array.isArray(group) ? group.filter(item => item?.user) : [])
+    if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && list.people.size < 120) list.people.set(user.handle.toLowerCase(), user.handle);
+  if (url.pathname === '/api/v1/reader/feed' && Array.isArray(reply.items)) {
+    // Only the site's own last page proves that a feed is empty or has ended.
+    list.read ||= reply.items.length > 0;
+    list.end = !reply.nextCursor;
+  }
+}
+
+function suggested() {
+  return [...listing?.people ?? []].map(([key, handle]): Json => {
+    const person = people.get(key) ?? {};
+    return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
+      avatar: person.face ?? '', target: '/@' + handle, follow: true, follows: person.follows === true};
+  });
 }
 
 /** Applies a change the site accepted, whoever asked for it. Returns what was changed. */
@@ -863,7 +909,9 @@ function extract(doc: Document, profile: string, visible: number) {
       const empty = messages[path];
       if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
     }
-  } else if (person || path === '/' || path === '/explore' || path.startsWith('/search/')) {
+  } else if (boardPath.test(path) || path === suggestionsPath) {
+    if (listing?.path === path) data.rows = (path === suggestionsPath ? suggested() : listing.ranked).slice(0, limit);
+  } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
     if (path === '/explore' && main) {
       for (const link of main.querySelectorAll<HTMLAnchorElement>('a[href^="/discover/"],a[href^="/leaderboard/"],a[href^="/explore/"]')) {
@@ -902,6 +950,12 @@ function extract(doc: Document, profile: string, visible: number) {
   }
   readFacts(doc);
   for (const row of data.rows) enrich(row);
+  if (feedPath.test(path) && listing?.path === path) {
+    const near = suggested().filter(person => !person.follows).slice(0, 12);
+    if (near.length) Object.assign(data, {people: near});
+    if (listing.end && listing.read) Object.assign(data, {end: true});
+    if (listing.end && !listing.read && !data.rows.length) data.empty = 'You have nothing here yet';
+  }
   const about = facts.get(entity(path)) ?? (person && people.get(path.split('/')[1].slice(1).toLowerCase()));
   if (about) Object.assign(data, {about});
   // Offer continuation only when the signed-in document contains another row.
@@ -1080,7 +1134,9 @@ startAgent(definePageModule({
         if (url.origin !== 'https://substack.com' || response.status < 200 || response.status > 299) return;
         if (response.method === 'GET') {
           if (response.body.length > 2000000 || !/^\s*[{[]/.test(response.body)) return;
-          learn(JSON.parse(response.body));
+          const reply = JSON.parse(response.body);
+          learn(reply);
+          learnList(doc.location.pathname, url, reply);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
           const done = accept(response.url, response.method, response.requestBody);
           if (!done) return;

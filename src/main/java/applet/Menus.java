@@ -127,7 +127,7 @@ final class Menus {
     private View kitChevron() { return reader.kit.chevron(); }
 
     private void hide(Panel.Builder sheet, String link, String label) {
-        if (!reader.destination.equals("/") || !Library.allowed(link)) return;
+        if (!Topics.feed(reader.destination) || !Library.allowed(link)) return;
         boolean gone = reader.hidden.contains(link);
         sheet.item(gone ? "eye" : "eyeoff", gone ? "Show again" : label,
             () -> reader.updateMarks(reader.hidden, Collections.singleton(link), !gone, gone ? "Back in your feed" : "Hidden"));
@@ -172,6 +172,7 @@ final class Menus {
         }
         if (pub != null) {
             sheet.item("news", "Open publication", () -> app.link(pub.home));
+            sheet.item("mail", "Subscribe", () -> app.link(pub.home + "subscribe"));
             sheet.item("archive", "Archive", () -> app.link(pub.home + "archive"));
             sheet.item("copy", "Copy link", () -> copy(pub.home, "Link copied"));
         }
@@ -333,13 +334,19 @@ final class Menus {
     void feed() {
         String[] names = {"Everything", "Notes only", "Posts only", "Hidden here"}, keys = {"All", "Notes", "Posts", "Hidden here"};
         Panel.Builder sheet = sheet("Show")
-            .item("globe", "For you or Following", "Substack keeps this choice. Pick it on the page.", null, false,
-                () -> app.verifiedVisit("/", "Choose For you or Following at the top of Home"));
+            .line(reader.kit.choice("For you", "Picked by Substack", reader.destination.equals("/"), false, () -> home("/")))
+            .line(reader.kit.choice("Following", "People and publications you follow", !reader.destination.equals("/"), false, () -> home(Topics.FOLLOWING)))
+            .line(reader.kit.eyebrow("From what is loaded"));
         for (int i = 0; i < names.length; i++) {
             int at = i;
             sheet.line(reader.kit.choice(names[i], null, reader.category.equals(keys[i]), false, () -> { Panel.closeAll(); reader.pick(keys[at]); }));
         }
         show(sheet.line(reader.kit.toggle("sort", "Newest first", "Among what is loaded", reader.newest, reader::order)));
+    }
+
+    private void home(String route) {
+        Panel.closeAll();
+        if (!route.equals(reader.destination)) app.navigate(route);
     }
 
     void inbox() {

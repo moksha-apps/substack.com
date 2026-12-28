@@ -171,6 +171,22 @@ final class Motion {
         });
     }
 
+    /** The same for a card in a sideways row: its neighbours close the gap. */
+    static void slot(View card, int width, boolean open) {
+        if (!on(card.getContext())) { card.setVisibility(open ? View.VISIBLE : View.GONE); return; }
+        card.setVisibility(View.VISIBLE);
+        run(card.getContext(), STATE, !open, at -> {
+            card.getLayoutParams().width = Math.max(1, (int) (width * (open ? at : 1 - at)));
+            card.setAlpha((float) (open ? at : 1 - at));
+            card.requestLayout();
+        }, () -> {
+            card.getLayoutParams().width = width;
+            card.setAlpha(1);
+            if (!open) card.setVisibility(View.GONE);
+            card.requestLayout();
+        });
+    }
+
     /** Digits roll in the direction of the change. */
     static void roll(TextView label, CharSequence next, boolean up) {
         if (label.getText().toString().contentEquals(next)) return;

@@ -32,13 +32,15 @@ final class Talk {
         this.app = app;
     }
 
-    static void newestThreadsFirst(List<JSONObject> rows) {
+    static void newestThreadsFirst(List<JSONObject> rows) { sortThreads(rows, false); }
+
+    static void sortThreads(List<JSONObject> rows, boolean oldest) {
         List<List<JSONObject>> threads = new ArrayList<>();
         for (JSONObject row : rows) {
             if (threads.isEmpty() || row.optInt("depth") == 0) threads.add(new ArrayList<>());
             threads.get(threads.size() - 1).add(row);
         }
-        threads.sort((a, b) -> Long.compare(b.get(0).optLong("stamp"), a.get(0).optLong("stamp")));
+        threads.sort((a, b) -> (oldest ? -1 : 1) * Long.compare(b.get(0).optLong("stamp"), a.get(0).optLong("stamp")));
         rows.clear();
         for (List<JSONObject> thread : threads) rows.addAll(thread);
     }

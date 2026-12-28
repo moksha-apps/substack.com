@@ -397,7 +397,7 @@ public final class MainActivity extends ComponentActivity {
                 if (!reader.story.jumpTo(uri.getFragment())) site(null);
                 return;
             }
-            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route))) navigate(route);
+            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else {
             if (player != null) stopMedia();
@@ -448,9 +448,10 @@ public final class MainActivity extends ComponentActivity {
 
     void navigate(String target) {
         if (sensitive(target)) { reader.openSection(target); return; }
-        if (isDetail(target) || isProfile(target) || isPodcastList(target) ||
+        if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
-            boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1]);
+            boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1])
+                || Topics.beside(path, target);
             if (!tab && !target.equals(path) && !sensitive(path)) {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
@@ -465,7 +466,9 @@ public final class MainActivity extends ComponentActivity {
 
     /** The direction a page comes from: deeper, a neighbouring tab, or simply another place. */
     private Stage.Move direction(String target) {
-        if (isDetail(target) || isProfile(target) && !isProfile(path) || isPodcastList(target)) return Stage.Move.PUSH;
+        if (Topics.beside(path, target)) return Topics.of(path) != Topics.of(target) ? Stage.Move.FADE
+            : Topics.tab(target) > Topics.tab(path) ? Stage.Move.NEXT : Stage.Move.PREVIOUS;
+        if (isDetail(target) || isProfile(target) && !isProfile(path) || isPodcastList(target) || Topics.branch(target)) return Stage.Move.PUSH;
         int from = Bars.tab(path), to = Bars.tab(target);
         if (from != to) return from < 0 || to < 0 ? Stage.Move.FADE : to > from ? Stage.Move.NEXT : Stage.Move.PREVIOUS;
         java.util.List<String> tabs = java.util.Arrays.asList(target.startsWith("/inbox/podcasts") ? Bars.PODCASTS : Bars.INBOX);

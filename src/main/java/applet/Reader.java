@@ -45,6 +45,7 @@ final class Reader {
     final ProgressBar progress;
     final Bars bars;
     final Cards cards;
+    final Topics topics;
     final Story story;
     final Talk talk;
     final Menus menus;
@@ -131,6 +132,7 @@ final class Reader {
         });
         bars = new Bars(this, app, header, strip, footer);
         cards = new Cards(this, app);
+        topics = new Topics(this, app);
         story = new Story(this, app);
         talk = new Talk(this, app);
         menus = new Menus(this, app);
@@ -263,6 +265,30 @@ final class Reader {
 
     // Marks that live on the phone
 
+    /** People taken out of the suggestions on this phone. */
+    boolean dismissed(JSONObject person) {
+        return markStore != null && markStore.getStringSet("people", java.util.Set.of()).contains(person.optString("target").toLowerCase(Locale.ROOT));
+    }
+
+    void dismiss(JSONObject person, View card) {
+        if (markStore == null) return;
+        remove(person, true);
+        Motion.slot(card, dp(168), false);
+        String owner = anchorOwner;
+        notice("Removed from suggestions", "Undo", () -> {
+            if (markStore == null || !owner.equals(anchorOwner)) return;
+            remove(person, false);
+            Motion.slot(card, dp(168), true);
+        });
+    }
+
+    private void remove(JSONObject person, boolean gone) {
+        java.util.Set<String> all = new java.util.HashSet<>(markStore.getStringSet("people", java.util.Set.of()));
+        String target = person.optString("target").toLowerCase(Locale.ROOT);
+        if (gone) all.add(target); else all.remove(target);
+        markStore.edit().putStringSet("people", all).apply();
+    }
+
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
     boolean isRead(String link) { return readHere != null && readHere.contains(link); }
 
@@ -355,7 +381,7 @@ final class Reader {
 
     private void filterRows() {
         JSONArray source = rows();
-        if (source != null && note && newest) {
+        if (source != null && note && (newest || category.equals("Oldest"))) {
             List<JSONObject> replies = new ArrayList<>();
             visibleRows = new JSONArray();
             for (int i = 0; i < source.length(); i++) {
@@ -363,11 +389,11 @@ final class Reader {
                 if ("reply".equals(block.optString("kind"))) replies.add(block);
                 else visibleRows.put(block);
             }
-            Talk.newestThreadsFirst(replies);
+            Talk.sortThreads(replies, !newest);
             for (JSONObject reply : replies) visibleRows.put(reply);
             return;
         }
-        boolean inInbox = inbox(), home = destination.equals("/");
+        boolean inInbox = inbox(), home = Topics.feed(destination);
         String query = localQuery.toLowerCase(Locale.ROOT);
         if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest && !destination.startsWith("/inbox/podcasts")) {
             visibleRows = source;
@@ -596,7 +622,11 @@ final class Reader {
 
     void sortReplies() {
         contents = readerDialog().setTitle("Sort replies")
-            .options(new String[]{"Top", "Newest"}, newest ? 1 : 0, (d, i) -> { d.dismiss(); order(i == 1); }).show();
+            .options(new String[]{"Top", "Newest", "Oldest"}, newest ? 1 : category.equals("Oldest") ? 2 : 0, (d, i) -> {
+                d.dismiss();
+                category = i == 2 ? "Oldest" : "All";
+                order(i == 1);
+            }).show();
     }
 
     String sectionName() {
@@ -609,10 +639,11 @@ final class Reader {
         if (destination.startsWith("/inbox/podcasts")) return "Podcasts";
         if (destination.startsWith("/inbox")) return "Inbox";
         if (MainActivity.isProfile(destination)) return page == null ? "Profile" : destination.split("/")[1];
+        if (Topics.branch(destination)) return topics.title(destination);
         return switch (destination) {
+            case Topics.FOLLOWING -> "Following";
             case "/chat" -> "Chat";
             case "/activity" -> "Activity";
-            case "/explore" -> "Explore";
             case "/settings" -> "Settings";
             default -> "Substack";
         };
@@ -758,6 +789,7 @@ final class Reader {
             case "explore" -> new View[]{kit.button("Explore", "search", Kit.Look.FILLED, false, () -> app.navigate("/explore"))};
             case "write" -> new View[]{kit.button("Write a note", "edit", Kit.Look.FILLED, false, () -> app.writeNote())};
             case "message" -> new View[]{kit.button("New message", "compose", Kit.Look.FILLED, false, menus::newMessage)};
+            case "people" -> new View[]{kit.button("Find people", "user", Kit.Look.FILLED, false, () -> app.navigate(Topics.PEOPLE))};
             case "search" -> new View[]{kit.button("Search again", "search", Kit.Look.FILLED, false, this::search)};
             default -> new View[]{kit.button("Check on Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site(null))};
         };
@@ -769,6 +801,8 @@ final class Reader {
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
+            if (destination.equals(Topics.FOLLOWING)) return new String[]{"Nothing from people you follow yet", "Follow a few writers and their notes show here.", "people"};
+            if (destination.equals("/inbox/paid")) return new String[]{"No paid posts yet", "Posts from publications you pay for show here.", "explore"};
             if (destination.equals("/inbox/history")) return new String[]{"Nothing read yet", "Posts you open show here.", "explore"};
             if (inbox()) return new String[]{"No letters yet", "Subscribe to a publication and its posts arrive here.", "explore"};
             if (destination.equals("/chat")) return new String[]{"No chats yet", "Write to someone, or join a chat from a publication you read.", "message"};
@@ -781,6 +815,9 @@ final class Reader {
             return new String[]{"Sign in again", "Your saved posts and drafts are still on this phone.", ""};
         if (article && !confirmed) return new String[]{note ? "This note didn't open" : "This post didn't open", "Substack didn't answer.", ""};
         if (destination.equals("/chat") && !confirmed) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
+        if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
+        if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
+        if (MainActivity.isPodcastList(destination)) return new String[]{"Podcasts didn't load", "Episodes you downloaded still play.", ""};
         if (status.startsWith("Waiting") || status.startsWith("Still") || status.startsWith("Couldn"))
             return new String[]{"Substack didn't answer", "Try again, or open the original page.", ""};
         return new String[]{status, "", ""};
@@ -833,8 +870,8 @@ final class Reader {
     final java.util.Map<String, String> health = new java.util.HashMap<>();
 
     static String part(String route) {
-        return route.equals("/") ? "Home" : route.startsWith("/inbox/podcasts") ? "Podcasts" : route.startsWith("/inbox") ? "Inbox"
-            : route.startsWith("/chat") ? "Chat" : "";
+        return Topics.feed(route) ? "Home" : route.startsWith("/inbox/podcasts") ? "Podcasts" : route.startsWith("/inbox") ? "Inbox"
+            : route.startsWith("/chat") ? "Chat" : Topics.branch(route) ? "Explore" : "";
     }
 
     private void noteHealth(String status) {
@@ -922,7 +959,7 @@ final class Reader {
     /** New content for the page already on screen. */
     private void update(String path, JSONObject data, JSONArray rows) {
         String first = rows.optJSONObject(0).optString("target"), shown = rows().optJSONObject(0).optString("target");
-        if (path.equals("/") && (scrolling || list.canScrollVertically(-1)) && !first.equals(shown)) {
+        if (Topics.feed(path) && (scrolling || list.canScrollVertically(-1)) && !first.equals(shown)) {
             pendingHome = data;
             offerNew(rows, shown);
             return;
@@ -985,7 +1022,9 @@ final class Reader {
         if (article && !note) view.addFooterView(story.ending(), null, false);
         more = kit.button(continuation(page), null, Kit.Look.PLAIN, false, this::tapMore);
         LinearLayout foot = kit.column();
-        foot.setPadding(dp(16), dp(10), dp(16), dp(path.equals("/") ? 84 : 26));
+        foot.setPadding(dp(16), dp(10), dp(16), dp(Topics.feed(path) ? 84 : 26));
+        if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "You're up to date", "That's everything from people you follow.",
+            kit.button("Go to For you", null, Kit.Look.OUTLINED, true, () -> app.navigate("/"))));
         foot.addView(more, -1, -2);
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
@@ -1010,7 +1049,7 @@ final class Reader {
         FrameLayout sheet = new FrameLayout(app);
         sheet.setBackgroundColor(paper);
         sheet.addView(view, -1, -1);
-        if (path.equals("/")) home(sheet);
+        if (Topics.feed(path)) home(sheet);
         stage.show(sheet);
         view.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView of, int state) {
@@ -1054,8 +1093,7 @@ final class Reader {
                 () -> { if (app.shelf != null) app.shelf.browse(); }));
         if (path.equals("/chat")) box.addView(kit.line("mail", "Message requests", "From people you don't follow", kit.chevron(),
             () -> app.verifiedVisit(null, "Open Requests in Chat to review them")));
-        if (path.equals("/explore")) box.addView(kit.line("spark", "Your interests", "Choose what Substack suggests", kit.chevron(),
-            () -> app.site("/settings", "Choose Interests in your content preferences")));
+        topics.head(box, path, page);
         if (path.equals("/inbox/media") || path.startsWith("/inbox/podcasts")) {
             episodesLine = kit.column();
             fillEpisodes();
@@ -1183,7 +1221,6 @@ final class Reader {
 
     void moved(Changes.Kind kind, String key) {
         cards.moved(key);
-        if (kind == Changes.Kind.FOLLOW) you.moved(key);
     }
 
     void refused(Changes.Kind kind, String key, boolean unsure) {
