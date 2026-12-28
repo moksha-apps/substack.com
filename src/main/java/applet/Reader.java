@@ -1095,7 +1095,8 @@ final class Reader {
             if (unread) box.addView(text("Unread",13,accent,Typeface.DEFAULT_BOLD));
             String kind = row.optBoolean("mention") ? "Mention" : row.optString("category");
             JSONArray others = row.optJSONArray("others");
-            if (others != null) kind = (1 + others.length()) + " like notifications";
+            if (others != null) kind = prefs.getBoolean("hideCounts",false)
+                ? "Likes" : (1 + others.length()) + " like notifications";
             if (!row.optString("when").isEmpty()) kind += (kind.isEmpty() ? "" : " · ") + row.optString("when");
             if (!kind.isEmpty()) box.addView(text(kind,13,muted,Typeface.DEFAULT));
             box.addView(subject);
@@ -1583,7 +1584,8 @@ final class Reader {
             for (var thread : threads) orderedComments.addAll(thread);
         }
         int count = commentAdapter.getCount();
-        if (count > 0) commentStatus.setText("Showing " + count + " visible comments and replies");
+        if (count > 0) commentStatus.setText(prefs.getBoolean("hideCounts",false)
+            ? "Comments and replies" : "Showing " + count + " visible comments and replies");
         else if (page.has("comments")) commentStatus.setText(discussionSettled ? "No visible comments yet" : "Checking for visible comments…");
         commentAdapter.notifyDataSetChanged();
     }
@@ -2237,7 +2239,8 @@ final class Reader {
         add.accept("Open Substack", () -> app.site(null));
         for (int i = 0; i < PATHS.length; i++) {
             String route = PATHS[i];
-            add.accept(SECTIONS[i], () -> openSection(route));
+            if (route.equals("/settings")) add.accept(SECTIONS[i], this::settings);
+            else add.accept(SECTIONS[i], () -> openSection(route));
         }
         add.accept("Phone alerts", this::alerts);
         add.accept("About this app", this::about);
@@ -2274,6 +2277,71 @@ final class Reader {
         contents.getWindow().setLayout(-1, app.getResources().getDisplayMetrics().heightPixels * 3 / 4);
     }
 
+    private void settings() {
+        LinearLayout panel = column();
+        panel.setBackgroundColor(paper);
+        panel.setPadding(dp(16),dp(8),dp(16),0);
+        EditText query = ArticleDraft.draftField(app,"Find a setting",80);
+        query.setSingleLine();
+        query.setTextColor(ink);
+        query.setHintTextColor(muted);
+        panel.addView(query,-1,-2);
+        LinearLayout results = column();
+        ScrollView scroll = new ScrollView(app);
+        scroll.addView(results);
+        panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        AlertDialog dialog = readerDialog().setTitle("Settings").setView(panel)
+            .setNegativeButton("Close",null).create();
+        for (ReaderSetting option : ReaderSetting.values()) {
+            Button row = button(option.title, () -> {
+                if (contents != dialog || !dialog.isShowing()) return;
+                dialog.dismiss();
+                switch (option) {
+                    case READING -> appearance();
+                    case ALERTS -> alerts();
+                    case STORAGE -> temporaryImages();
+                    case BROWSER -> MokshaSettings.show(app);
+                    case ABOUT -> about();
+                    case SITE -> openSection("/settings");
+                }
+            });
+            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            row.setTextColor(ink);
+            results.addView(row,-1,-2);
+        }
+        TextView empty = text("No matching settings",16,muted,Typeface.DEFAULT);
+        empty.setVisibility(View.GONE);
+        results.addView(empty);
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void afterTextChanged(android.text.Editable s) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {
+                boolean found = false;
+                for (ReaderSetting option : ReaderSetting.values()) {
+                    boolean show = option.matches(s.toString());
+                    results.getChildAt(option.ordinal()).setVisibility(show ? View.VISIBLE : View.GONE);
+                    found |= show;
+                }
+                empty.setVisibility(found ? View.GONE : View.VISIBLE);
+                scroll.scrollTo(0,0);
+            }
+        });
+        contents = dialog;
+        dialog.show();
+    }
+
+    private void temporaryImages() {
+        String size = android.text.format.Formatter.formatFileSize(app,artwork.cachedBytes());
+        AlertDialog.Builder prompt = readerDialog().setTitle("Temporary images")
+            .setMessage(size + " in the image cache. Clearing it leaves images on screen, drafts, local saves and exported files alone. Images can load again as you read.")
+            .setNegativeButton("Close",null);
+        if (artwork.cachedBytes() > 0) prompt.setPositiveButton("Clear cache",(dialog,which) -> {
+            artwork.trimCache();
+            Toast.makeText(app,"Image cache cleared",Toast.LENGTH_SHORT).show();
+        });
+        contents = prompt.show();
+    }
+
     private void alerts() {
         android.content.Intent intent = new android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, app.getPackageName());
@@ -2307,12 +2375,15 @@ final class Reader {
 
     private void appearance() {
         String[] options = {THEMES[0], THEMES[1], THEMES[2], "Smaller text", "Larger text",
-            "Line spacing · " + SPACING[spacing], screen.getKeepScreenOn() ? "Allow screen sleep" : "Keep screen awake"};
+            "Line spacing · " + SPACING[spacing], screen.getKeepScreenOn() ? "Allow screen sleep" : "Keep screen awake",
+            prefs.getBoolean("hideCounts",false) ? "Show like and comment counts" : "Hide like and comment counts"};
         options[theme] += "  ✓";
         contents = readerDialog().setTitle("Appearance · " + size + " sp").setItems(options, (dialog, i) -> {
             if (i < 3) {
                 prefs.edit().putString("theme", THEMES[i]).apply();
                 palette(THEMES[i]);
+            } else if (i == 7) {
+                prefs.edit().putBoolean("hideCounts",!prefs.getBoolean("hideCounts",false)).apply();
             } else if (i == 6) {
                 screen.setKeepScreenOn(!screen.getKeepScreenOn());
                 prefs.edit().putBoolean("keepAwake", screen.getKeepScreenOn()).apply();

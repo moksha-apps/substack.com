@@ -129,6 +129,12 @@ final class Artwork {
         }
     }
 
+    int cachedBytes() { return images.size(); }
+
+    // A manual trim leaves visible images and live requests alone. Only an
+    // owner change or shutdown should invalidate the attached view bindings.
+    void trimCache() { images.evictAll(); }
+
     void clear() {
         generation++;
         for (Request request : requests.values()) {
