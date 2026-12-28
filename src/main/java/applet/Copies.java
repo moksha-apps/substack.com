@@ -203,16 +203,16 @@ final class Copies {
         return ticket;
     }
 
-    /** Removes the copies after this long, unless their posts come back first. */
-    void removeAfter(Collection<String> links, Object ticket, long wait) {
-        handler.postDelayed(() -> new Thread(() -> {
+    /** Removes the copies once Undo is no longer offered, unless their posts came back. */
+    void remove(Collection<String> links, Object ticket) {
+        new Thread(() -> {
             synchronized (Copies.class) {
                 for (String link : links) if (place(link) != null && LEAVING.remove(place(link).getPath(), ticket)) {
                     stop(place(link).getPath());
                     delete(place(link));
                 }
             }
-        }, "offline-copy-removal").start(), wait);
+        }, "offline-copy-removal").start();
     }
 
     /** The copies of posts that are saved now stay. */

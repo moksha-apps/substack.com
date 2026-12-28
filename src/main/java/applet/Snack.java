@@ -12,17 +12,32 @@ import android.widget.TextView;
 
 /** One short message above the tabs, with one thing to do about it. */
 final class Snack {
-    private static final String TAG = "snack";
     private Snack() {}
 
-    static void show(Activity app, Kit kit, String words) { show(app, kit, words, null, null); }
+    /** What a message offers. It ends once: by the tap, or by the message going away for any reason. */
+    private static final class Offer {
+        private final Runnable lapsed;
+        private boolean over;
+        Offer(Runnable lapsed) { this.lapsed = lapsed; }
 
-    static void show(Activity app, Kit kit, String words, String action, Runnable run) {
-        if (app.isFinishing() || app.isDestroyed()) return;
+        boolean take() {
+            if (over) return false;
+            return over = true;
+        }
+
+        void lapse() { if (take() && lapsed != null) lapsed.run(); }
+    }
+
+    static void show(Activity app, Kit kit, String words) { show(app, kit, words, null, null, null); }
+
+    /** Runs one of the two: what the button does, or what follows when the offer ended without it. */
+    static void show(Activity app, Kit kit, String words, String action, Runnable run, Runnable lapsed) {
+        Offer offer = new Offer(lapsed);
+        if (app.isFinishing() || app.isDestroyed()) { offer.lapse(); return; }
         ViewGroup host = app.findViewById(android.R.id.content);
         clear(app);
         LinearLayout bar = kit.row();
-        bar.setTag(TAG);
+        bar.setTag(offer);
         bar.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable back = new GradientDrawable();
         back.setColor(kit.p.night);
@@ -40,7 +55,12 @@ final class Snack {
             button.setMinimumWidth(kit.dp(48));
             button.setPadding(kit.dp(12), 0, kit.dp(12), 0);
             Kit.role(button, android.widget.Button.class);
-            kit.tap(button, () -> { drop(bar); run.run(); });
+            kit.tap(button, () -> {
+                if (!offer.take()) return;
+                button.setEnabled(false);
+                drop(bar);
+                run.run();
+            });
             bar.addView(button);
         }
         FrameLayout.LayoutParams place = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
@@ -55,8 +75,7 @@ final class Snack {
         bar.postDelayed(() -> drop(bar), time(app, action != null));
     }
 
-    /** How long a notice stays, so work that waits for Undo knows when the offer has ended. */
-    static int time(Activity app, boolean action) {
+    private static int time(Activity app, boolean action) {
         int wait = action ? 5000 : 3000;
         AccessibilityManager access = app.getSystemService(AccessibilityManager.class);
         return access == null || android.os.Build.VERSION.SDK_INT < 29 ? wait : access.getRecommendedTimeoutMillis(wait,
@@ -65,13 +84,20 @@ final class Snack {
 
     static void clear(Activity app) {
         ViewGroup host = app.findViewById(android.R.id.content);
-        View old = host.findViewWithTag(TAG);
-        if (old != null) host.removeView(old);
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            View old = host.getChildAt(i);
+            if (!(old.getTag() instanceof Offer offer)) continue;
+            old.setTag(null);
+            host.removeView(old);
+            offer.lapse();
+        }
     }
 
     private static void drop(View bar) {
-        if (bar.getParent() == null || bar.getTag() == null) return;
+        if (!(bar.getTag() instanceof Offer offer)) return;
         bar.setTag(null);
+        offer.lapse();
+        if (bar.getParent() == null) return;
         Motion.fadeOut(bar, null);
     }
 }

@@ -140,7 +140,7 @@ final class Shelf {
                 handler.post(() -> {
                     if (!closed && (ticket == write || clean != null)) reader.notice("Your phone is full, so that wasn't saved.", "Try again", () -> {
                         changed(clean, then);
-                        if (clean == null) tell("Saved on this phone", null, null);
+                        if (clean == null && then == null) tell("Saved on this phone", null, null);
                     });
                 });
             }
@@ -211,16 +211,21 @@ final class Shelf {
         List<String> left = new ArrayList<>();
         for (Library.Item item : gone) left.add(item.link);
         Object leaving = copies.leave(left);
-        changed(null, done -> copies.removeAfter(left, leaving, Snack.time(app, true) + 1000L));
-        tell(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", () -> {
+        Runnable lapsed = () -> copies.remove(left, leaving);
+        Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
             Shelf now = app.shelf;
-            if (now == null || !now.owner.equals(owner) || !now.ready()) return;
+            if (now == null || !now.owner.equals(owner) || !now.ready()) { lapsed.run(); return; }
             for (Library.Item item : gone) {
                 item.tags.retainAll(now.book.categories);
                 now.book.save(item, "");
             }
             now.changed();
+        };
+        // The copies go when Undo does, so it never brings back a post without its copy.
+        changed(null, stored -> {
+            if (closed || app.isDestroyed()) lapsed.run();
+            else reader.notice(gone.size() == 1 ? "Removed from saved" : gone.size() + " posts removed", "Undo", undo, lapsed);
         });
     }
 

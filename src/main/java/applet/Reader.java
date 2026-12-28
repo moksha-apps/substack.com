@@ -224,7 +224,9 @@ final class Reader {
     boolean hideCounts() { return prefs.getBoolean("hideCounts", false); }
 
     void notice(String words) { Snack.show(app, kit, words); }
-    void notice(String words, String action, Runnable tap) { Snack.show(app, kit, words, action, tap); }
+    void notice(String words, String action, Runnable tap) { notice(words, action, tap, null); }
+    /** What follows runs when the message goes away without a tap. */
+    void notice(String words, String action, Runnable tap, Runnable lapsed) { Snack.show(app, kit, words, action, tap, lapsed); }
 
     // Who is signed in
 
