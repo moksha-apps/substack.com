@@ -35,7 +35,7 @@ final class Listening {
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {
             StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.shelf == null).append(app.playback.tape.unclaimed());
-            for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id);
+            for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id).append(told(job));
             for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row)).append(reader.named(row));
             // Progress changes the numbers only, so a row under a finger stays where it is.
             if (sign.toString().equals(shown[0])) {
@@ -76,7 +76,7 @@ final class Listening {
         }
         if (!store.waiting().isEmpty()) box.addView(kit.eyebrow("Downloading"));
         for (Downloads.Job job : store.waiting()) {
-            LinearLayout line = kit.offer(null, title(job.row), amount(job),
+            LinearLayout line = kit.offer(null, told(job) ? words(job.row) : "Episode", amount(job),
                 kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), null);
             TextView label = find(line, amount(job));
             if (label != null) amounts.put(job, label);
@@ -160,8 +160,13 @@ final class Listening {
     }
 
     private String title(JSONObject row) {
-        return !reader.named(row) ? "Downloaded episode" : row.optString("headline", row.optString("text", "Episode").split("\n", 2)[0]);
+        return reader.named(row) ? words(row) : "Downloaded episode";
     }
+
+    private static String words(JSONObject row) { return row.optString("headline", row.optString("text", "Episode").split("\n", 2)[0]); }
+
+    /** Whether a download that isn't finished may show its name. Until its turn comes, only the account's own list has named it. */
+    private boolean told(Downloads.Job job) { return reader.proven() || Access.marked(job.row); }
 
     private String amount(Downloads.Job job) {
         if (job.received == 0) return "Waiting";
