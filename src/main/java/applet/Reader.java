@@ -1526,17 +1526,13 @@ final class Reader {
     /** Plays an episode, from a time when it is not negative. A free or downloaded one needs no page. */
     void play(JSONObject row, int from) {
         Playback playback = app.playback;
-        if (playback.tape.playing(Downloads.id(row))) {
+        if (playback.tape.playing(Downloads.id(row)) || playback.onPage(Downloads.id(row))) {
             if (from >= 0) playback.seekMedia(playback.key(), from);
             playback.mediaCommand("resume");
         } else if (app.heldBack()) {
             return;
-        } else if (app.shelf != null && (app.shelf.downloads.has(row) || app.shelf.downloads.offered(row))) playback.play(row, from);
-        else if (article && Downloads.id(row).equals(Downloads.id(original()))) {
-            playback.playMedia();
-            playback.startAt = from;
         } else if (!Downloads.id(row).isEmpty()) {
-            // The list didn't say where the recording is. Substack is asked about this one episode.
+            // Whatever a list or the open page says, Substack is asked about this one episode.
             playback.play(row, from);
         } else {
             playback.playAll(Collections.singletonList(Shelf.link(row)));

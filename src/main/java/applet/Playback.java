@@ -20,6 +20,9 @@ import org.json.JSONObject;
  * The one player of this window. It shows either Substack's own player on the open page or the phone's
  * {@link Tape}, and it owns the browser's sound. Replacing a player, ending the list and losing the account
  * are {@link #clear}, {@link #stop} and {@link #leave}.
+ *
+ * A page plays only for the {@link Start} of a press. Whenever it isn't certain that a page is silent, the browser is
+ * muted, and only the person lifts that.
  */
 final class Playback implements Tape.Screen {
     private final MainActivity app;
@@ -35,11 +38,11 @@ final class Playback implements Tape.Screen {
     private boolean controlling;
     private final ArrayDeque<String> queuedControls = new ArrayDeque<>();
     private int statusFailures;
-    private final Runnable refreshPlayer = () -> mediaCommand("status");
-    /** The Play that a Resume on Substack's own player came from. */
-    private int resumeWish;
-    /** The list is on its way to the page of its next episode, so its sleep timer stays. */
-    private boolean moving;
+    private final Runnable refreshPlayer = () -> send("status");
+    /** The press that a page plays for. */
+    private Start press;
+    /** Goes up when a command must not wait for the one before it, whose answer then no longer counts. */
+    private int commands;
     /** Where a page's player should start, or a negative number. */
     int startAt = -1;
     private String resumeKey = "";
@@ -68,31 +71,50 @@ final class Playback implements Tape.Screen {
         if (tape.screen == this) tape.play(row, from, reader.proven());
     }
 
+    /** Pressed for a page, and nothing sounds yet. */
+    private boolean due() { return tape.holds(press) && press.pending(); }
+
     /** Whether Play was pressed for this episode and nothing sounds yet, on the phone or on its page. */
     boolean preparing(String id) {
-        EpisodeRun run = coming != null ? coming : episodes;
-        return tape.playing(id) ? tape.preparing() : waiting != null && run != null && !id.isEmpty() && id.equals(Downloads.id(run.route()));
+        return tape.playing(id) ? tape.preparing() : due() && !id.isEmpty() && id.equals(press.episode);
     }
 
-    /** Back ends a Play that is still being prepared here, before it goes anywhere. A page on its way is left by Back itself. */
+    /** Something was pressed and doesn't sound yet, so Back is there to end it. */
+    boolean pending() { return tape.awaited() || due() || waiting != null; }
+
+    /** Whether the open page's own player has this episode. */
+    boolean onPage(String id) {
+        return player != null && !local && !id.isEmpty() && id.equals(Downloads.id(app.path)) && !resumeKey.isEmpty();
+    }
+
+    /** Back ends a Play that is still being prepared, wherever that is. */
     boolean giveUp() {
-        if (!tape.awaited()) return false;
+        if (!pending()) return false;
         stop();
         return true;
     }
 
+    /** The person leaves the applet. A Play that hasn't sounded yet stays behind, paused. */
+    void leaving() {
+        if (tape.awaited()) tape.command("pause");
+        else if (due() || waiting != null) interrupt("");
+    }
+
     /** The buttons on the screen that start an episode and show that it is being prepared. */
-    private final java.util.Set<PlayKey> keys = new java.util.HashSet<>();
+    private final java.util.Set<Runnable> keys = new java.util.HashSet<>();
 
-    void watch(PlayKey key, boolean on) { if (on) keys.add(key); else keys.remove(key); }
+    void watch(Runnable key, boolean on) { if (on) keys.add(key); else keys.remove(key); }
 
-    private void tell() { for (PlayKey key : List.copyOf(keys)) key.show(); }
+    private void tell() {
+        for (Runnable key : List.copyOf(keys)) key.run();
+        app.way();
+    }
 
     /** Says that an episode's page is on its way, above the tabs, until its player is there or the person cancels. */
     private android.view.View waiting;
 
     private void await(String title) {
-        settled();
+        if (waiting != null) return;
         Kit kit = reader.kit;
         android.widget.LinearLayout bar = kit.row();
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -100,11 +122,14 @@ final class Playback implements Tape.Screen {
         bar.setPadding(kit.dp(16), kit.dp(7), kit.dp(4), kit.dp(7));
         android.widget.LinearLayout words = kit.column();
         words.addView(Kit.clamp(kit.text(title, 14, 700, kit.p.onNight), 1));
-        words.addView(Kit.clamp(kit.text("Preparing on Substack's page…", 12.5f, 400, kit.p.nightMuted), 2));
+        android.widget.TextView now = Kit.clamp(kit.text("", 12.5f, 400, kit.p.nightMuted), 2);
+        now.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        words.addView(now);
         bar.addView(words, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
         bar.addView(Player.cancel(kit, this::stop));
         waiting = bar;
         reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new android.widget.LinearLayout.LayoutParams(-1, -2));
+        now.setText("Preparing on Substack's page…");
         tell();
     }
 
@@ -114,111 +139,128 @@ final class Playback implements Tape.Screen {
         tell();
     }
 
-    /** Asks before a page opens, because that leaves what the person is reading. Without sound the same answer restores it. */
-    private void offer(List<String> links, int at, boolean ask) {
-        String owner = app.owner();
-        EpisodeRun first = new EpisodeRun(owner, links);
-        if (first.count() == 0) { reader.notice("No playable episode links"); return; }
-        if (!tape.playing(Downloads.id(first.route()))) tape.park(null, links, at);
-        String turn = tape.turn();
-        Runnable go = () -> {
-            if (owner == null || !owner.equals(app.owner()) || !tape.on() || !turn.equals(tape.turn())) return;
-            String title = player == null ? "Episode" : player.headline();
-            tape.depart();
-            playPages(links, at, title);
+    /** An answer that comes later counts only for the player, the owner and the slot it was asked about. */
+    private Runnable bound(Runnable then) {
+        String owner = app.owner(), turn = tape.turn();
+        int slot = app.slot, wish = tape.wish();
+        return () -> {
+            if (owner != null && owner.equals(app.owner()) && slot == app.slot && turn.equals(tape.turn()) && wish == tape.wish()) then.run();
+            else reader.notice("That offer has expired. Press Play again.");
         };
-        if (!quiet && !ask) { go.run(); return; }
-        if (restorePrompt != null) restorePrompt.dismiss();
-        String page = "Opening its page on Substack may mark it as read, and may need a tap on Substack's player.";
-        restorePrompt = reader.readerDialog().setTitle(quiet ? "Restore sound and play?" : "Play on Substack's page?")
-            .setMessage((tape.why().isEmpty() ? "" : tape.why() + " ") + page
-                + (quiet ? " The browser is muted. Other embedded media may still be playing." : ""))
-            .setPositiveButton(quiet ? "Restore and play" : "Open and play", (dialog, which) -> {
-                if (!quiet) go.run();
-                else if (app.session == null) reader.notice("Substack is still connecting", "Try again", () -> offer(links, at, ask));
-                else setQuiet(false, confirmed -> { if (!quiet) go.run(); });
-            }).setNegativeButton("Cancel", null).show();
     }
 
+    /** Asks before a page opens, because that leaves what the person is reading. The browser stays as silent as it is. */
+    private void offer(List<String> links, int at) {
+        EpisodeRun first = new EpisodeRun(app.owner(), links);
+        if (first.count() == 0) { reader.notice("No playable episode links"); return; }
+        String id = Downloads.id(first.route());
+        if (!tape.playing(id)) tape.park(null, links, at, "");
+        if (restorePrompt != null) restorePrompt.dismiss();
+        String title = title();
+        Runnable go = bound(() -> { if (tape.playing(id)) playPages(links, at, title, tape.depart(id)); });
+        String page = "Opening the page on Substack may mark it as read, and may need a tap on Substack's player.";
+        restorePrompt = reader.readerDialog().setTitle(title.isEmpty() ? "Play this episode on Substack's page?" : "Play “" + title + "” on Substack's page?")
+            .setMessage((tape.why().isEmpty() ? "" : tape.why() + "\n\n") + page
+                + (quiet ? "\n\nThe browser is muted, so the page opens silent. Restore sound there, then tap Play on Substack's player." : ""))
+            .setPositiveButton(quiet ? "Open muted" : "Open and play", (dialog, which) -> go.run())
+            .setNegativeButton("Cancel", null).show();
+    }
+
+    /** The name of the episode in the player, or nothing while only its address is known. */
+    private String title() { return tape.row().optString("headline").equals(Tape.UNNAMED) ? "" : player == null ? "" : player.headline(); }
+
     /** Plays from Substack's own player on each episode's page. It goes on only while the Play it came from still counts. */
-    private void playPages(List<String> links, int at, String title) {
+    private void playPages(List<String> links, int at, String title, Start start) {
         String owner = app.owner();
         long ticket = app.generation;
-        if (owner == null || !app.current(ticket) || player != null) return;
-        EpisodeRun run = new EpisodeRun(owner,links);
+        EpisodeRun run = new EpisodeRun(owner, links);
         run.pauseAt = tape.sleepAt();
-        run.wish = tape.wish();
         run.from = at;
-        if (run.count() == 0) { reader.notice("No playable episode links"); return; }
+        if (!tape.holds(start) || !app.current(ticket) || app.session == null || player != null) {
+            park(run, "Substack is still connecting.");
+            return;
+        }
         coming = run;
-        await(title);
+        press = start;
+        await(title.isEmpty() ? "Episode" : title);
         app.session.accountScope("main").whenCompleteAsync((proof, error) -> {
             if (coming != run) return;
+            if (!app.current(ticket) || !owner.equals(app.owner()) || player != null || !tape.holds(start)) { park(run, ""); return; }
+            if (error != null || proof.filter(owner::equals).isEmpty()) {
+                park(run, "Substack didn't confirm your account.");
+                app.fail(ticket);
+                return;
+            }
             coming = null;
-            if (!app.current(ticket) || !owner.equals(app.owner()) || player != null) { settled(); return; }
-            if (error != null || proof.filter(owner::equals).isEmpty()) { settled(); app.fail(ticket); return; }
-            if (quiet || !tape.wants(run.wish)) { park(run); if (quiet) soundNotice(); return; }
-            moving = true;
-            app.navigate(run.route());
-            moving = false;
-            waitForEpisode(run, title);
+            episodes = run;
+            if (!app.path.equals(run.route())) { app.navigate(run.route()); return; }
+            // It is open already, so it isn't read again.
+            if (reader.page == null || reader.page.optString("media").isEmpty()) park(run, "This page has no player that the applet can start.");
+            else openEpisode(reader.page, owner);
         }, app.main);
     }
 
-    /** The Play was called off before the page could start, so the episode waits in the player. */
-    private void park(EpisodeRun run) {
+    /** The Play is over before the page could sound, so the episode waits in the player. Without words nobody needs to be told. */
+    private void park(EpisodeRun run, String why) {
         coming = episodes = null;
+        press = null;
         settled();
-        tape.park(null, run.links(), run.from);
+        tape.park(null, run.links(), run.from, why);
+        if (!why.isEmpty()) again(why);
     }
 
-    private void waitForEpisode(EpisodeRun run, String title) {
-        episodes = run;
-        await(title);
-        // The page can be read more than once before it is ready, so only the run itself says whether this still counts.
-        app.handler.postDelayed(() -> {
-            if (episodes != run || player != null) return;
-            park(run);
-            reader.notice("The episode's page didn't get ready", "Try again", () -> tape.command("resume"));
-        }, 40000);
+    private void again(String why) { reader.notice(why, "Try again", bound(() -> tape.command("resume"))); }
+
+    /** Nothing sounded in time, and the press is over. */
+    @Override public void late() {
+        if (coming != null) park(coming, "Substack didn't confirm your account in time.");
+        else if (episodes != null && player == null) park(episodes, "The episode's page didn't get ready in time.");
+        else if (player != null && !local) halt("Substack's player didn't begin in time. Tap Play on its player.");
+        tell();
     }
 
     /** The page of the next episode is here. */
     void openEpisode(JSONObject page, String owner) {
-        if (episodes == null || player != null || page.optString("media").isEmpty()) return;
-        if (quiet || !"Audio".equals(page.optString("media")) || !episodes.start(owner,app.path,SystemClock.elapsedRealtime())) {
-            episodes = null;
-            settled();
-            reader.notice("Play all stopped","Open player",this::playMedia);
+        EpisodeRun run = episodes;
+        if (run == null || player != null || opening || page.optString("media").isEmpty()) return;
+        if (!tape.holds(press)) { park(run, ""); return; }
+        if (!"Audio".equals(page.optString("media")) || !run.start(owner,app.path,SystemClock.elapsedRealtime())) {
+            stop();
+            reader.notice("This page has no episode that the applet can start.","Open player",this::playMedia);
             return;
         }
-        if (!tape.wants(episodes.wish)) { park(episodes); return; }
-        int from = episodes.from;
-        episodes.from = -1;
-        settled();
-        playMedia();
-        if (player != null) startAt = from;
+        mount(run);
     }
 
+    /** Opens the controls for the page's own player. That starts nothing. */
     void playMedia() {
         if (tape.on()) stop();
         if (player != null && player.compact) { togglePlayer(); return; }
-        if (!app.current(app.generation) || player != null || app.owner() == null || !MainActivity.isDetail(app.path)) return;
+        if (!opening) mount(null);
+    }
+
+    /** The controls are on their way, and wait until the page before them is known to be silent. */
+    private boolean opening;
+
+    private void mount(EpisodeRun run) {
         long ticket = app.generation;
-        if (quiet) {
-            if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = reader.readerDialog().setTitle("Restore browser sound?")
-                .setMessage("Other embedded media may still be playing.")
-                .setPositiveButton("Restore and open", (dialog, which) -> {
-                    if (app.current(ticket)) setQuiet(false, confirmed -> { if (app.current(ticket)) playMedia(); });
-                }).setNegativeButton("Cancel", null).show();
+        opening = false;
+        if (!app.current(ticket) || player != null || app.session == null || app.owner() == null || !MainActivity.isDetail(app.path)) return;
+        if (pausing) {
+            opening = true;
+            app.handler.postDelayed(() -> {
+                if (!opening) return;
+                opening = false;
+                if (app.current(ticket) && episodes == run) mount(run);
+            }, 150);
             return;
         }
         reader.stopVoice();
         exposedMedia = true;
-        pauseTicket++;
         Player strip = new Player(reader, null);
         player = strip;
+        startAt = run == null ? -1 : run.from;
+        if (run != null) run.from = -1;
         app.session.place("main", PagePlace.TOUCH).whenCompleteAsync((placed, error) -> {
             if (!app.current(ticket) || player != strip) return;
             if (error != null || !Boolean.TRUE.equals(placed)) {
@@ -227,8 +269,19 @@ final class Playback implements Tape.Screen {
                 return;
             }
             app.root.addView(strip, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-            mediaCommand(episodes == null ? "status" : "startEpisode");
+            // A muted page only opens. What sounds there needs its own press.
+            if (quiet && run != null) { tape.quit(); press = null; }
+            show(strip.state());
+            settled();
+            send(run != null && tape.holds(press) ? "startEpisode" : "status");
         }, app.main);
+    }
+
+    /** What the page's player says, and what the applet knows about it. */
+    private void show(JSONObject state) {
+        try { player.update(state.put("preparing", due()).put("quiet", quiet)); }
+        catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+        tell();
     }
 
     // Only the native controls move. The current media element, playback key,
@@ -289,137 +342,191 @@ final class Playback implements Tape.Screen {
     }
 
     private CompletableFuture<JSONObject> control(String operation) {
-        String args = "{\"route\":" + JSONObject.quote(app.path) + ",\"operation\":" + JSONObject.quote(operation)
-            + ",\"key\":" + JSONObject.quote(resumeKey)
-            + (operation.equals("speed") ? ",\"rate\":" + rate() : "")
-            + (operation.equals("seek") ? ",\"seconds\":" + seekSeconds : "") + "}";
+        String args;
+        try {
+            // The page checks who and what this is for at the moment it runs.
+            JSONObject all = new JSONObject().put("route", app.path).put("operation", operation).put("key", resumeKey);
+            String id = Downloads.id(app.path);
+            if (app.owner() != null) all.put("owner", app.owner());
+            if (!id.isEmpty()) all.put("episode", id);
+            if (operation.equals("speed")) all.put("rate", rate());
+            if (operation.equals("seek")) all.put("seconds", seekSeconds);
+            if (starts(operation)) all.put("until", System.currentTimeMillis() + (press == null ? 0 : press.left()));
+            args = all.toString();
+        } catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
         return app.session.control("main", "playback", args, MainActivity.JSON, value -> {
             try { return new JSONObject(value); }
             catch (Exception invalid) { throw new IllegalArgumentException(); }
         });
     }
 
+    private static boolean starts(String operation) { return operation.equals("startEpisode") || operation.equals("resume"); }
+
     void mediaCommand(String operation) {
         if (tape.on()) { tape.command(operation); return; }
         if (player == null || !app.current(app.generation)) return;
-        if (operation.equals("pause")) tape.callOff();
-        if (operation.equals("resume")) resumeWish = tape.ask();
-        send(operation);
+        switch (operation) {
+            case "pause" -> halt("");
+            case "resume" -> {
+                if (tape.holds(press) || resumeKey.isEmpty()) return;
+                if (quiet) { soundNotice(); return; }
+                press = tape.press(Downloads.id(app.path));
+                show(player.state());
+                send(operation);
+            }
+            default -> send(operation);
+        }
+    }
+
+    /**
+     * Pauses the page's player and ends the press it played for. This waits for no other command. Without a clear
+     * answer the browser is muted and the episode waits in the player.
+     */
+    private void halt(String words) {
+        Player strip = player;
+        tape.quit();
+        press = null;
+        if (strip == null || local || app.session == null) return;
+        int mine = ++commands;
+        controlling = true;
+        queuedControls.clear();
+        app.handler.removeCallbacks(refreshPlayer);
+        show(strip.state());
+        Consumer<JSONObject> answer = state -> {
+            if (mine != commands || player != strip) return;
+            commands++;
+            controlling = false;
+            if (state == null || !state.optBoolean("paused")) {
+                interrupt("Substack's player didn't confirm the pause, so the browser is muted.");
+                return;
+            }
+            accept(strip, "pause", state);
+            if (!words.isEmpty() && player == strip) reader.notice(words);
+        };
+        app.handler.postDelayed(() -> answer.accept(null), 2000);
+        control("pause").whenCompleteAsync((state, error) -> answer.accept(error == null ? state : null), app.main);
     }
 
     /** Sends one command, or lets it wait for the one before it. Waiting does not make it a new Play. */
     private void send(String operation) {
-        if (player == null || !app.current(app.generation)) return;
+        if (player == null || local || !app.current(app.generation)) return;
         if (controlling) {
-            if (operation.equals("resume")) {
-                if (!resumeKey.isEmpty() && !queuedControls.contains("pause") && !queuedControls.contains("resume"))
-                    queuedControls.addLast(operation);
-                return;
-            }
-            if (operation.equals("pause")) {
-                queuedControls.remove("resume");
-                if (!queuedControls.contains("pause")) queuedControls.addFirst(operation);
-            } else if (!operation.equals("status") && queuedControls.size() < 12) {
+            if (!operation.equals("status") && queuedControls.size() < 12 && !(starts(operation) && queuedControls.contains(operation)))
                 queuedControls.addLast(operation);
-            }
             return;
         }
         Player strip = player;
         long ticket = app.generation;
+        int mine = ++commands;
         controlling = true;
         app.handler.removeCallbacks(refreshPlayer);
         app.session.accountScope("main").whenCompleteAsync((scope, failure) -> {
-            if (!app.current(ticket) || player != strip) return;
+            if (!app.current(ticket) || player != strip || mine != commands) return;
             if (failure != null || scope.isEmpty() || !scope.get().equals(app.owner())) {
                 stop();
                 app.fail(ticket);
                 return;
             }
-            if (operation.equals("startEpisode") && quiet) { stop(); soundNotice(); return; }
             // Called off while the page got ready: its player stays open and paused.
-            boolean held = operation.equals("startEpisode") && (episodes == null || !tape.wants(episodes.wish))
-                || operation.equals("resume") && !tape.wants(resumeWish);
+            boolean held = starts(operation) && (quiet || !due());
             boolean seek = operation.equals("seek");
             if (seek) queuedControls.remove("seek");
             String action = held || seek && !seekKey.equals(resumeKey) ? "status" : operation;
             control(action).whenCompleteAsync((state, error) -> {
-                if (!app.current(ticket) || player != strip) return;
+                if (!app.current(ticket) || player != strip || mine != commands) return;
                 controlling = false;
-                if (error != null || state == null) {
-                    queuedControls.remove("resume");
-                    if (operation.equals("startEpisode")) {
-                        episodes = null;
-                        reader.notice("Play all stopped. Check the website player.");
-                    } else if (operation.equals("speed") || operation.equals("captions")) {
-                        reader.notice("Control unavailable on this player");
-                    } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
-                        reader.notice("Seek unconfirmed. Check the player.");
-                    } else if (!operation.equals("status") || ++statusFailures >= 3) {
-                        stop();
-                        reader.notice("Player unavailable. Open the original on Substack.");
-                        return;
-                    }
-                } else {
-                    statusFailures = 0;
-                    reader.recordProgress(app.owner(), app.path, resumeKey, state);
-                    EpisodeRun run = episodes;
-                    List<String> rest = java.util.List.of();
-                    if (run != null) {
-                        EpisodeRun.Status next = run.observe(app.owner(),app.path,state.optString("key"),
-                            state.optString("endedKey"),SystemClock.elapsedRealtime());
-                        if (next != EpisodeRun.Status.WAIT) episodes = null;
-                        if (next == EpisodeRun.Status.NEXT) rest = run.links();
-                    }
-                    String finished = state.optString("endedKey");
-                    if (!finished.isEmpty() && finished.equals(resumeKey) && (run != null || strip.compact)) {
-                        if (tape.lastEpisode()) stop();
-                        else { clear(); tape.carry(rest); }
-                        return;
-                    }
-                    if (!resumeKey.equals(state.optString("key"))) {
-                        if (strip.compact) {
-                            stop();
-                            return;
-                        }
-                        queuedControls.remove("speed");
-                        queuedControls.remove("captions");
-                        queuedControls.removeIf(op -> op.equals("forward") || op.equals("rewind") || op.equals("seek"));
-                        queuedControls.remove("resume");
-                    } else if (!state.optBoolean("paused"))
-                        queuedControls.remove("resume");
-                    boolean fresh = resumeKey.isEmpty() && !state.optString("key").isEmpty();
-                    resumeKey = state.optString("key");
-                    // Play was pressed in Substack's own player.
-                    if (operation.equals("status") && strip.state().optBoolean("paused", true) && !state.optBoolean("paused")
-                        && !queuedControls.contains("pause")) tape.ask();
-                    strip.update(state);
-                    // A new episode takes the speed chosen last time.
-                    if (!state.optBoolean("paused") && !resumeKey.isEmpty()) tape.leaveQueue(Downloads.id(app.path));
-                    if (fresh && startAt >= 0) {
-                        seekKey = resumeKey;
-                        seekSeconds = startAt;
-                        startAt = -1;
-                        queuedControls.addLast("seek");
-                    }
-                    if (fresh && Math.abs(rate() - state.optDouble("rate", 1)) > .01) queuedControls.addLast("speed");
-                    // Once the sound plays, the article comes back above a small player.
-                    if (strip.started && !strip.settled && !resumeKey.isEmpty()) {
-                        strip.settled = true;
-                        if (!strip.compact && reader.hearing()) togglePlayer();
-                    }
+                if (error == null && state != null) { accept(strip, operation, state); return; }
+                if (starts(action)) {
+                    halt("Substack's player didn't take the start. Tap Play on its player.");
+                    return;
                 }
-                if (!queuedControls.isEmpty()) send(queuedControls.removeFirst());
-                else app.handler.postDelayed(refreshPlayer, 1200);
+                if (operation.equals("speed") || operation.equals("captions")) {
+                    reader.notice("Control unavailable on this player");
+                } else if (seek || operation.equals("rewind") || operation.equals("forward")) {
+                    reader.notice("Seek unconfirmed. Check the player.");
+                } else if (++statusFailures >= 3) {
+                    interrupt("Substack's player stopped answering, so the browser is muted.");
+                    return;
+                }
+                proceed();
             }, app.main);
         }, app.main);
     }
 
+    private void proceed() {
+        if (!queuedControls.isEmpty()) send(queuedControls.removeFirst());
+        else app.handler.postDelayed(refreshPlayer, due() ? 400 : 1200);
+    }
+
+    /** The page answered. What it says can end a press. Only a tap on its own player makes a new one. */
+    private void accept(Player strip, String operation, JSONObject state) {
+        statusFailures = 0;
+        reader.recordProgress(app.owner(), app.path, resumeKey, state);
+        EpisodeRun run = episodes;
+        List<String> rest = List.of();
+        if (run != null) {
+            EpisodeRun.Status next = run.observe(app.owner(),app.path,state.optString("key"),
+                state.optString("endedKey"),SystemClock.elapsedRealtime());
+            if (next != EpisodeRun.Status.WAIT) episodes = null;
+            if (next == EpisodeRun.Status.NEXT) rest = run.links();
+        }
+        String finished = state.optString("endedKey"), key = state.optString("key");
+        if (!finished.isEmpty() && finished.equals(resumeKey) && (run != null || strip.compact)) {
+            if (tape.lastEpisode()) stop();
+            else { clear(); tape.carry(rest); }
+            return;
+        }
+        sheet = state.optString("sheet", sheet);
+        boolean paused = state.optBoolean("paused", true), sounds = state.optBoolean("sounding") && !quiet && !key.isEmpty();
+        if (!resumeKey.equals(key)) {
+            if (strip.compact) { stop(); return; }
+            queuedControls.clear();
+        }
+        boolean fresh = resumeKey.isEmpty() && !key.isEmpty();
+        resumeKey = key;
+        if (!paused && !tape.holds(press)) {
+            boolean tapped = !strip.compact && state.optBoolean("tapped");
+            if (!tapped) {
+                interrupt("Something played on the page without Play, so the browser is muted.");
+                return;
+            }
+            if (sounds) press = tape.press(Downloads.id(app.path));
+        }
+        if (tape.holds(press)) {
+            if (press.pending() && sounds) press.sounded();
+            else if (press.pending() && state.optBoolean("refused")) {
+                halt("The page wants your own tap. Tap Play on Substack's player.");
+                return;
+            } else if (press.heard() && paused) { tape.quit(); press = null; }
+        }
+        boolean heard = tape.holds(press) && press.heard();
+        show(state);
+        if (heard) tape.leaveQueue(Downloads.id(app.path));
+        if (fresh && startAt >= 0) {
+            seekKey = resumeKey;
+            seekSeconds = startAt;
+            startAt = -1;
+            queuedControls.addLast("seek");
+        }
+        // A new episode takes the speed chosen last time.
+        if (fresh && Math.abs(rate() - state.optDouble("rate", 1)) > .01) queuedControls.addLast("speed");
+        // Once the sound plays, the article comes back above a small player.
+        if (heard && !strip.settled) {
+            strip.settled = true;
+            if (!strip.compact && reader.hearing()) togglePlayer();
+        }
+        proceed();
+    }
+
     private int pauseTicket;
-    private boolean pauseUnconfirmed;
+    /** The document whose player was last seen here. */
+    private String sheet = "";
+    /** A page was asked to be silent and hasn't answered yet. */
+    private boolean pausing;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
-                if (!tape.on()) interrupt();
+                if (!tape.on()) interrupt("Paused, because the headphones came out.");
             }
         }
     };
@@ -427,66 +534,97 @@ final class Playback implements Tape.Screen {
     private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
     private int soundTicket, pendingLinks;
 
-    /** Only a tap comes here. Coming back to the applet never restores the sound by itself. */
+    /** Only a tap comes here. The page is silenced first, so nothing is heard until the person starts it. */
     private void restoreSound() {
         if (!quiet || !app.started) return;
-        if (app.session == null || app.switching) { reader.notice("Substack is still connecting", "Restore sound", this::restoreSound); return; }
-        setQuiet(false, confirmed -> {
-            if (!confirmed) return; // What couldn't be confirmed was already said.
-            if (pendingLinks == 0) outsideMedia = false;
-            reader.notice("Browser sound is back on");
-        });
+        Session client = app.session;
+        String owner = app.owner();
+        if (client == null || app.switching || owner == null && !app.website) {
+            reader.notice("Substack is still connecting", "Restore sound", this::restoreSound);
+            return;
+        }
+        long ticket = app.generation;
+        int slot = app.slot;
+        Player strip = player;
+        String path = app.path;
+        java.util.function.BooleanSupplier same = () -> app.session == client && app.started && !app.switching && app.generation == ticket
+            && slot == app.slot && java.util.Objects.equals(owner, app.owner()) && player == strip && path.equals(app.path);
+        Runnable silent = () -> control("stopLocal").whenCompleteAsync((state, error) -> {
+            if (!same.getAsBoolean()) { soundNotice("The page changed, so the browser stays muted."); return; }
+            if (error != null || state == null || !state.optBoolean("paused")) {
+                soundNotice("The page couldn't be paused, so the browser stays muted.");
+                return;
+            }
+            setQuiet(false, "", confirmed -> {
+                if (!confirmed || !same.getAsBoolean()) {
+                    setQuiet(true, "The sound couldn't be restored safely, so the browser stays muted.", null);
+                    return;
+                }
+                if (pendingLinks == 0) outsideMedia = false;
+                reader.notice(strip != null && !local ? "Sound is back. Tap Play on Substack's player." : "Browser sound is back on");
+                if (strip != null && !local) { show(strip.state()); send("status"); }
+            });
+        }, app.main);
+        // On the website itself nobody is proved, and the page in front is the person's own choice.
+        if (owner == null) { silent.run(); return; }
+        client.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (error == null && scope.filter(owner::equals).isPresent() && same.getAsBoolean()) silent.run();
+            else soundNotice("Substack didn't confirm your account, so the browser stays muted.");
+        }, app.main);
     }
+
+    /** For the controls under the page's player. */
+    void unmute() { restoreSound(); }
 
     private Panel restorePrompt;
 
-    private void soundNotice() {
-        if (app.website && app.started && !app.switching) {
+    private void soundNotice() { soundNotice(muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted"); }
+
+    private void soundNotice(String words) {
+        if (!app.started || !quiet) return;
+        if (app.website && !app.switching) {
             if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = reader.readerDialog()
-                .setMessage("Restore browser sound? Embedded media may still be playing.")
+            restorePrompt = reader.readerDialog().setMessage(words)
                 .setNegativeButton("Keep muted", null)
-                .setPositiveButton("Restore sound", (dialog, which) -> {
-                    if (app.website && app.started && !app.switching && quiet) setQuiet(false);
-                }).show();
+                .setPositiveButton("Restore sound", (dialog, which) -> restoreSound()).show();
             return;
         }
-        reader.notice(muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted", "Restore sound", this::restoreSound);
+        reader.notice(words, "Restore sound", this::restoreSound);
     }
 
-    private void setQuiet(boolean muted) { setQuiet(muted, null); }
-
-    private void setQuiet(boolean muted, Consumer<Boolean> restored) {
-        Session client = app.session;
-        if (client == null) return;
+    /** Changes the browser's sound. Unless it is confirmed to be back, it counts as muted, also after a restart. */
+    private void setQuiet(boolean muted, String words, Consumer<Boolean> restored) {
         int ticket = ++soundTicket;
-        boolean wasConfirmed = muteConfirmed;
         muteConfirmed = false;
         if (muted) {
             quiet = true;
             app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().putBoolean("quiet-" + app.slot, true).apply();
         }
+        Session client = app.session;
+        if (client == null) return; // The next session of this slot opens muted.
         client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
             if (app.session != client || soundTicket != ticket || app.isDestroyed()) return;
-            if (error == null && Boolean.TRUE.equals(ok)) {
-                quiet = muteConfirmed = muted;
-            } else if (!muted && !wasConfirmed) {
-                // Unsupported WebViews cannot confirm a mute or its removal.
-                quiet = false;
-                reader.notice("Check sound in the website player.");
+            boolean confirmed = error == null && Boolean.TRUE.equals(ok);
+            if (muted) {
+                muteConfirmed = confirmed;
+                if (words.isEmpty()) soundNotice(); else soundNotice(words);
+                return;
             }
-            if (!quiet) app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().remove("quiet-" + app.slot).apply();
-            if (app.started && quiet) soundNotice();
-            else if (app.started && restored != null) restored.accept(error == null && Boolean.TRUE.equals(ok));
+            if (confirmed) {
+                quiet = false;
+                app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().remove("quiet-" + app.slot).apply();
+            }
+            restored.accept(confirmed);
         }, app.main);
     }
 
     /**
-     * The window is going away or the headphones came out. A page can't be trusted to pause, so it is muted too.
-     * The episode stays in the player, paused where it was.
+     * The window is going away, the headphones came out or a page isn't surely silent. It is muted, and the episode
+     * stays in the player, paused where it was.
      */
-    private void interrupt() {
-        tape.callOff();
+    private void interrupt(String words) {
+        tape.quit();
+        press = null;
         EpisodeRun run = coming != null ? coming : episodes;
         List<String> rest = run == null ? List.of() : run.links();
         JSONObject about = null;
@@ -499,44 +637,48 @@ final class Playback implements Tape.Screen {
         }
         coming = episodes = null;
         settled();
-        if (app.session != null && (exposedMedia || outsideMedia || app.website || player != null || app.visit != null)) {
-            setQuiet(true);
-            if (player != null) clear();
-            else pauseOutput(false);
-        }
-        if (app.owner() != null) tape.park(about, rest, at);
+        hushPages(words);
+        if (app.owner() != null) tape.park(about, rest, at, words);
     }
 
-    private void pauseOutput(boolean hadPlayer) {
+    /** Mutes every page that could sound. */
+    private void hushPages(String words) {
+        if (app.session == null || !exposedMedia && !outsideMedia && !app.website && app.visit == null && (player == null || local)) return;
+        setQuiet(true, words, null);
+        if (player != null && !local) clear(); else silence();
+    }
+
+    /** Asks the page to pause whatever it plays. Without a clear answer in two seconds the browser is muted. */
+    private void silence() {
         Session client = app.session;
         if (client == null) return;
         int ticket = ++pauseTicket;
-        app.handler.postDelayed(() -> {
-            if (ticket == pauseTicket && app.session == client) {
-                pauseTicket++;
-                pauseUnconfirmed = true;
-                if (app.started) showPauseWarning();
-            }
-        }, 2000);
-        pauseAttempt(client, ticket, 0, hadPlayer);
+        pausing = true;
+        app.handler.postDelayed(() -> { if (ticket == pauseTicket && app.session == client) doubtful(); }, 2000);
+        attempt(client, ticket, 0);
     }
 
-    private void pauseAttempt(Session client, int ticket, int attempt, boolean hadPlayer) {
+    private void doubtful() {
+        pauseTicket++;
+        pausing = false;
+        if (!quiet) setQuiet(true, "Substack's page didn't confirm the pause, so the browser is muted.", null);
+    }
+
+    private void attempt(Session client, int ticket, int tried) {
         if (app.session != client || ticket != pauseTicket || app.isDestroyed()) return;
+        String before = sheet;
         control("stopLocal").whenCompleteAsync((state, error) -> {
             if (app.session != client || ticket != pauseTicket || app.isDestroyed()) return;
-            int observed = error == null && state != null ? state.optInt("observed", -1) : -1;
-            // Mute covers outside sheets and embedded players. It cannot confirm a pause.
-            if (observed == 0 && !hadPlayer && muteConfirmed) {
+            // Another document answers, so the one that played is gone. Nothing to pause in the same one says nothing.
+            if (error == null && state != null && state.optBoolean("paused") && (state.optInt("observed") > 0
+                    || before.isEmpty() || !state.optString("sheet").isEmpty() && !before.equals(state.optString("sheet")))) {
                 pauseTicket++;
+                pausing = false;
+                sheet = "";
                 return;
             }
-            if (observed > 0 && state.optBoolean("paused")) {
-                pauseTicket++;
-                pauseUnconfirmed = false;
-                return;
-            }
-            if (attempt < 2) app.handler.postDelayed(() -> pauseAttempt(client, ticket, attempt + 1, hadPlayer), 180);
+            if (tried < 2) app.handler.postDelayed(() -> attempt(client, ticket, tried + 1), 180);
+            else doubtful();
         }, app.main);
     }
 
@@ -545,6 +687,8 @@ final class Playback implements Tape.Screen {
     /** Takes the player away for the one that follows. The list and the sleep timer stay. */
     private void clear() {
         coming = episodes = null;
+        press = null;
+        opening = false;
         settled();
         if (trouble != null) trouble.dismiss();
         trouble = null;
@@ -561,8 +705,9 @@ final class Playback implements Tape.Screen {
         queuedControls.clear();
         statusFailures = 0;
         controlling = false;
+        commands++;
         if (app.session != null && page) {
-            pauseOutput(true);
+            silence();
             app.session.place("main", PagePlace.COVERED);
         }
     }
@@ -579,7 +724,7 @@ final class Playback implements Tape.Screen {
         if (tape.on()) return;
         // The page that an episode waits for is only being read again.
         if (episodes != null && player == null && app.path.equals(episodes.route())) return;
-        if (moving) clear(); else stop();
+        stop();
     }
 
     /** The account left, so nothing it was playing may go on. */
@@ -597,7 +742,7 @@ final class Playback implements Tape.Screen {
 
     /** Shows the player of this account. Up next and what was heard come back only when the account is proved. */
     void attach(String owner) {
-        tape.owner(owner, owner.equals(app.owner()));
+        tape.owner(owner, owner.equals(app.owner()), app.slot);
         tape.show(this);
         tape.restore();
         int waiting = tape.unclaimed();
@@ -640,8 +785,8 @@ final class Playback implements Tape.Screen {
     /** The window left the screen. */
     void hide() {
         prompted();
-        if (tape.awaited()) tape.command("pause"); // Leaving ends a Play that hasn't sounded yet.
-        if (!tape.on()) interrupt();
+        leaving();
+        if (tape.on()) hushPages(""); else interrupt("");
         // Only a known rest lets the list go on. Without that word, or with a page that never got to say who is
         // here, the cause is unknown, and nothing will answer behind the window.
         if (!rested || tape.unsure()) lapse();
@@ -651,7 +796,6 @@ final class Playback implements Tape.Screen {
 
     void shown() {
         if (quiet) soundNotice();
-        else if (pauseUnconfirmed) showPauseWarning();
     }
 
     /** The website is in front. Its own players can sound there. */
@@ -671,7 +815,9 @@ final class Playback implements Tape.Screen {
 
     /** A slot that was muted when it closed opens muted. */
     void connected() {
-        if (app.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("quiet-" + app.slot, false)) setQuiet(true);
+        pausing = false; // The pages of the session before are gone.
+        sheet = "";
+        if (app.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
     }
 
     void refreshMetrics() { if (player != null) player.refreshMetrics(); }
@@ -680,11 +826,6 @@ final class Playback implements Tape.Screen {
         app.unregisterReceiver(unplugged);
         aside();
         if (!tape.backed && tape.screen == null) tape.end();
-    }
-
-    private void showPauseWarning() {
-        pauseUnconfirmed = false;
-        reader.notice("Check playback on Substack. Pause was not confirmed.");
     }
 
     // What the phone's own player reports
@@ -711,42 +852,34 @@ final class Playback implements Tape.Screen {
 
     @Override public void asleep() {
         EpisodeRun run = coming != null ? coming : episodes;
-        coming = episodes = null;
-        if (player != null && !local) mediaCommand("pause");
-        else if (run != null) park(run);
+        if (player != null && !local) halt("Paused by the sleep timer");
+        else if (run != null) park(run, "");
     }
 
     @Override public void elsewhere(List<String> links, int at, boolean asked) {
         if (!reader.proven()) {
-            tape.park(null, links, at);
+            tape.park(null, links, at, tape.why());
             reader.notice("This episode plays on its own page once Substack confirms your account");
             return;
         }
-        if (asked) offer(links, at, true);
-        else {
-            // The list belongs to this owner and to the Play it came from. A later one has nothing to do with it.
-            String owner = app.owner();
-            int wish = tape.wish();
-            reader.notice("The next episode plays on its own page", "Open", () -> {
-                if (owner == null || !owner.equals(app.owner()) || tape.wish() != wish) return;
-                offer(links, at, false);
-            });
-        }
+        if (asked) offer(links, at);
+        // The list belongs to this owner and to the Play it came from. A later one has nothing to do with it.
+        else reader.notice("The next episode plays on its own page", "Open", bound(() -> offer(links, at)));
     }
 
-    @Override public void broke(boolean kept) {
-        JSONObject row = tape.row();
+    @Override public void broke(boolean unreadable) {
         if (trouble != null) trouble.dismiss();
-        boolean stuck = kept && !reader.proven();
+        JSONObject row = tape.row();
+        boolean stuck = unreadable && !reader.proven();
         Panel.Builder words = reader.readerDialog().setTitle("This episode won't play")
-            .setMessage(stuck ? "The file on this phone can't be read. You can remove it once Substack confirms your account." : kept ? "The file on this phone can't be read. Remove it and download it again." : "Substack's audio didn't load.")
+            .setMessage(tape.why() + (stuck ? " You can remove it once Substack confirms your account." : unreadable ? " Remove it and download it again." : ""))
             .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); });
-        if (!stuck) words.setPositiveButton(kept ? "Remove download" : "Try again", (d, i) -> {
-                if (row != tape.row()) return;
-                if (!kept) { tape.command("resume"); return; }
-                stop();
-                if (app.shelf != null) app.shelf.drop(List.of(row));
-            });
+        Runnable go = bound(() -> {
+            if (!unreadable) { tape.command("resume"); return; }
+            stop();
+            if (app.shelf != null) app.shelf.drop(List.of(row));
+        });
+        if (!stuck) words.setPositiveButton(unreadable ? "Remove download" : "Try again", (d, i) -> go.run());
         trouble = words.show();
     }
 }

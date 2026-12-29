@@ -329,8 +329,24 @@ public final class MainActivity extends ComponentActivity {
     private Away due;
 
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
+    /** Whether a page lies behind this one. */
+    private boolean deeper;
+
+    private void way(boolean open) {
+        deeper = open;
+        way();
+    }
+
+    /** Back is also there to end a Play that is still being prepared, on Home too. */
+    void way() { back.setEnabled(deeper || playback != null && playback.pending()); }
+
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
+            if (!deeper && !playback.pending()) { // Home had only a Play to end, and that is over.
+                way();
+                getOnBackPressedDispatcher().onBackPressed();
+                return;
+            }
             if (playback.player != null && !playback.player.compact) { playback.stop(); return; }
             if (playback.giveUp()) return;
             if (reader.leaveFind()) return;
@@ -376,7 +392,7 @@ public final class MainActivity extends ComponentActivity {
                 path = before;
                 if (routes != null) for (String route : routes) if (returnable(route)) history.addLast(route);
             }
-            back.setEnabled(!path.equals("/"));
+            way(!path.equals("/"));
             reader.destination(path);
             if (path.equals(before)) reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
             dirty = true;
@@ -418,7 +434,7 @@ public final class MainActivity extends ComponentActivity {
         prefs().edit().putBoolean("visiting-" + slot, true).apply();
         history.clear();
         path = "/";
-        back.setEnabled(false);
+        way(false);
         return next;
     }
 
@@ -683,7 +699,7 @@ public final class MainActivity extends ComponentActivity {
         trip = null;
         reader.arrive(direction(target), target, path);
         path = target;
-        back.setEnabled(true);
+        way(true);
         proofAttempts = recoveryAttempts = 0;
         read(true, true);
     }
@@ -724,7 +740,7 @@ public final class MainActivity extends ComponentActivity {
     private void display(String target) {
         proofAttempts = recoveryAttempts = 0;
         path = target;
-        back.setEnabled(!path.equals("/"));
+        way(!path.equals("/"));
         read(true);
     }
 
@@ -757,7 +773,7 @@ public final class MainActivity extends ComponentActivity {
         if (dirty && sensitive(path) && !confirmedVisit) {
             history.clear();
             path = "/";
-            back.setEnabled(false);
+            way(false);
         }
         if (phone) {
             dirty = true;
@@ -1427,7 +1443,7 @@ public final class MainActivity extends ComponentActivity {
         invalidate();
         playback.leave();
         history.clear();
-        back.setEnabled(false);
+        way(false);
         path = "/";
         lastOwner = failedDraft = checkedAtLaunch = null;
         savedVisit = null;
@@ -1867,6 +1883,12 @@ public final class MainActivity extends ComponentActivity {
                 (draft != null && draft.editing()))) {
             interruption(observedScope).edit().remove("article").remove("note").remove("reply").apply();
         }
+    }
+
+    /** Home and the recent apps come here before the window goes. */
+    @Override protected void onUserLeaveHint() {
+        playback.leaving();
+        super.onUserLeaveHint();
     }
 
     @Override protected void onStop() {

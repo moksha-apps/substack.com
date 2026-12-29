@@ -1,12 +1,44 @@
 // Bind native Resume to the same element and source the person already played.
 // Keep the source in the page, never expose it to the applet.
-let resumable: { item: HTMLMediaElement; source: string; key: string; route: string; account: string } | undefined;
-function pauseLocal(doc: Document) {
-  resumable = undefined;
-  const local = Array.from(doc.querySelectorAll<HTMLMediaElement>('audio,video'))
+let resumable: { item: HTMLMediaElement; source: string; key: string; route: string; account: string; from: number } | undefined;
+// Tells this document from the one before and after it.
+const sheet = crypto.randomUUID();
+// Everything that played here, because an element can play on after the page has taken it out.
+const played = new Set<HTMLMediaElement>();
+// The one start that the applet asked for. It ends by itself when nothing was heard in time.
+let attempt: { item: HTMLMediaElement; until: number; refused?: boolean } | undefined;
+// When the person last pressed something on the page, and the player that began because of it.
+let touched = 0;
+let tapped: HTMLMediaElement | undefined;
+function silence(doc: Document) {
+  attempt = undefined;
+  touched = 0;
+  const local = [...new Set([...doc.querySelectorAll<HTMLMediaElement>('audio,video'), ...played])]
     .filter(item => item.remote?.state !== 'connected');
   for (const item of local) if (!item.paused) item.pause();
-  return { paused: local.every(item => item.paused), observed: local.length };
+  return { paused: local.every(item => item.paused), observed: local.length, sheet };
+}
+function pauseLocal(doc: Document) {
+  resumable = tapped = undefined;
+  return silence(doc);
+}
+// Heard means that the time in the recording moves, and not that Play was accepted.
+function sounding(item: HTMLMediaElement) {
+  return resumable?.item === item && !item.paused && !item.ended && !item.muted && item.volume !== 0 &&
+    !(item.readyState < 3) && item.currentTime > resumable.from + 0.1;
+}
+function begin(item: HTMLMediaElement, until: number | undefined, failed: () => void) {
+  touched = 0;
+  tapped = undefined;
+  const mine: NonNullable<typeof attempt> = attempt = { item, until: until ?? Infinity };
+  void item.play().catch(() => {
+    mine.refused = true;
+    failed();
+  });
+  if (until !== undefined) setTimeout(() => {
+    if (attempt === mine && !sounding(item)) item.pause();
+    if (attempt === mine) attempt = undefined;
+  }, until - Date.now());
 }
 
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
@@ -1320,7 +1352,20 @@ startAgent(definePageModule({
     if (doc.location.pathname + doc.location.search === '/?from=sign-in') finishSignIn(doc);
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
-    doc.addEventListener('play', silenceHidden, true);
+    const press = (event: Event) => { if (event.isTrusted) touched = Date.now(); };
+    doc.addEventListener('click', press, true);
+    doc.addEventListener('keydown', press, true);
+    doc.addEventListener('play', event => {
+      silenceHidden();
+      const item = event.target;
+      if (!(item instanceof HTMLMediaElement)) return;
+      for (const old of played) if (old.paused && !old.isConnected) played.delete(old);
+      played.add(item);
+      // One press on the page is one start.
+      if (Date.now() - touched < 5000) tapped = item;
+      else if (tapped === item) tapped = undefined;
+      touched = 0;
+    }, true);
     doc.addEventListener('playing', event => {
       const item = event.target;
       if (!(item instanceof HTMLMediaElement) || !item.closest('article') || doc.hidden ||
@@ -1329,8 +1374,9 @@ startAgent(definePageModule({
       if (!account) { resumable = undefined; return; }
       // A buffer refill or seek can fire playing again for the same episode.
       if (resumable?.item === item && resumable.source === item.currentSrc && resumable.account === account &&
-          resumable.route === doc.location.pathname) return;
-      resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname, account};
+          resumable.route === doc.location.pathname) { resumable.from = item.currentTime; return; }
+      resumable = {item, source: item.currentSrc, key: crypto.randomUUID(), route: doc.location.pathname, account,
+        from: item.currentTime};
     }, true);
     doc.addEventListener('emptied', event => {
       if (resumable?.item === event.target) resumable = undefined;
@@ -1412,18 +1458,22 @@ startAgent(definePageModule({
       section.scrollIntoView({block: 'center', behavior: 'instant'});
       return true;
     },
-    playback(args: {route: string; operation: string; key?: string; seconds?: number; rate?: number}, doc: Document) {
+    playback(args: {route: string; operation: string; owner?: string; episode?: string; until?: number; key?: string;
+        seconds?: number; rate?: number}, doc: Document) {
       if (args.operation === 'stopLocal') return pauseLocal(doc);
+      // Pause is for everything here, also when the page is no longer the expected one.
+      if (args.operation === 'pause') silence(doc);
       const candidates = doc.querySelectorAll<HTMLMediaElement>('article video,article audio');
       if (candidates.length !== 1 || args.route !== doc.location.pathname) return null;
       const player = candidates[0];
       if (player.remote?.state === 'connected') return null;
       const account = owner(doc);
+      if (args.owner !== undefined && args.owner !== account) return null;
+      if (args.episode !== undefined && args.episode !== doc.location.pathname.replace(/^.*\/(?:p-)?/, '')) return null;
       const bound = resumable?.account === account && resumable?.item === player && resumable.source === player.currentSrc &&
         resumable.route === args.route && !player.error ? resumable.key : '';
       const key = player.ended ? '' : bound;
-      if (args.operation === 'pause') player.pause();
-      else {
+      if (args.operation !== 'pause') {
         if (!account) return null;
         switch (args.operation) {
           case 'speed':
@@ -1440,17 +1490,18 @@ startAgent(definePageModule({
             break;
           }
           case 'startEpisode':
+            if (args.until !== undefined && !(args.until > Date.now())) return null;
             if (doc.hidden || player.tagName !== 'AUDIO' || player.error || player.ended || player.loop ||
                 !/^\/(?:home|inbox)\/post\/(?:p-)?[0-9]+$/.test(args.route)) return null;
             // One attempt for this visible episode. Browser policy can still require a tap.
-            if (player.paused) void player.play().catch(() => {});
+            if (player.paused) begin(player, args.until, () => {});
             break;
           case 'resume':
-            if (!key || key !== args.key || doc.hidden || !player.paused) return null;
+            if (!key || key !== args.key || doc.hidden || !player.paused || resumable?.key !== key) return null;
+            if (args.until !== undefined && !(args.until > Date.now())) return null;
+            resumable.from = player.currentTime;
             // Never hold up Pause waiting on the network. The next status refresh confirms play.
-            void player.play().catch(() => {
-              if (resumable?.key === key) resumable = undefined;
-            });
+            begin(player, args.until, () => { if (resumable?.key === key) resumable = undefined; });
             break;
           case 'forward':
           case 'rewind':
@@ -1479,7 +1530,11 @@ startAgent(definePageModule({
       const current = tracks.find(t => t.mode === 'showing');
       const caption = Array.from(current?.activeCues ?? []).map(cue => 'text' in cue ? String(cue.text) : '').join(' ').slice(0,300);
       const loading = !player.paused && !player.ended && player.readyState < 3;
-      return { ...(loading ? {loading} : {}), key, endedKey:player.ended ? bound : '', rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
+      const marks = {
+        ...(loading ? {loading} : {}), ...(sounding(player) ? {sounding: true} : {}), ...(tapped === player ? {tapped: true} : {}),
+        ...(attempt?.item === player && attempt.refused ? {refused: true} : {}),
+      };
+      return { ...marks, sheet, key, endedKey:player.ended ? bound : '', rate: player.playbackRate, captions: !!current, available: tracks.length > 0, caption, seekable: !!key && player.seekable.length > 0, paused: player.paused, elapsed: Math.floor(player.currentTime), duration: Math.floor(player.duration) };
     },
   },
   readers: {

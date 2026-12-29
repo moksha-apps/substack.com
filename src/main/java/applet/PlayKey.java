@@ -5,6 +5,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import org.json.JSONObject;
 
 /** The Play button of an episode in a list. It answers a finger at once, turns while the episode is prepared, and then cancels. */
@@ -15,6 +16,10 @@ final class PlayKey extends FrameLayout {
     private final ImageButton key;
     private final ProgressBar ring;
     private Boolean preparing;
+    /** What the button said when the finger came down. A press that began as Cancel stays one. */
+    private Boolean meant;
+
+    private final Runnable shown = this::show;
 
     PlayKey(Reader reader, JSONObject row, String title) {
         super(reader.app);
@@ -35,7 +40,8 @@ final class PlayKey extends FrameLayout {
         // A list holds back the usual pressed look until it knows that this is no scroll.
         key.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) held.setVisibility(VISIBLE);
+            if (action == MotionEvent.ACTION_DOWN) { held.setVisibility(VISIBLE); meant = preparing; }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) v.postDelayed(() -> meant = null, 100);
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) held.setVisibility(INVISIBLE);
             return false;
         });
@@ -44,8 +50,37 @@ final class PlayKey extends FrameLayout {
     }
 
     private void press() {
-        if (reader.app.playback.preparing(Downloads.id(row))) reader.app.playback.stop();
-        else reader.play(row);
+        boolean cancel = Boolean.TRUE.equals(meant == null ? preparing : meant);
+        meant = null;
+        if (cancel) cancel(reader, row); else reader.play(row);
+    }
+
+    private static void cancel(Reader reader, JSONObject row) {
+        Playback playback = reader.app.playback;
+        String id = Downloads.id(row);
+        if (playback.preparing(id) || playback.tape.playing(id) || playback.onPage(id)) playback.stop();
+    }
+
+    /** Gives a button with words the same states. What it says never changes under a finger. */
+    static TextView follow(Reader reader, JSONObject row, TextView button) {
+        CharSequence words = button.getText();
+        boolean[] cancels = {false};
+        Runnable show = new Runnable() {
+            @Override public void run() {
+                boolean now = reader.app.playback.preparing(Downloads.id(row));
+                if (now == cancels[0]) return;
+                if (button.isPressed()) { button.postDelayed(this, 150); return; }
+                cancels[0] = now;
+                button.setText(now ? "Preparing. Cancel" : words);
+                button.setCompoundDrawables(new Glyph(now ? "x" : "play", button.getCurrentTextColor(), reader.kit.dp(18)), null, null, null);
+            }
+        };
+        button.setOnClickListener(v -> { if (cancels[0]) cancel(reader, row); else if (!Panel.left(v)) reader.play(row); });
+        button.addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { reader.app.playback.watch(show, true); show.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { reader.app.playback.watch(show, false); }
+        });
+        return button;
     }
 
     void show() {
@@ -61,12 +96,12 @@ final class PlayKey extends FrameLayout {
 
     @Override protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        reader.app.playback.watch(this, true);
+        reader.app.playback.watch(shown, true);
         show();
     }
 
     @Override protected void onDetachedFromWindow() {
-        reader.app.playback.watch(this, false);
+        reader.app.playback.watch(shown, false);
         super.onDetachedFromWindow();
     }
 }

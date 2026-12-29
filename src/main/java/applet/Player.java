@@ -29,6 +29,8 @@ final class Player extends LinearLayout {
     private final Palette p;
     private JSONObject story;
     private final boolean local;
+    /** The episode whose preparing was said aloud. */
+    private String announced = "";
     private Panel full;
     private Controls strip, page;
     private TextView label, detail;
@@ -42,7 +44,7 @@ final class Player extends LinearLayout {
     /** The words of the episode that plays, read once its full player is open. Null until they arrive. */
     private java.util.List<Episode.Line> spoken;
     private String spokenOf = "", captioned = "";
-    boolean compact, changingSize, started, settled;
+    boolean compact, changingSize, settled;
 
     /** The bar for a page's own player, or for a downloaded episode when there is no page behind it. */
     Player(Reader reader, JSONObject local) {
@@ -127,7 +129,7 @@ final class Player extends LinearLayout {
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(11), 0, kit.dp(6), 0);
         label = Kit.clamp(kit.text(headline(), 14, 700, p.onNight), 1);
-        detail = Kit.clamp(kit.text("", 12.5f, 400, p.nightMuted), 1);
+        detail = Kit.clamp(kit.text("", 12.5f, 400, p.nightMuted), 2);
         words.addView(label);
         words.addView(detail);
         kit.tap(words, this::expand);
@@ -244,7 +246,6 @@ final class Player extends LinearLayout {
     void update(JSONObject next) {
         state = next;
         boolean paused = next.optBoolean("paused", true), bound = !next.optString("key").isEmpty();
-        if (!paused) started = true;
         if (strip != null) strip.update(next);
         if (page != null) {
             page.update(next);
@@ -255,9 +256,15 @@ final class Player extends LinearLayout {
         int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
         boolean veiled = next.optBoolean("veiled");
         line.setProgress(!veiled && length > 0 ? (int) (1000L * elapsed / length) : 0);
-        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("preparing") ? "Preparing…" : next.optBoolean("loading") ? "Loading…" : veiled ? paused ? "Paused" : "Playing" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+        String why = next.optString("why");
+        String at = !why.isEmpty() ? why : next.optBoolean("failed") ? "Didn't load" : next.optBoolean("preparing") ? "Preparing…" : next.optBoolean("loading") ? "Loading…" : veiled ? paused ? "Paused" : "Playing" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
             : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
-        if (!at.contentEquals(detail.getText())) detail.setText(at);
+        // Said once for each episode. The place and the rest change too often for that.
+        boolean news = next.optBoolean("preparing") && !announced.equals(Downloads.id(story));
+        if (news) announced = Downloads.id(story);
+        else if (!next.optBoolean("preparing")) announced = "";
+        detail.setAccessibilityLiveRegion(next.optBoolean("preparing") ? ACCESSIBILITY_LIVE_REGION_POLITE : ACCESSIBILITY_LIVE_REGION_NONE);
+        if (news || !at.contentEquals(detail.getText())) detail.setText(at);
         face(toggle, paused, p.onNight, 21);
         Kit.enable(toggle, bound);
         boolean preparing = next.optBoolean("preparing");
@@ -343,7 +350,7 @@ final class Player extends LinearLayout {
     private final class Controls extends LinearLayout implements SeekBar.OnSeekBarChangeListener {
         private final boolean large;
         private final Seek seek = new Seek();
-        private final TextView from = time(), to = time(), hint, words, rate, timer, captions, quit;
+        private final TextView from = time(), to = time(), hint, words, rate, timer, captions, quit, sound;
         private final ImageButton back, play, forward;
         private String key = "", dragging;
 
@@ -399,6 +406,8 @@ final class Player extends LinearLayout {
             addView(transport, -1, -2);
             quit = option("Cancel", app.playback::stop);
             addView(quit, -1, -2);
+            sound = option("Restore sound", app.playback::unmute);
+            addView(sound, -1, -2);
             addView(options, -1, -2);
             if (!large) addView(option("Hide the page and keep playing", app.playback::togglePlayer), -1, -2);
             else if (!local) addView(option("Show Substack's player", app.playback::togglePlayer), -1, -2);
@@ -439,7 +448,11 @@ final class Player extends LinearLayout {
                 seek.setMax(length);
                 seek.setProgress(next.optInt("elapsed"));
             }
-            hint.setVisibility(bound || large ? GONE : VISIBLE);
+            boolean preparing = next.optBoolean("preparing"), mute = next.optBoolean("quiet") && !local;
+            hint.setText(mute ? "The browser is muted. Restore sound, then tap Play on Substack's player."
+                : preparing ? "Preparing…" : "Tap Play on Substack's player to start.");
+            hint.setVisibility(!large && (mute || preparing || !bound) ? VISIBLE : GONE);
+            sound.setVisibility(mute ? VISIBLE : GONE);
             // Substack's own player starts without its words. They are turned on once; "Hide words" then stays.
             if (!readable() && bound && next.optBoolean("available") && !key.equals(captioned)) {
                 captioned = key;
@@ -457,7 +470,7 @@ final class Player extends LinearLayout {
             Kit.enable(back, allowed);
             Kit.enable(forward, allowed);
             Kit.enable(play, bound);
-            quit.setVisibility(large && next.optBoolean("preparing") ? VISIBLE : GONE);
+            quit.setVisibility(preparing ? VISIBLE : GONE);
             face(play, paused, p.night, large ? 30 : 24);
         }
 

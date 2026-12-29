@@ -5,10 +5,12 @@ import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.net.Uri;
 import java.io.IOException;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
-/** The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to. */
+/** The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to, and once paused it stays so. */
 final class LocalAudio {
     private final MediaPlayer media = new MediaPlayer();
     private final AudioManager sound;
@@ -20,7 +22,10 @@ final class LocalAudio {
     private boolean holding;
     private float rate;
     private int from;
+    /** Where the sound was told to go on, to notice when it really moves. A negative one means that a jump is under way. */
+    private int base;
 
+    /** The source is a file, or the address where Substack really keeps the recording. That one may send it nowhere else. */
     LocalAudio(Context context, String source, int from, double speed, Runnable changed, IntConsumer focused) throws IOException {
         this.from = from;
         rate = (float) speed;
@@ -32,8 +37,15 @@ final class LocalAudio {
             .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(change -> { if (holding) focused.accept(change); }).build();
         media.setAudioAttributes(speech);
         media.setOnPreparedListener(player -> {
+            if (this.from > 0 && this.from * 1000L < player.getDuration()) jump(this.from * 1000L);
+            else { this.from = 0; ready = true; }
+            changed.run();
+        });
+        // It only counts as ready at the place where it should go on.
+        media.setOnSeekCompleteListener(player -> {
+            if (failed) return;
             ready = true;
-            if (this.from > 0 && this.from * 1000L < player.getDuration()) player.seekTo(this.from * 1000L, MediaPlayer.SEEK_CLOSEST);
+            base = player.getCurrentPosition();
             changed.run();
         });
         media.setOnCompletionListener(player -> { ended = ready && !failed; running = started = false; changed.run(); });
@@ -45,7 +57,8 @@ final class LocalAudio {
             return true;
         });
         try {
-            media.setDataSource(source);
+            if (source.startsWith("https:")) media.setDataSource(context, Uri.parse(source), Map.of("android-allow-cross-domain-redirect", "0"));
+            else media.setDataSource(source);
             media.prepareAsync();
         } catch (IOException | RuntimeException unreadable) {
             media.release();
@@ -58,6 +71,8 @@ final class LocalAudio {
     boolean ended() { return ended; }
     boolean failed() { return failed; }
     boolean waiting() { return waiting; }
+    /** Whether something is really heard: the place in the recording moves. */
+    boolean sounding() { return running && !waiting && base >= 0 && media.getCurrentPosition() > base + 100; }
     int elapsed() { return ready ? media.getCurrentPosition() / 1000 : from; }
     int duration() { return ready ? Math.max(0, media.getDuration()) / 1000 : 0; }
 
@@ -67,6 +82,7 @@ final class LocalAudio {
         if (!holding) return false;
         ended = false;
         running = started = true;
+        if (base >= 0) base = media.getCurrentPosition();
         media.setVolume(1, 1);
         // Setting a speed also starts the sound.
         media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate));
@@ -74,14 +90,14 @@ final class LocalAudio {
         return true;
     }
 
-    /** Silent from here on. A short interruption keeps its place in the line for the sound, a real pause gives it up. */
-    void pause(boolean interrupted) {
+    /** Silent from here on. It gives the sound back too, so nothing but a new start brings it back. */
+    void pause() {
         running = false;
         if (started) {
             media.setVolume(0, 0);
             media.pause();
         }
-        if (!interrupted) release();
+        release();
     }
 
     private void release() {
@@ -95,8 +111,13 @@ final class LocalAudio {
     }
 
     void seek(int seconds) {
-        if (ready) media.seekTo(Math.max(0, Math.min(seconds * 1000L, media.getDuration())), MediaPlayer.SEEK_CLOSEST);
+        if (ready) jump(Math.max(0, Math.min(seconds * 1000L, media.getDuration())));
         else from = Math.max(0, seconds);
+    }
+
+    private void jump(long to) {
+        base = -1;
+        media.seekTo(to, MediaPlayer.SEEK_CLOSEST);
     }
 
     void close() {

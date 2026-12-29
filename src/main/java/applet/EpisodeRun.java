@@ -11,8 +11,8 @@ final class EpisodeRun {
     private String route, key = "";
     private boolean started;
     long pauseAt;
-    /** The Play this belongs to, and where its first episode goes on when that is not negative. */
-    int wish, from = -1;
+    /** Where its first episode goes on when that is not negative. */
+    int from = -1;
 
     EpisodeRun(String owner, List<String> links) {
         this.owner = owner;
