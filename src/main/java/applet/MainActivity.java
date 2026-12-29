@@ -1021,14 +1021,19 @@ public final class MainActivity extends ComponentActivity {
 
     /**
      * Reads the answers of one subscription, away from the main thread. A row that comes again unchanged stays the same
-     * object, also from the copy that is on screen, so only what is new gets drawn.
+     * object, also from the copy that is on screen, so only what is new gets drawn. When the first answer says exactly
+     * what the copy says, the answer is the copy itself.
      */
     private static final class Reading {
         private String last;
         private java.util.Map<String, JSONObject> known = new java.util.HashMap<>();
         private org.json.JSONArray copies;
+        private JSONObject copy;
 
-        Reading(JSONObject copy) { copies = copy == null ? null : copy.optJSONArray("rows"); }
+        Reading(JSONObject copy) {
+            this.copy = copy;
+            copies = copy == null ? null : copy.optJSONArray("rows");
+        }
 
         synchronized JSONObject read(String raw) throws org.json.JSONException {
             if (raw.equals(last)) return SAME;
@@ -1048,7 +1053,9 @@ public final class MainActivity extends ComponentActivity {
             }
             known = now;
             last = raw;
-            return page;
+            JSONObject earlier = copy;
+            copy = null;
+            return earlier != null && earlier.toString().equals(page.toString()) ? earlier : page;
         }
     }
 
@@ -1104,7 +1111,8 @@ public final class MainActivity extends ComponentActivity {
                         dirty = false;
                         reader.verifyOwner(owner);
                         boolean shut = Erasure.closed(owner);
-                        if (reader.hasRows() && page.optJSONArray("rows") != null &&
+                        if (reader.previewing() && page == reader.page) reader.confirm();
+                        else if (reader.hasRows() && page.optJSONArray("rows") != null &&
                                 page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
                             // Ignore a brief empty DOM while this same signed-in route is rendering.
                             handler.postDelayed(() -> {
@@ -1129,7 +1137,7 @@ public final class MainActivity extends ComponentActivity {
                             if (!current(ticket) || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
-                            reader.downloaded(); // Marks show from here on, also on a page that was there before.
+                            reader.downloads(shelf.downloads); // Marks show from here on, also on a page that was there before.
                             boolean unsaved = owner.equals(failedDraft);
                             if (unsaved) {
                                 failedDraft = null;

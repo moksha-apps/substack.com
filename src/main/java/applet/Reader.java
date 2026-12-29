@@ -1189,18 +1189,7 @@ final class Reader {
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
-        if (!data.has("copied")) {
-            learnMe(data);
-            keep(data);
-            if (app.shelf != null) {
-                app.shelf.seen(data.optJSONObject("about"), "https://substack.com" + data.optString("path"));
-                for (int i = 0; i < rows.length(); i++) app.shelf.seen(rows.optJSONObject(i), "");
-            }
-            health.put(part(data.optString("path")), "Working");
-            you.compare(data.optString("path"), data.optJSONObject("about"));
-            artwork.from(null);
-            gone = asked = "";
-        }
+        if (!data.has("copied")) learn(data, rows);
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (preview) { preview = false; refreshing(false); }
@@ -1235,6 +1224,34 @@ final class Reader {
         dock();
         refreshing(false);
         if (article) begin(path);
+    }
+
+    /** What an answer from Substack says besides the page itself. */
+    private void learn(JSONObject data, JSONArray rows) {
+        learnMe(data);
+        keep(data);
+        if (app.shelf != null) {
+            app.shelf.seen(data.optJSONObject("about"), "https://substack.com" + data.optString("path"));
+            for (int i = 0; i < rows.length(); i++) app.shelf.seen(rows.optJSONObject(i), "");
+        }
+        health.put(part(data.optString("path")), "Working");
+        you.compare(data.optString("path"), data.optJSONObject("about"));
+        artwork.from(null);
+        gone = asked = "";
+    }
+
+    /** Substack answered with exactly the copy on screen. The page stays as it is, and only the account's own marks may join it. */
+    void confirm() {
+        learn(page, rows());
+        preview = false;
+        refreshing(false);
+        if (subscriptions()) places.subscribed(rows());
+        boolean marks = false;
+        for (int i = 0; !article && visibleRows != null && i < visibleRows.length() && !marks; i++) {
+            JSONObject row = visibleRows.optJSONObject(i);
+            marks = isRead(Shelf.link(row)) || position(row) != null;
+        }
+        if (marks) adapter.notifyDataSetChanged();
     }
 
     private JSONObject coming;
@@ -1656,6 +1673,17 @@ final class Reader {
 
     /** A finished or removed download changes the rows that mention it. */
     void downloaded() { if (adapter != null) adapter.notifyDataSetChanged(); }
+
+    /** The list of episodes on this phone just became known. Only a page with one of them, or with a player, shows it. */
+    void downloads(Downloads known) {
+        JSONArray rows = rows();
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (!known.has(row) && !row.optString("kind").equals("player")) continue;
+            downloaded();
+            return;
+        }
+    }
 
     void downloads() { if (app.shelf != null) new Listening(this).downloads(); }
 
