@@ -208,9 +208,14 @@ final class ArticleDraft {
     private void styles() {
         if (!active()) return;
         Panel.Builder menu = sheet("Text style");
-        String[] icons = {"text", "text", "text", "bold", "italic", "link", "quote", "list", "code"};
+        String[] icons = {"text", "text", "text", "bold", "italic", "link", "quote", "list", "code", "text"};
         for (Style style : Style.values())
             if (style != Style.LINK) menu.item(icons[style.ordinal()], style.label, () -> apply(style));
+        menu.item("list", "Numbers", () -> {
+            if (!active()) return;
+            int start = start(), end = end();
+            replace(start, end, DraftText.numbered(body.getText().toString(), start, end));
+        });
         show(menu);
     }
 

@@ -104,6 +104,7 @@ final class ArticlePreview {
                     text.setSpan(new TypefaceSpan("monospace"), start, end, flags);
                     text.setSpan(new BackgroundColorSpan(kit.p.fog), start, end, flags);
                 }
+                case STRIKE -> text.setSpan(new android.text.style.StrikethroughSpan(), start, end, flags);
                 case LINK -> {
                     text.setSpan(new UnderlineSpan(), start, end, flags);
                     text.setSpan(new ForegroundColorSpan(reader.accent), start, end, flags);

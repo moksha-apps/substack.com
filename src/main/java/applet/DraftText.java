@@ -15,13 +15,14 @@ final class DraftText {
     private static final Pattern TOKEN = Pattern.compile("\\S+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern INLINE = Pattern.compile(
         "\\[([^\\[\\]\\n]{1,240})\\]\\((https?://[^\\s()]{1,2048})\\)"
-        + "|(\\*{1,3})([^*\\n]+)\\3", Pattern.CASE_INSENSITIVE);
+        + "|(\\*{1,3})([^*\\n]+)\\3|~~([^~\\n]+)~~", Pattern.CASE_INSENSITIVE);
     private static final String FENCE = "```";
     private static final Pattern END_CODE = Pattern.compile("(?m)^```$");
 
     enum Style {
         H1("Heading 1"), H2("Heading 2"), H3("Heading 3"), BOLD("Bold"), ITALIC("Italic"),
-        LINK("Link"), QUOTE("Quote"), BULLET("Bullets"), CODE("Code block");
+        LINK("Link"), QUOTE("Quote"), BULLET("Bullets"), CODE("Code block"),
+        STRIKE("Strikethrough");
         final String label;
         Style(String label) { this.label = label; }
     }
@@ -123,9 +124,10 @@ final class DraftText {
             case CODE -> FENCE + "\n";
             case BOLD -> "**";
             case ITALIC -> "*";
+            case STRIKE -> "~~";
             case LINK -> throw new IllegalArgumentException("A link needs an address");
         };
-        boolean emphasis = style == Style.BOLD || style == Style.ITALIC;
+        boolean emphasis = style == Style.BOLD || style == Style.ITALIC || style == Style.STRIKE;
         String before = !emphasis && start > 0 && source.charAt(start - 1) != '\n' ? "\n" : "";
         String after = !emphasis && end < source.length() && source.charAt(end) != '\n' ? "\n" : "";
         String replacement;
@@ -140,6 +142,16 @@ final class DraftText {
         else replacement = prefix + selected.replace("\n", "\n" + prefix);
         int cursor = before.length() + (selected.isEmpty() ? prefix.length() : replacement.length());
         return new Edit(before + replacement + after, cursor);
+    }
+
+    /** Numbers the lines from one. The numbers are words like any other, so they read the same everywhere. */
+    static Edit numbered(String source, int start, int end) {
+        String[] lines = source.substring(start, end).split("\n", -1);
+        for (int i = 0; i < lines.length; i++) lines[i] = (i + 1) + ". " + lines[i];
+        String before = start > 0 && source.charAt(start - 1) != '\n' ? "\n" : "";
+        String after = end < source.length() && source.charAt(end) != '\n' ? "\n" : "";
+        String text = before + String.join("\n", lines);
+        return new Edit(text + after, text.length());
     }
 
     private final StringBuilder out = new StringBuilder();
@@ -189,6 +201,9 @@ final class DraftText {
                     out.append(inline.group(1));
                     mark(Style.LINK, from);
                 } else out.append(inline.group());
+            } else if (inline.group(5) != null) {
+                out.append(inline.group(5));
+                mark(Style.STRIKE, from);
             } else {
                 int stars = inline.group(3).length();
                 out.append(inline.group(4));
