@@ -156,7 +156,7 @@ final class Saved {
                     LinearLayout line = kit.line(folder(tag, 40), tag, posts(inside(tag)),
                         kit.icon("dots", "Options for " + tag, kit.p.muted, () -> category(tag)), kit.p.ink, () -> list(tag));
                     line.setPadding(kit.dp(16), kit.dp(9), kit.dp(4), kit.dp(9));
-                    line.setOnLongClickListener(v -> { Motion.commit(v); category(tag); return true; });
+                    line.setOnLongClickListener(v -> { if (Panel.left(v)) return true; Motion.commit(v); category(tag); return true; });
                     box.addView(line);
                 }
                 box.addView(kit.line("plus", "New category", null, null, () -> edit(null, null)));
@@ -444,7 +444,7 @@ final class Saved {
                 redraw.run();
             });
             line.setOnLongClickListener(v -> {
-                if (view.selecting || unproven()) return false;
+                if (Panel.left(v) || view.selecting || unproven()) return false;
                 Motion.commit(v);
                 view.selecting = true;
                 view.picked.add(item.link);
@@ -790,6 +790,7 @@ final class Saved {
         check.accept(name.getText().toString());
         changed(name, check);
         save.setOnClickListener(v -> {
+            if (Panel.left(v)) return;
             String value = name.getText().toString().trim();
             if (!shelf.writable()) return;
             if (!book().category(old, value, color[0])) { reader.notice("There is room for " + Library.CATEGORIES + " categories."); return; }

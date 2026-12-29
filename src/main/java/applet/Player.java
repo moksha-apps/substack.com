@@ -409,19 +409,19 @@ final class Player extends LinearLayout {
             options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
             for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
             options.addView(large ? option("Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
-                : option("Done", app.playback::stop), new LayoutParams(0, -2, 1));
+                : Grasp.silences(option("Done", app.playback::stop), true), new LayoutParams(0, -2, 1));
             addView(hint, -1, -2);
             addView(words, -1, -2);
             addView(seek, -1, -2);
             addView(clock, -1, -2);
             addView(transport, -1, -2);
-            quit = option("Cancel", app.playback::stop);
+            quit = Grasp.silences(option("Cancel", app.playback::stop), true);
             addView(quit, -1, -2);
             sound = option("Restore sound", app.playback::unmute);
             addView(sound, -1, -2);
             addView(options, -1, -2);
             if (large) {
-                halt = kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::stop);
+                halt = Grasp.silences(kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::stop), true);
                 halt.setTextColor(p.onNight);
                 halt.setCompoundDrawables(new Glyph("x", p.onNight, kit.dp(16)), null, null, null);
                 addView(halt, -1, -2);

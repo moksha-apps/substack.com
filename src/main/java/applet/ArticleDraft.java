@@ -437,7 +437,7 @@ final class ArticleDraft {
         Panel asked = sheet(title).setMessage(why).setView(kit.scroll(box)).setPositiveButton(yes, null).setNegativeButton("Cancel", null).show();
         sheet = asked;
         asked.getButton(Panel.POSITIVE).setOnClickListener(v -> {
-            if (!active() || !asked.isShowing()) return;
+            if (Panel.left(v) || !active() || !asked.isShowing()) return;
             String wrong = take.apply(field.getText().toString().strip());
             if (wrong != null) field.setError(wrong); else asked.dismiss();
         });
@@ -580,7 +580,7 @@ final class ArticleDraft {
             .setPositiveButton("Add link", null).setNegativeButton("Cancel", null).show();
         sheet = link;
         link.getButton(Panel.POSITIVE).setOnClickListener(v -> {
-            if (!active() || revision != edit || !link.isShowing()) return;
+            if (Panel.left(v) || !active() || revision != edit || !link.isShowing()) return;
             String label = words.getText().toString(), address = DraftText.address(url.getText().toString());
             if (!DraftText.validLabel(label)) { words.setError("Use one line without square brackets"); return; }
             if (address == null) { url.setError("Check the address. It starts with https://"); return; }

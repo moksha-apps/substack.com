@@ -29,6 +29,19 @@ final class Grasp extends LinearLayout {
         return button;
     }
 
+    static boolean silent(View view) { return view != null && quiet.contains(view); }
+
+    /** Whether a button that only silences is at this point of the group. */
+    static boolean silent(ViewGroup group, float x, float y) {
+        for (int i = group.getChildCount() - 1; i >= 0; i--) {
+            View child = group.getChildAt(i);
+            float left = x + group.getScrollX() - child.getX(), top = y + group.getScrollY() - child.getY();
+            if (child.getVisibility() != VISIBLE || left < 0 || top < 0 || left >= child.getWidth() || top >= child.getHeight()) continue;
+            if (quiet.contains(child) || child instanceof ViewGroup inner && silent(inner, left, top)) return true;
+        }
+        return false;
+    }
+
     /**
      * The proof behind what is pressed is gone, so the press is let go. A view that is only made invisible would still
      * get the finger's release and take it for a tap, and the tabs stay where they are. The rest of this touch does

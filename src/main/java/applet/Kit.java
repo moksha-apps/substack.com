@@ -678,7 +678,7 @@ final class Kit {
                 tab.setPadding(dp(equal ? 4 : 11), dp(8), dp(equal ? 4 : 11), dp(8));
                 tab.setBackground(touch(null, 0));
                 tab.setFocusable(true);
-                tab.setOnClickListener(v -> { select(index, true); choose.accept(index); });
+                tab.setOnClickListener(v -> { if (Panel.left(v)) return; select(index, true); choose.accept(index); });
                 tab.setMaxLines(1);
                 tab.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 strip.addView(tab, new LinearLayout.LayoutParams(-2, -1, equal ? 1 : 0));

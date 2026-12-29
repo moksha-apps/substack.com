@@ -213,7 +213,7 @@ final class Bars {
         android.widget.ImageButton save = kit.icon("bookmark", kept ? "Saved. Change categories" : "Save", kept ? kit.p.accent : kit.p.ink,
             () -> reader.saveStory(app.shelf != null && app.shelf.has(reader.currentLink())));
         if (kept && save.getDrawable() instanceof Glyph mark) mark.fill(kit.p.accent);
-        save.setOnLongClickListener(v -> { Motion.commit(v); reader.saveStory(true); return true; });
+        save.setOnLongClickListener(v -> { if (Panel.left(v)) return true; Motion.commit(v); reader.saveStory(true); return true; });
         View menu = kit.icon("dots", reader.note ? "Note options" : "Post options", kit.p.ink, reader::storyMenu);
         if (reader.note) return new View[]{save, menu};
         return new View[]{
@@ -462,6 +462,7 @@ final class Bars {
             badges[i] = parts[2];
             int index = i;
             cell.setOnClickListener(v -> {
+                if (Panel.left(v)) return;
                 if (route.equals(reader.destination)) reader.toTop();
                 else if (tab(reader.destination) == index && index < 3) app.navigate(route);
                 else reader.openSection(route);
@@ -528,7 +529,7 @@ final class Bars {
             }
             parts[2].setVisibility(badges[i].getVisibility());
             cell.setContentDescription(live.getContentDescription());
-            cell.setOnClickListener(v -> { Panel.closeAll(); live.performClick(); });
+            cell.setOnClickListener(v -> { if (Panel.left(v)) return; Panel.closeAll(); live.performClick(); });
             row.addView(cell, new LinearLayout.LayoutParams(0, live.getLayoutParams().height, 1));
         }
         return row;

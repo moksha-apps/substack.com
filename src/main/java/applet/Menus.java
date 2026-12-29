@@ -316,6 +316,7 @@ final class Menus {
         Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Add a link").setView(box)
             .setPositiveButton("Add link", null).setNegativeButton("Cancel", null).show();
         sheet.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+            if (Panel.left(v)) return;
             String url = DraftText.address(address.getText().toString());
             if (url == null) { address.setError("Check the address. It starts with https://"); return; }
             sheet.dismiss();

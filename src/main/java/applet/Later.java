@@ -63,6 +63,7 @@ final class Later {
         Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Post later").setView(kit.scroll(page))
             .setPositiveButton("Set time", null).setNegativeButton("Cancel", null).show();
         sheet.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+            if (Panel.left(v)) return;
             LocalTime at = read(time.getText().toString());
             if (at == null) { time.setError("Write a time like " + clock(reader, LocalTime.of(18, 30))); return; }
             LocalDateTime when = later.day.atTime(at);

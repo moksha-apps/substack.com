@@ -355,9 +355,9 @@ public final class MainActivity extends ComponentActivity {
         @Override public void handleOnBackStarted(androidx.activity.BackEventCompat event) { swiping(true); }
         @Override public void handleOnBackCancelled() { swiping(false); }
         @Override public void handleOnBackPressed() {
-            boolean stray = swiped >= 0 && swiped != generation;
+            boolean stray = swiped >= 0 && (swiped != generation || Panel.up());
             swiped = -1;
-            if (stray) return; // It began on a page whose proof is gone, or on a panel that went with it.
+            if (stray) return; // It began before the proof ended, or before a panel came in front.
             if (!deeper && !playback.pending()) { // Home had only a Play to end, and that is over.
                 way();
                 getOnBackPressedDispatcher().onBackPressed();

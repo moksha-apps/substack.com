@@ -52,6 +52,10 @@ final class Panel {
     private final TextView[] buttons = new TextView[3];
     private TextView message, heading;
     private boolean showing, leaving, cancelled, fixed;
+    /** Whether anyone could have read this panel yet. Until its first visible frame it takes no answer of any kind. */
+    private boolean seen;
+    /** The swipe for Back that is under way began before that. */
+    private boolean early;
     private Runnable dismissed;
     private final Motion.Spring spring;
     /** The timed movement on its way, if one is. */
@@ -289,14 +293,17 @@ final class Panel {
     private final OnBackPressedCallback back = new OnBackPressedCallback(true) {
         @Override public void handleOnBackPressed() {
             if (spec.app instanceof MainActivity main) main.swiping(false);
-            cancel();
+            boolean old = early;
+            early = false;
+            if (seen && !old || leaving) cancel();
         }
         @Override public void handleOnBackStarted(BackEventCompat event) {
             if (spec.app instanceof MainActivity main) main.swiping(true);
-            if (!leaving) takeOver();
+            early = !seen;
+            if (!leaving && !early) takeOver();
         }
         @Override public void handleOnBackProgressed(BackEventCompat event) {
-            if (leaving || !Motion.on(kit.context)) return;
+            if (leaving || early || !Motion.on(kit.context)) return;
             float t = event.getProgress();
             switch (spec.kind) {
                 case PAGE -> { body.setTranslationX(kit.dp(48) * t * (event.getSwipeEdge() == BackEventCompat.EDGE_RIGHT ? -1 : 1)); body.setAlpha(1 - .25f * t); }
@@ -307,6 +314,7 @@ final class Panel {
         @Override public void handleOnBackCancelled() {
             if (leaving) return; // Closing the panel ends its part in the swipe, but the finger is still there.
             if (spec.app instanceof MainActivity main) main.swiping(false);
+            if (early) { early = false; return; }
             takeOver();
             body.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).alpha(1).setDuration(Motion.STATE)
                 .setInterpolator(Motion.EASE).setUpdateListener(a -> layer.invalidate()).start();
@@ -384,6 +392,7 @@ final class Panel {
                     if (leaving) return;
                     body.setTranslationX((float) (from * (1 - t)));
                     body.setAlpha((float) Math.min(1, t * 1.6));
+                    if (!seen) layer.invalidate(); // Only a new frame of the layer tells that the page can be seen.
                     recede((float) t);
                 }, null);
             }
@@ -511,6 +520,12 @@ final class Panel {
         if (focus != null && focus.isAttachedToWindow() && focus.isShown() && under.getRootView().findFocus() == null) focus.requestFocus();
     }
 
+    /** Whether a panel is open that doesn't leave. */
+    static boolean up() {
+        for (Panel panel : open) if (!panel.leaving) return true;
+        return false;
+    }
+
     /** Whether a view belongs to what is in front: the highest panel that stays, or the page when there is none. */
     static boolean front(View view) {
         if (!view.isAttachedToWindow()) return false;
@@ -523,19 +538,55 @@ final class Panel {
     /**
      * Whether a view sits in a panel that is on its way out, on a page that isn't in front, or nowhere any more.
      * A service can still reach a button it found before, and what a button knows may belong to an account that is gone.
+     * A panel that nobody saw yet and what lies below another panel take no press either, also not one that was made
+     * just before. A button that only silences counts wherever it can be reached.
      */
     static boolean left(View view) {
         if (!view.isAttachedToWindow() || Stage.covered(view)) return true;
-        for (Object at = view; at instanceof View one; at = one.getParent())
-            if (one instanceof Layer layer) return layer.left();
+        boolean quiet = Grasp.silent(view);
+        for (Object at = view; at instanceof View one; at = one.getParent()) {
+            if (one instanceof Layer layer) return layer.left() || !quiet && (!layer.ready() || !front(view));
+            if (one instanceof Grasp) return !quiet && up();
+        }
         return false;
     }
 
     private final class Layer extends FrameLayout {
         boolean left() { return leaving; }
+        boolean ready() { return seen; }
+
+        /** The touch or the key that is down began before the panel could be seen, so it answers nothing here. */
+        private boolean deaf, mute;
+        /** It began on Stop, and that needs no reading. */
+        private boolean stopping;
 
         @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-            return leaving && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(event);
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) mute = !seen && !Grasp.silent(findFocus());
+            return (leaving || mute) && !event.isSystem() || super.dispatchKeyEvent(event);
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent event) {
+            int what = event.getActionMasked();
+            if (what == MotionEvent.ACTION_DOWN) {
+                stopping = !seen && Grasp.silent(this, event.getX(), event.getY());
+                deaf = !seen && !stopping;
+            } else if (what == MotionEvent.ACTION_POINTER_DOWN && stopping) {
+                // Another finger could be anywhere. Both let go.
+                stopping = false;
+                deaf = true;
+                MotionEvent end = MotionEvent.obtain(event);
+                end.setAction(MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(end);
+                end.recycle();
+            }
+            return deaf || super.dispatchTouchEvent(event);
+        }
+
+        /** Half way in is enough to see what it says. Without animations that is the very first frame. */
+        @Override protected void dispatchDraw(Canvas canvas) {
+            super.dispatchDraw(canvas);
+            if (!seen && !leaving && body.getHeight() > 0)
+                seen = spec.kind == Kind.SHEET ? body.getTranslationY() < body.getHeight() * .5f : body.getAlpha() >= .5f;
         }
 
         float progress;

@@ -532,6 +532,7 @@ final class Cards {
             expand.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             expand.setPadding(kit.dp(73), 0, kit.dp(16), 0);
             expand.setOnClickListener(v -> {
+                if (Panel.left(v)) return;
                 boolean open = !Motion.open(more);
                 Motion.expand(more, open);
                 expand.setText(open ? "Hide the others" : label);
