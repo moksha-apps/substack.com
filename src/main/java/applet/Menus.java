@@ -287,6 +287,26 @@ final class Menus {
         draw[0].run();
     }
 
+    /** Asks for an address and hands it back once it is one. */
+    void askLink(java.util.function.Consumer<String> done) {
+        Kit kit = reader.kit;
+        android.widget.EditText address = kit.box(reader.field("https://", 2048));
+        address.setSingleLine(true);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        android.widget.LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), kit.dp(4), kit.dp(16), kit.dp(8));
+        box.addView(address);
+        Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Add a link").setView(box)
+            .setPositiveButton("Add link", null).setNegativeButton("Cancel", null).show();
+        sheet.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+            String url = DraftText.address(address.getText().toString());
+            if (url == null) { address.setError("Check the address. It starts with https://"); return; }
+            sheet.dismiss();
+            done.accept(url);
+        });
+        address.requestFocus();
+    }
+
     // Publications
 
     void publication(Publication pub, JSONObject about) {

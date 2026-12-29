@@ -399,10 +399,15 @@ final class Talk {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         panel.addView(status);
         LinearLayout tools = kit.row();
-        tools.addView(kit.icon("smile", "Add an emoji", kit.p.ink, () -> Emoji.pick(reader, face -> {
+        java.util.function.Consumer<String> insert = words -> {
             int start = Math.max(0, Math.min(input.getSelectionStart(), input.getSelectionEnd()));
-            input.getText().replace(start, Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd())), face);
-        })));
+            input.getText().replace(start, Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd())), words);
+        };
+        tools.addView(kit.icon("smile", "Add an emoji", kit.p.ink, () -> Emoji.pick(reader, insert::accept)));
+        tools.addView(kit.icon("link", "Add a link", kit.p.ink, () -> reader.menus.askLink(url -> insert.accept((input.length() == 0 ? "" : " ") + url))));
+        tools.addView(kit.icon("image", "Add a photo", kit.p.ink, () -> reader.readerDialog().setTitle("Substack adds a photo")
+            .setMessage("Write your words here first. Then copy them and open Substack, where you paste them, add the photo and send.")
+            .setNegativeButton("Keep writing", null).show()));
         panel.addView(tools);
         Panel[] shown = new Panel[1];
         Runnable[] leave = new Runnable[1], after = new Runnable[1];
