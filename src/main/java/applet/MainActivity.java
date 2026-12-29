@@ -960,14 +960,19 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
-    /** One document of the site: a name that no other one has, and whether it has finished loading. */
-    private record Site(String id, boolean ready) {
+    /** One document of the site: a name that no other one has, whether it has finished loading, and its address. */
+    private record Site(String id, boolean ready, String route) {
         static Site of(String json) {
             try {
                 JSONObject answer = new JSONObject(json);
-                return new Site(answer.getString("id"), answer.getBoolean("ready"));
+                return new Site(answer.getString("id"), answer.getBoolean("ready"), answer.getString("route"));
             } catch (org.json.JSONException wrong) { throw new IllegalArgumentException(wrong); }
         }
+    }
+
+    /** Whether this is the page that was asked for. A sign-in page or any other one says nothing good about the account. */
+    private boolean asked(Site site) {
+        return samePage(path.replaceFirst("[?#].*$", ""), site.route);
     }
 
     /** The last document that a page move brought. */
@@ -989,7 +994,10 @@ public final class MainActivity extends ComponentActivity {
         session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
             if (!current(ticket)) return;
             long now = SystemClock.elapsedRealtime();
-            if (failure == null && !site.id.equals(document)) document = site.id;
+            if (failure == null && !site.id.equals(document)) {
+                document = site.id;
+                if (!asked(site)) noAnswer();
+            }
             else {
                 // Between two documents nothing can answer, and that is said at once. A silence is something else.
                 boolean between = failure == null || now - since < 4500;
@@ -1005,7 +1013,13 @@ public final class MainActivity extends ComponentActivity {
         long since = SystemClock.elapsedRealtime();
         session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
             if (!current(ticket)) return;
-            if (failure == null ? !site.ready : SystemClock.elapsedRealtime() - since < 4500) { outSince = 0; unproved(ticket, deadline); }
+            // Another document than the one that arrived, or another address, wasn't asked for.
+            if (failure == null && (!site.id.equals(document) || !asked(site))) {
+                document = site.id;
+                noAnswer();
+                askSignedOut(ticket, deadline);
+            }
+            else if (failure == null ? !site.ready : SystemClock.elapsedRealtime() - since < 4500) { outSince = 0; unproved(ticket, deadline); }
             // It may have finished after the account was asked for, so that is asked for once more.
             else if (failure == null && !arrived) { arrived = true; prove(ticket, deadline); }
             else { noAnswer(); askSignedOut(ticket, deadline); }
@@ -1213,6 +1227,7 @@ public final class MainActivity extends ComponentActivity {
                     ownProfile = false;
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
+                    if (observedScope == null) playback.lapse(); // Nobody asked for this page, so it proves nothing.
                     recoverRoute(ticket);
                     return;
                 }

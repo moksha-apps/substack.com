@@ -71,7 +71,7 @@ final class Tape implements Sound.Holder {
     private boolean queued;
     /** Has the phone's sound, and is the only one that lets anything be heard. */
     private final Sound sound;
-    private final Runnable beat = this::beat, late = this::late, doze = this::doze;
+    private final Runnable beat = this::beat, late = this::late, doze = this::doze, untold = this::untold;
 
     private static Tape tape;
 
@@ -117,6 +117,10 @@ final class Tape implements Sound.Holder {
     private boolean proven;
     /** Another page is on its way and has not said who is here. Nothing of the owner's is used or changed meanwhile. */
     private boolean unsure;
+    /** How long an episode may go on without the proof, from the moment it went. More page changes don't give it more. */
+    private static final long UNPROVED = 10_000;
+    /** When that time is over, or 0 while nothing is open. */
+    private long cutoff;
     /** A download that started while the owner was not proved. Its place is kept apart from the owner's. */
     private boolean kept;
     /** This episode began while the owner was not proved, so it still has to leave Up next. */
@@ -255,15 +259,16 @@ final class Tape implements Sound.Holder {
         }
         if (!sure) { lapse(); return; }
         proven = true;
-        unsure = false;
+        known();
     }
 
     /** The owner is no longer proved. Silence comes first, and only a new press after the next proof plays again. */
     void lapse() {
-        if (!proven) { unsure = false; return; }
+        if (!proven) { known(); return; }
         boolean waited = pending();
         rest(); // This writes the place down, as long as it is known to be the owner's.
-        unsure = proven = false;
+        proven = false;
+        known();
         if (places != null) places.save();
         report(); // Next, seeking and the place in the episode go from every control.
         if (waited && screen != null) screen.say(UNSTARTED);
@@ -284,13 +289,33 @@ final class Tape implements Sound.Holder {
 
     /**
      * The page that proved the owner is being replaced by another one of the same account. That is no loss of the proof,
-     * so what is heard goes on. The next page confirms the owner with {@link #owner} or ends it.
+     * so what is heard goes on, but not for long. The next page confirms the owner with {@link #owner} or ends it. The
+     * clock starts here and belongs to the player, so nothing a page does or fails to do can move it.
      */
     void doubt() {
-        if (unsure || !proven) return;
+        if (unsure || !proven) return; // The page after that one has only what is left of the same time.
         unsure = true;
+        cutoff = SystemClock.elapsedRealtime() + UNPROVED;
+        handler.postDelayed(untold, UNPROVED);
         unready();
         report(); // Next and seeking wait for the answer.
+    }
+
+    /** Whether the owner is still here has been answered. */
+    private void known() {
+        unsure = false;
+        cutoff = 0;
+        handler.removeCallbacks(untold);
+    }
+
+    /** Nobody confirmed the owner in time. A download that needs no proof plays on, everything else waits for a new Play. */
+    private void untold() {
+        if (!unsure) return;
+        cutoff = 0; // Pausing looks at the sound once more, and that is not another end.
+        if (on() && apart) { proven = false; known(); report(); return; }
+        boolean sounding = live() && start.heard();
+        lapse();
+        if (sounding && screen != null) screen.say("Paused, because Substack hasn't confirmed your account");
     }
 
     /** An episode that only gets ready for the owner is let go. */
@@ -356,7 +381,8 @@ final class Tape implements Sound.Holder {
         parted = null;
         owner = null;
         places = aside = null;
-        proven = unsure = false;
+        proven = false;
+        known();
     }
 
     boolean of(String account) { return account.equals(owner); }
@@ -753,6 +779,7 @@ final class Tape implements Sound.Holder {
     private void beat() {
         handler.removeCallbacks(beat);
         if (!on()) return;
+        if (cutoff > 0 && SystemClock.elapsedRealtime() >= cutoff) { untold(); return; }
         if (audio == null) { report(); return; }
         if (audio.failed()) { spoiled(); return; }
         if (audio.ended()) { finished(); return; }
