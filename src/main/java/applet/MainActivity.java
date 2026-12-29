@@ -376,7 +376,7 @@ public final class MainActivity extends ComponentActivity {
         } else if (signal instanceof SessionSignal.Account account) {
             // The page on its way out was drawn under a proof that has just ended.
             if (!account.getVerified()) reader.settle();
-            if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null) {
+            if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null || reader.previewing()) {
                 rememberEditor();
                 invalidate();
                 // A document transition retires the old proof. Reloading here can
@@ -591,13 +591,16 @@ public final class MainActivity extends ComponentActivity {
         else if (path.equals("/") && lastOwner == null) reader.welcome();
         else {
             reader.message("Opening Substack…", false);
-            recall(ticket);
         }
         CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
             if (error != null || !ok) fail(ticket);
-            else prove(ticket, SystemClock.elapsedRealtime() + 14000);
+            else {
+                // The page before this one could still answer until now, and its proof says nothing about this one.
+                recall(ticket);
+                prove(ticket, SystemClock.elapsedRealtime() + 14000);
+            }
         }, main);
     }
 
@@ -626,6 +629,11 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
+                // An earlier copy is only shown under a proof, so it goes with it.
+                if (reader.previewing()) {
+                    reader.wipe();
+                    reader.message("Checking your account…", false);
+                }
                 if (error != null || offline()) { outSince = 0; unproved(ticket, deadline); }
                 else askSignedOut(ticket, deadline);
                 return;

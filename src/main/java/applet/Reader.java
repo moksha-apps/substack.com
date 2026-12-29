@@ -741,6 +741,9 @@ final class Reader {
         refreshing(true);
     }
 
+    /** Whether an earlier copy stands in for a page that is still loading. */
+    boolean previewing() { return preview; }
+
     void refreshing(boolean on) {
         progress.setIndeterminate(on);
         if (on) progress.setVisibility(View.VISIBLE);
