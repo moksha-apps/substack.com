@@ -22,6 +22,9 @@ final class Stream extends MediaDataSource {
         Refused(String words) { super(words); }
     }
 
+    /** The player went to another part while this one waited for its turn. Nothing was asked and nothing is wrong. */
+    private static final class Moved extends IOException { }
+
     private static final int PART = 128 * 1024, AHEAD = 16, KEPT = 24, TRIES = 3;
 
     /** The recording this is, as Substack names it. */
@@ -71,10 +74,13 @@ final class Stream extends MediaDataSource {
     }
 
     /**
-     * Every single request goes through here and counts for the part it is for. A recording that was closed asks for
-     * nothing more, whatever step it was at.
+     * Every single request goes through here and counts for the part it is for. Nothing should need the same one often,
+     * so after a few requests each further one waits, also in the middle of a new attempt, and in the end the recording
+     * stops. That keeps any mistake here from flooding the site. A recording that was closed asks for nothing more,
+     * whatever step it was at, and one whose player has moved on asks for that place instead.
      */
     private HttpsURLConnection ask(String address, long from) throws IOException {
+        long[] last = turn((int) (from / PART));
         hang();
         HttpsURLConnection next = (HttpsURLConnection) new URL(address).openConnection();
         next.setInstanceFollowRedirects(false);
@@ -86,8 +92,6 @@ final class Stream extends MediaDataSource {
         if (version != null) next.setRequestProperty("If-Range", version);
         synchronized (this) {
             if (closed) throw new IOException("closed");
-            long[] last = asked.computeIfAbsent((int) (from / PART), one -> new long[2]);
-            if (last[0] >= MOST) throw new Refused(OFTEN);
             last[0]++;
             last[1] = System.nanoTime() / 1_000_000;
             line = next;
@@ -97,6 +101,19 @@ final class Stream extends MediaDataSource {
         next.getResponseCode();
         open();
         return next;
+    }
+
+    /** Waits until this part may be asked for again. What is open stays open for that, as the player may come back to it. */
+    private synchronized long[] turn(int number) throws IOException {
+        long[] last = asked.computeIfAbsent(number, one -> new long[2]);
+        if (last[0] >= MOST) throw new Refused(OFTEN);
+        while (!closed && last[0] >= FEW) {
+            long left = last[1] + PAUSE - System.nanoTime() / 1_000_000;
+            if (left <= 0) break;
+            try { wait(left); } catch (InterruptedException stopped) { closed = true; }
+            if (!closed && size >= 0 && missing() != number) throw new Moved();
+        }
+        return last;
     }
 
     private synchronized void open() throws IOException {
@@ -170,7 +187,6 @@ final class Stream extends MediaDataSource {
                 next = missing();
             }
             try {
-                if (!may(next)) continue;
                 byte[] got = part(next);
                 tried = 0;
                 synchronized (this) {
@@ -183,6 +199,8 @@ final class Stream extends MediaDataSource {
                     }
                     notifyAll();
                 }
+            } catch (Moved on) {
+                // What is open can still be the right place.
             } catch (IOException | RuntimeException failure) {
                 hang();
                 synchronized (this) {
@@ -204,25 +222,6 @@ final class Stream extends MediaDataSource {
         for (int one = (int) (wanted / PART), last = one + AHEAD; one < last && (long) one * PART < size; one++)
             if (!parts.containsKey(one)) return one;
         return -1;
-    }
-
-    /**
-     * Whether this part may be asked for now. Nothing should need the same one often, so after a few requests each
-     * further one waits, and in the end the recording stops. That keeps any mistake here from flooding the site.
-     * False when the player has moved on or left in the meantime.
-     */
-    private synchronized boolean may(int number) throws IOException {
-        // Reading on in the same answer asks for nothing.
-        if (in != null && (place == (long) number * PART || version == null)) return true;
-        long[] last = asked.computeIfAbsent(number, one -> new long[2]);
-        if (last[0] >= MOST) throw new Refused(OFTEN);
-        while (last[0] >= FEW) {
-            long left = last[1] + PAUSE - System.nanoTime() / 1_000_000;
-            if (left <= 0) break;
-            try { wait(left); } catch (InterruptedException stopped) { closed = true; }
-            if (closed || missing() != number) return false;
-        }
-        return true;
     }
 
     private byte[] part(int number) throws IOException {
