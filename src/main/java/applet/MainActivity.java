@@ -794,6 +794,17 @@ public final class MainActivity extends ComponentActivity {
     void back() { back.handleOnBackPressed(); }
     void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 
+    /**
+     * Try again, under a page that didn't open. Chat and Activity were already agreed to for this account,
+     * so the press opens them without asking a second time. Any other account is still asked.
+     */
+    void again() {
+        if (!sensitive(path)) { reload(); return; }
+        if (lastOwner == null || !prefs().getBoolean("opens-" + lastOwner + path, false)) { reader.openSection(path); return; }
+        proofAttempts = recoveryAttempts = 0;
+        read(true, true);
+    }
+
     private void read(boolean load) { read(load, false); }
 
     private void read(boolean load, boolean confirmedVisit) {

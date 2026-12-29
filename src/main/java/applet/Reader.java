@@ -943,9 +943,7 @@ final class Reader {
             if (destination.equals(gone)) { stage.show(kit.scroll(missing())); return; }
             lookFor(destination);
         }
-        TextView again = kit.button("Try again", "refresh", Kit.Look.FILLED, false, () -> {
-            if (MainActivity.sensitive(destination)) openSection(destination); else app.reload();
-        });
+        TextView again = kit.button("Try again", "refresh", Kit.Look.FILLED, false, app::again);
         TextView site = kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.site(null));
         noteHealth(status);
         String[] words = words(status, offline);
@@ -958,10 +956,10 @@ final class Reader {
                 status.equals(UNFINISHED) ? kit.button("Look around first", Kit.Look.OUTLINED, () -> app.startVisit("/explore")) : null, saved, site} :
             offline ? new View[]{again, saved, episodes} : new View[]{again,
                 Topics.branch(destination) ? kit.button("Search", "search", Kit.Look.OUTLINED, false, this::search) : null,
-                podcasts() ? episodes : null, podcasts() || destination.equals("/chat") ? null : saved, site};
+                podcasts() ? episodes : null, podcasts() || MainActivity.sensitive(destination) ? null : saved, site};
         LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
         LinearLayout whole = kit.column();
-        if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::reload));
+        if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::again));
         if (MainActivity.isProfile(destination) && verified) whole.addView(bars.shelves(destination));
         whole.addView(kit.scroll(box), new LinearLayout.LayoutParams(-1, 0, 1));
         whole.setBackgroundColor(paper);
@@ -1010,7 +1008,10 @@ final class Reader {
         if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
             return new String[]{"Sign in again", "Your saved posts and drafts are still on this phone.", ""};
         if (article && !confirmed) return new String[]{note ? "This note didn't open" : "This post didn't open", "Substack didn't answer.", ""};
-        if (destination.equals("/chat") && !confirmed) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
+        if (destination.equals("/chat")) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
+        if (destination.equals("/activity")) return new String[]{"Activity didn't load", "Substack didn't answer.", ""};
+        if (Topics.feed(destination) && app.hasKept())
+            return new String[]{"Substack didn't answer", "Your saved posts and downloaded episodes still open.", ""};
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
         if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
@@ -1229,10 +1230,10 @@ final class Reader {
     private void update(String path, JSONObject data, JSONArray rows) {
         // An empty tab has no first row to compare. It takes the new content as it is.
         if (Topics.feed(path) && (scrolling || list.canScrollVertically(-1)) && rows.length() > 0 && rows().length() > 0) {
-            String shown = rows().optJSONObject(0).optString("target");
-            if (!rows.optJSONObject(0).optString("target").equals(shown)) {
+            int fresh = arrived(rows, rows());
+            if (fresh > 0 && !rows.optJSONObject(0).optString("target").equals(rows().optJSONObject(0).optString("target"))) {
                 pendingHome = data;
-                offerNew(rows, shown);
+                offerNew(fresh);
                 return;
             }
         }
@@ -1253,11 +1254,24 @@ final class Reader {
         dock();
     }
 
-    private void offerNew(JSONArray rows, String shown) {
-        int count = 0;
-        while (count < rows.length() && !rows.optJSONObject(count).optString("target").equals(shown)) count++;
+    /** How many rows weren't on the page before. Rows after the last known one only make the list longer. */
+    private static int arrived(JSONArray rows, JSONArray before) {
+        java.util.Set<String> known = new java.util.HashSet<>();
+        for (int i = 0; i < before.length(); i++) known.add(before.optJSONObject(i).optString("target"));
+        int count = 0, waiting = 0;
+        boolean met = false;
+        for (int i = 0; i < rows.length(); i++) {
+            if (!known.contains(rows.optJSONObject(i).optString("target"))) { waiting++; continue; }
+            met = true;
+            count += waiting;
+            waiting = 0;
+        }
+        return met ? count : waiting;
+    }
+
+    private void offerNew(int count) {
         if (pill == null) return;
-        pill.setText(count >= rows.length() ? "New notes" : count == 1 ? "1 new note" : count + " new notes");
+        pill.setText(count == 1 ? "1 new note" : count + " new notes");
         if (pill.getVisibility() != View.VISIBLE) { pill.setVisibility(View.VISIBLE); Motion.fadeIn(pill); }
     }
 
