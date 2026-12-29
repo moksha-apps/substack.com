@@ -608,6 +608,7 @@ final class Downloads {
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(10000);
                 connection.setReadTimeout(20000);
+                connection.setRequestProperty("Accept-Encoding", "identity");
                 int status = connection.getResponseCode();
                 if (!led) {
                     String next = connection.getHeaderField("Location");
@@ -618,14 +619,17 @@ final class Downloads {
                 }
                 try {
                     if (status != 200) return "Substack didn't send this episode";
+                    // Only a recording that comes as it is, with its length, can be told from one that broke off.
+                    String packed = connection.getHeaderField("Content-Encoding");
+                    if (packed != null && !packed.equalsIgnoreCase("identity")) return "Substack sent this episode in a form that can't be checked";
                     long length = connection.getContentLengthLong();
+                    if (length <= 0) return "Substack didn't say how long this recording is, so it can't be checked";
                     if (length > LARGEST) return "This episode is too large to download";
-                    if (folder.getUsableSpace() < Math.max(length, 0) + SPARE) return "Your phone is too full for this episode";
-                    job.total = Math.max(0, length);
+                    if (folder.getUsableSpace() < length + SPARE) return "Your phone is too full for this episode";
+                    job.total = length;
                     copy(connection, part, job);
                     if (job.stopped) return "";
-                    if (length > 0 && job.received != length) return "The download stopped early";
-                    if (job.received == 0) return "Substack sent an empty recording";
+                    if (job.received != length) return "The download stopped early";
                     if (!audio(part)) return "Substack sent something that isn't a recording";
                 } finally { job.call.shut(connection); }
                 synchronized (Downloads.class) {
