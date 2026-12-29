@@ -82,7 +82,7 @@ final class Settings {
         all.add(new Entry("What you see", "belloff", "Muted and blocked", null, "unmute unblock people", there("Choose Privacy, then Muted or Blocked")));
         all.add(new Entry("Privacy", "lock", "Privacy", "Your reads, likes, messages and AI training", "cookies who can message", there("Choose Privacy")));
         all.add(new Entry("Privacy", "link", "Connected apps", null, "podcast feed rss accounts", this::apps));
-        all.add(new Entry("This applet", "text", "Reading and playback", null, terms(ReaderSetting.READING) + " speed download wi-fi listening", this::reading));
+        all.add(new Entry("This applet", "text", "Reading and playback", null, terms(ReaderSetting.READING) + " speed download automatic wi-fi unmetered listening", this::reading));
         all.add(new Entry("This applet", "data", "Storage", null, terms(ReaderSetting.STORAGE) + " downloads", this::storage));
         all.add(new Entry("This applet", "bookmark", "Saved and categories", null, "library backup import export file", () -> {
             if (app.shelf != null) app.shelf.settings(); else reader.notice("Sign in first to open your saved posts");
@@ -216,7 +216,7 @@ final class Settings {
         };
         draw[0].run();
         box.addView(speed);
-        box.addView(kit.toggle(null, "Download on Wi-Fi", "Free episodes you add to Up next", reader.prefs.getBoolean("autoDownload", false),
+        box.addView(kit.toggle(null, "Download automatically", "Free episodes you add to Up next, on an unmetered connection", reader.prefs.getBoolean("autoDownload", false),
             on -> reader.prefs.edit().putBoolean("autoDownload", on).apply()));
         page("Reading and playback", box);
     }

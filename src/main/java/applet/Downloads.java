@@ -23,6 +23,7 @@ import org.json.JSONObject;
  */
 final class Downloads {
     private static final long LARGEST = 600L << 20, SPARE = 100L << 20;
+    private static final String UNKEPT = "This phone couldn't keep the episode";
 
     /** One download, waiting or running. */
     static final class Job {
@@ -34,7 +35,9 @@ final class Downloads {
         private volatile String sound;
         volatile long received, total;
         volatile boolean stopped;
-        /** Added by the setting and not by a tap, so the setting and Wi-Fi are looked at before every request. */
+        /** An unlisted recording was moved aside for this one. */
+        private volatile boolean replaced;
+        /** Added by the setting and not by a tap, so the setting and the connection are looked at before every request. */
         final boolean automatic;
         private volatile HttpsURLConnection connection;
         Job(String id, JSONObject row, boolean automatic) { this.id = id; this.row = row; this.automatic = automatic; }
@@ -135,11 +138,35 @@ final class Downloads {
     /** Where an unlisted recording waits while another one takes its name. */
     private File spare(String id) { return new File(folder, id + ".audio.old"); }
 
-    /** Ends an interrupted replacement. The earlier recording goes only once the new one is listed. */
+    /** Whether the recording is there, its record can be read and names exactly this many bytes. */
+    private boolean whole(String id) {
+        JSONObject listed = find(reader.app, owner, id);
+        return listed != null && listed.has("bytes") && listed.optLong("bytes") == file(id).length();
+    }
+
+    /** Ends a replacement. The earlier recording goes only once the new one is whole. Otherwise it takes its place back. */
     private boolean settle(String id) {
         File spare = spare(id);
         if (!spare.isFile()) return true;
-        return index.contains(id) && file(id).isFile() ? spare.delete() : spare.renameTo(file(id));
+        if (whole(id)) return spare.delete();
+        // The record goes first, so it never names the earlier recording.
+        if (index.contains(id) && !index.edit().remove(id).commit()) return false;
+        return spare.renameTo(file(id));
+    }
+
+    /** Takes a new recording back out. The earlier one returns if there was one. */
+    private void withdraw(String id) {
+        boolean out = index.edit().remove(id).commit();
+        if (!spare(id).isFile()) file(id).delete();
+        else if (out) settle(id); // Otherwise both files stay, and the next start decides between them.
+    }
+
+    /** The download was not stopped, so its recording stays and the earlier one can go. */
+    private boolean accept(String id) {
+        synchronized (Downloads.class) {
+            settle(id);
+            return find(reader.app, owner, id) != null;
+        }
     }
 
     static File file(android.content.Context app, String owner, String id) {
@@ -212,6 +239,7 @@ final class Downloads {
                 String id = id(row);
                 kept.remove(id);
                 index.edit().remove(id).apply();
+                spare(id).delete();
                 file(id).delete();
             }
         }
@@ -262,6 +290,7 @@ final class Downloads {
         if (jobs.get(job.id) == job) jobs.remove(job.id);
         if (job.stopped || closed) discard(job);
         else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
+        else if (!accept(job.id)) reader.notice(UNKEPT, "Try again", () -> start(job.row, false));
         else {
             kept.put(job.id, job.row);
             reader.notice("Downloaded", "View", reader::downloads);
@@ -276,27 +305,32 @@ final class Downloads {
         synchronized (Downloads.class) {
             JSONObject listed = find(reader.app, owner, job.id);
             if (listed == null || !job.key.equals(listed.optString("job"))) return;
-            index.edit().remove(job.id).apply();
-            file(job.id).delete();
+            // A list opened since then found the new recording whole and let the earlier one go, so this is the only one.
+            if (job.replaced && !spare(job.id).isFile()) return;
+            withdraw(job.id);
         }
     }
 
     /**
      * Puts the file that arrived in its place and lists it, under the lock a removal takes. One that can't be listed
      * is not kept, as nothing could play or remove it. An episode that another download listed first is used as it is.
+     * An earlier recording waits beside it until the download is accepted.
      */
     private boolean list(File part, Job job) {
         JSONObject listed = find(reader.app, owner, job.id);
         if (listed != null) { job.row = listed; return true; }
-        if (!settle(job.id) || file(job.id).exists() && !file(job.id).renameTo(spare(job.id))) return false;
+        if (part.length() != job.received || !settle(job.id)) return false;
+        boolean before = file(job.id).exists();
+        // A record without its file must not name the new one.
+        if (!before && index.contains(job.id) && !index.edit().remove(job.id).commit()) return false;
+        if (before && !file(job.id).renameTo(spare(job.id))) return false;
+        job.replaced = before;
         if (!part.renameTo(file(job.id))) { settle(job.id); return false; }
         try {
             job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key);
-            if (index.edit().putString(job.id, job.row.toString()).commit()) { settle(job.id); return true; }
+            if (index.edit().putString(job.id, job.row.toString()).commit() && whole(job.id)) return true;
         } catch (JSONException impossible) { /* Treated as unlisted. */ }
-        index.edit().remove(job.id).apply();
-        file(job.id).delete();
-        settle(job.id);
+        withdraw(job.id);
         return false;
     }
 
@@ -338,7 +372,7 @@ final class Downloads {
                 } finally { connection.disconnect(); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
-                    return list(part, job) ? "" : "This phone couldn't keep the episode";
+                    return list(part, job) ? "" : UNKEPT;
                 }
             }
         } catch (IOException | RuntimeException failure) {
@@ -360,6 +394,7 @@ final class Downloads {
                 out.write(buffer, 0, n);
                 job.received += n;
             }
+            out.getFD().sync();
         }
     }
 }
