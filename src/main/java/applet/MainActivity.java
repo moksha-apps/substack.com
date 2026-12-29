@@ -614,17 +614,29 @@ public final class MainActivity extends ComponentActivity {
             boolean lost = !account.getVerified() && (epoch != null || observedScope != null || reader.previewing());
             if (!account.getVerified()) {
                 CompletableFuture<Boolean> load = asked;
+                // The load of a page move takes back the proof of the page before it, once and however late that is heard.
+                // What sounds has its ten seconds since the move, and the next page answers.
+                boolean own = parting && !lost && !stopping && load != null && load.isDone();
+                if (own) { parting = false; return; }
                 epoch = null;
                 if (lost || stopping || load == null || load.isDone()) withdrawn(lost, stopping);
                 // Our own load puts the proof of the page before it away, and then it is done in the same step. So the
                 // next step knows. A proof that went while the load still waits was taken away by something else.
-                else handler.postAtFrontOfQueue(() -> { if (load == asked && !load.isDone()) withdrawn(false, false); });
+                else handler.postAtFrontOfQueue(() -> {
+                    if (load != asked) return;
+                    parting = false;
+                    if (!load.isDone()) withdrawn(false, false);
+                });
                 return;
             }
             if (epoch != null && !epoch.equals(account.getEpoch())) askOnceMore(true);
             epoch = account.getEpoch();
+            parting = false;
         }
     }
+
+    /** The page before this one was proved when the person left it, and the browser hasn't taken that proof back yet. */
+    private boolean parting;
 
     /** The load that a page move asked for. The browser starts it a moment later. */
     private CompletableFuture<Boolean> asked;
@@ -698,7 +710,10 @@ public final class MainActivity extends ComponentActivity {
     private void leavePage() {
         carried = observedScope != null ? observedScope : carried != null ? carried : shelf == null ? null : shelf.owner;
         playback.pageLeft();
+        boolean proved = epoch != null || parting;
+        if (epoch != null) asked = null; // Only a load from here on can take this proof back.
         retire();
+        parting = proved;
         reader.leave();
     }
 
@@ -745,6 +760,7 @@ public final class MainActivity extends ComponentActivity {
         subscription = null;
         if (visit != null) visit.cancel(false);
         visit = null;
+        parting = false;
     }
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
@@ -1063,8 +1079,9 @@ public final class MainActivity extends ComponentActivity {
         String samePageEpoch = dirty ? null : epoch;
         if (standing()) leavePage(); else loseProof();
         epoch = samePageEpoch;
+        if (epoch != null) parting = false; // The same document stays, so its proof does too.
         long ticket = generation;
-        asked = null;
+        if (!parting) asked = null;
         arriving = arrived = false;
         if (returned && leaving != null) leaving.ticket = ticket;
         returned = false;
@@ -1085,11 +1102,16 @@ public final class MainActivity extends ComponentActivity {
         playback.silent(quiet -> {
             if (!current(ticket)) return;
             if (!quiet) { fail(ticket); return; }
+            Before before = new Before(System.currentTimeMillis(), new java.util.HashSet<>(java.util.Arrays.asList(document)));
+            // The page that is there now names itself first, so it is known when it answers once more after the load began.
+            if (loads) session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
+                if (none == null) before.names.add(site.id);
+            }, main);
             CompletableFuture<Boolean> ready = loads ? asked = session.loadPath("main", path) : CompletableFuture.completedFuture(true);
             ready.whenCompleteAsync((ok, error) -> {
                 if (!current(ticket)) return;
                 if (error != null || !ok) fail(ticket);
-                else if (loads) arrive(ticket, SystemClock.elapsedRealtime() + 14000);
+                else if (loads) arrive(ticket, before, SystemClock.elapsedRealtime() + 14000);
                 else prove(ticket, SystemClock.elapsedRealtime() + 14000);
             }, main);
         });
@@ -1113,6 +1135,19 @@ public final class MainActivity extends ComponentActivity {
     /** This document showed another address than the one asked for, and the right one hasn't answered since. */
     private boolean strayed;
 
+    /**
+     * What was there when a load began. It can still answer until the next document is there, and it has another address.
+     * That is no wrong page. A document is named after the moment its own load began, so one that a quick second move
+     * overtook is known by its time.
+     */
+    private record Before(long since, java.util.Set<String> names) {
+        boolean holds(Site site, boolean asked) {
+            if (names.contains(site.id)) return true;
+            if (asked) return false;
+            try { return Double.parseDouble(site.id) < since; } catch (NumberFormatException unnamed) { return false; }
+        }
+    }
+
     /** The last document that a page move brought. */
     private String document;
 
@@ -1126,13 +1161,13 @@ public final class MainActivity extends ComponentActivity {
      * The page before this one can still answer for a moment after the load began. If it proved the account, its end
      * would look like a loss. So the account is only asked for once another document is there.
      */
-    private void arrive(long ticket, long deadline) {
+    private void arrive(long ticket, Before before, long deadline) {
         if (!current(ticket)) return;
         long since = SystemClock.elapsedRealtime();
         session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
             if (!current(ticket)) return;
             long now = SystemClock.elapsedRealtime();
-            if (failure == null && !site.id.equals(document)) {
+            if (failure == null && !before.holds(site, asked(site))) {
                 document = site.id;
                 if (!asked(site)) wrongPage();
             }
@@ -1142,7 +1177,7 @@ public final class MainActivity extends ComponentActivity {
                 // While the load is under way, the page before it has another address, and that means nothing. It has to be over by then.
                 if (failure == null && now >= deadline && !asked(site)) wrongPage();
                 else if (!between || offline() || now >= deadline) noAnswer();
-                if (!offline() && now < deadline) { handler.postDelayed(() -> arrive(ticket, deadline), pace(deadline)); return; }
+                if (!offline() && now < deadline) { handler.postDelayed(() -> arrive(ticket, before, deadline), pace(deadline)); return; }
             }
             prove(ticket, deadline);
         }, main);
