@@ -10,49 +10,68 @@ import java.util.Set;
  * Removes everything one account kept on this phone. The request is one record: written, acted on, then cleared.
  * While it is there or a removal runs, the account's stores stay closed, so nothing newer can be in them.
  *
- * <p>A record carries the form it was written in. Only this form goes on after a restart. One from another build
- * may have been answered, kept or outlived by newer files, so it deletes nothing and the person is asked again.
+ * <p>Only the process that took the request acts on it. After a restart nothing is deleted, whatever form the record
+ * has: the files stay open to their owner, who is asked again once that account is proved.
  */
 final class Erasure {
     private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-",
         "reading-marks-", "editor-interruption-"};
-    private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing";
+    private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing", BEGUN = "removals-begun";
     /** Accounts a removal is running for in this process. */
     private static final Set<String> running = new HashSet<>();
+    /** Accounts whose person asked for a removal in this process, and it is not done. Never read from storage. */
+    private static final Set<String> asked = new HashSet<>();
     private Erasure() {}
 
-    /** Accounts whose files were asked to go and were not yet all seen gone. */
-    static synchronized Set<String> pending(SharedPreferences prefs) {
-        Set<String> owners = new HashSet<>();
-        for (String entry : prefs.getStringSet(RECORD, Set.of())) if (entry.startsWith(FORM)) owners.add(entry.substring(FORM.length()));
+    private static String owner(String entry) { return entry.substring(entry.indexOf(':') + 1); }
+
+    /** Accounts with a request from an earlier run, in any form. Their files stay until the person answers again. */
+    static synchronized Set<String> former(SharedPreferences prefs) {
+        Set<String> owners = new HashSet<>(prefs.getStringSet(FORMER, Set.of()));
+        for (String entry : prefs.getStringSet(RECORD, Set.of())) owners.add(owner(entry));
+        owners.removeAll(asked);
         return owners;
     }
 
-    /** Accounts for which another build left a request. Their files stay, open as before, until the person answers. */
-    static synchronized Set<String> former(SharedPreferences prefs) {
-        Set<String> owners = new HashSet<>(prefs.getStringSet(FORMER, Set.of()));
-        for (String entry : prefs.getStringSet(RECORD, Set.of())) if (!entry.startsWith(FORM)) owners.add(entry.substring(entry.indexOf(':') + 1));
-        owners.removeAll(pending(prefs));
-        return owners;
+    /** Whether a request for this account waits for an answer or is being acted on. */
+    static synchronized boolean unresolved(SharedPreferences prefs, String owner) { return closed(owner) || former(prefs).contains(owner); }
+
+    /**
+     * Whether an earlier removal already began. One without a mark is judged by the list, which goes first. The list
+     * may be written anew after this, so what was found is marked.
+     */
+    static synchronized boolean partly(Context app, SharedPreferences prefs, String owner) {
+        File shelf = new File(app.getNoBackupFilesDir(), "shelf-" + owner);
+        if (prefs.getStringSet(BEGUN, Set.of()).contains(owner)) return true;
+        if (shelf.exists() || new File(shelf.getPath() + ".bak").exists()) return false;
+        mark(prefs, owner);
+        return true;
     }
 
     /** The person keeps the files, so the old request is over. */
-    static synchronized boolean keep(SharedPreferences prefs, String owner) { return without(prefs, owner, false).commit(); }
+    static synchronized boolean keep(SharedPreferences prefs, String owner) { return !closed(owner) && without(prefs, owner).commit(); }
 
-    /** Takes one account out of every record another build left, and out of this build's own when asked. */
-    private static SharedPreferences.Editor without(SharedPreferences prefs, String owner, boolean own) {
-        Set<String> old = new HashSet<>(prefs.getStringSet(FORMER, Set.of())), now = new HashSet<>(prefs.getStringSet(RECORD, Set.of()));
-        old.remove(owner);
-        now.removeIf(entry -> entry.endsWith(":" + owner) && (own || !entry.startsWith(FORM)));
+    /** Takes one account out of every record, in every form. */
+    private static SharedPreferences.Editor without(SharedPreferences prefs, String owner) {
         SharedPreferences.Editor edit = prefs.edit();
-        if (old.isEmpty()) edit.remove(FORMER); else edit.putStringSet(FORMER, old);
-        return edit.putStringSet(RECORD, now);
+        for (String name : new String[]{FORMER, RECORD, BEGUN}) {
+            Set<String> left = new HashSet<>(prefs.getStringSet(name, Set.of()));
+            left.removeIf(entry -> owner(entry).equals(owner));
+            if (left.isEmpty()) edit.remove(name); else edit.putStringSet(name, left);
+        }
+        return edit;
+    }
+
+    /** Written down before the first file goes, so a later run can say that some may be gone. */
+    private static synchronized boolean mark(SharedPreferences prefs, String owner) {
+        Set<String> begun = new HashSet<>(prefs.getStringSet(BEGUN, Set.of()));
+        return !begun.add(owner) || prefs.edit().putStringSet(BEGUN, begun).commit();
     }
 
     static synchronized boolean running(String owner) { return running.contains(owner); }
 
-    /** Whether this account's stores must stay shut. */
-    static synchronized boolean closed(SharedPreferences prefs, String owner) { return running.contains(owner) || pending(prefs).contains(owner); }
+    /** Whether this account's stores must stay shut. Only a request from this process shuts them. */
+    static synchronized boolean closed(String owner) { return running.contains(owner) || asked.contains(owner); }
 
     /** False when a removal for this account already runs. */
     static synchronized boolean begin(String owner) { return running.add(owner); }
@@ -69,21 +88,22 @@ final class Erasure {
             edit.remove(kept.getKey());
             undo.putString(kept.getKey(), owner);
         }
-        if (edit.commit() && pending(prefs).contains(owner)) return true;
+        if (edit.commit()) { asked.add(owner); return true; }
         undo.commit();
         return false;
     }
 
     private static synchronized boolean clear(SharedPreferences prefs, String owner) {
         Set<String> before = new HashSet<>(prefs.getStringSet(RECORD, Set.of()));
-        if (without(prefs, owner, true).commit()) return true;
+        if (without(prefs, owner).commit()) { asked.remove(owner); return true; }
         prefs.edit().putStringSet(RECORD, before).commit();
         return false;
     }
 
     /** Runs behind any write still waiting. True only when every store was seen empty and the request was cleared. */
     static boolean finish(Context app, SharedPreferences prefs, String owner) {
-        if (!pending(prefs).contains(owner)) return true;
+        if (!closed(owner)) return true;
+        if (!mark(prefs, owner)) return false;
         File home = app.getNoBackupFilesDir();
         boolean clean = true;
         try {

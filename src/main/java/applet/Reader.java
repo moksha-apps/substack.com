@@ -958,7 +958,7 @@ final class Reader {
             case KEPT -> kept ? "Your saved posts are still here." : "Your saved posts and drafts stay on this phone.";
             case REMOVING -> "Removing saved posts, drafts and downloads…";
             case REMOVED -> "Saved posts, drafts and downloads were removed from this phone.";
-            case PARTLY -> "Some saved posts, drafts or downloads couldn't be removed from this phone. They stay closed until they are.";
+            case PARTLY -> "Some saved posts, drafts or downloads couldn't be removed from this phone. Try again, or sign in to that account later to be asked again.";
             case UNSTARTED -> "The phone couldn't write the request down. Nothing was removed.";
         };
         stage.show(kit.scroll(kit.empty(unfinished, "Signed out", words,

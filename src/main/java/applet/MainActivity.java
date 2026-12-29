@@ -304,8 +304,6 @@ public final class MainActivity extends ComponentActivity {
         setContentView(root);
         for (int i = 1; i <= 9; i++) if (prefs.contains("leaving-" + i)) prefs.edit().remove("leaving-" + i).apply();
         worker.execute(() -> dropShares(shared(), 86_400_000L));
-        // A removal that was confirmed in this build but not finished goes on. That account's files stay shut until it is done.
-        for (String owner : Erasure.pending(prefs)) erase(owner, false);
         String handle = profile;
         CompletableFuture.supplyAsync(() -> {
             if (prefs.contains(key)) return true;
@@ -752,7 +750,7 @@ public final class MainActivity extends ComponentActivity {
                         if (dirty) playback.pageReplaced();
                         dirty = false;
                         reader.verifyOwner(owner);
-                        boolean shut = Erasure.closed(prefs(), owner);
+                        boolean shut = Erasure.closed(owner);
                         if (reader.hasRows() && page.optJSONArray("rows") != null &&
                                 page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
                             // Ignore a brief empty DOM while this same signed-in route is rendering.
@@ -825,7 +823,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void resumeEditor(String owner, long ticket) {
-        if (!current(ticket) || owner == null || !owner.equals(observedScope) || Erasure.closed(prefs(), owner)) return;
+        if (!current(ticket) || owner == null || !owner.equals(observedScope) || Erasure.closed(owner)) return;
         if (draft != null && owner.equals(composeOnHome)) {
             composeOnHome = null;
             editNote();
@@ -1128,7 +1126,7 @@ public final class MainActivity extends ComponentActivity {
     private String keeper() { return prefs().getString("keeper-" + slot, ""); }
 
     /** Whether an account that was here before left saved posts that may be opened. */
-    boolean hasKept() { return shelf != null || observedScope == null && !keeper().isEmpty() && !Erasure.closed(prefs(), keeper()); }
+    boolean hasKept() { return shelf != null || observedScope == null && !keeper().isEmpty() && !Erasure.unresolved(prefs(), keeper()); }
 
     /** Opens saved posts and downloads of the remembered account when Substack can't answer. */
     private boolean openKept() {
@@ -1234,25 +1232,48 @@ public final class MainActivity extends ComponentActivity {
         if (remove) erase(left.owner, true);
         else {
             if (left != null) outcome = Reader.Left.KEPT;
-            if (unfinished) { openKept(); reader.message(Reader.UNFINISHED, true); } else { drawOut(); askAgain(); }
+            if (unfinished) { openKept(); reader.message(Reader.UNFINISHED, true); } else { drawOut(); }
         }
     }
 
-    private boolean askedAgain;
+    /** Accounts that answered or closed the question since this screen was made. */
+    private final java.util.Set<String> askedAgain = new java.util.HashSet<>();
+    private Panel askingAgain;
 
-    /** An earlier build left a removal unfinished. What is still here stays until the person says so again. */
+    /**
+     * An earlier run left a removal unfinished. Only the account it was for is asked, while it is the proved one.
+     * Every other account's request waits and is not mentioned.
+     */
     private void askAgain() {
-        java.util.Iterator<String> owners = Erasure.former(prefs()).iterator();
-        if (askedAgain || !owners.hasNext()) return;
-        askedAgain = true;
-        String owner = Erasure.former(prefs()).contains(observedScope) ? observedScope : owners.next();
-        boolean own = owner.equals(observedScope);
+        if (askingAgain != null) askingAgain.dismiss();
+        askingAgain = null;
+        String owner = observedScope;
+        if (owner == null || askedAgain.contains(owner) || !Erasure.former(prefs()).contains(owner)) return;
         long ticket = generation;
-        reader.readerDialog().setTitle("Remove the files now?").danger()
-            .setMessage("An earlier version was asked to remove " + (own ? "your saved posts, drafts and downloads" : "the saved posts, drafts and downloads of an account that isn't signed in now")
-                + " and didn't finish. What is left was kept.")
-            .setNegativeButton("Keep them", (d, i) -> worker.execute(() -> Erasure.keep(prefs(), owner)))
-            .setPositiveButton("Remove", (d, i) -> { if (current(ticket)) erase(owner, true); }).show();
+        CompletableFuture.supplyAsync(() -> Erasure.partly(getApplicationContext(), prefs(), owner), worker).whenCompleteAsync((partly, failure) -> {
+            if (!current(ticket) || !owner.equals(observedScope) || !Erasure.former(prefs()).contains(owner)) return;
+            askingAgain = reader.readerDialog().setTitle("Remove the files of " + owner.substring(1) + "?").danger()
+                .setMessage("You asked to remove the saved posts, drafts and downloads of " + owner.substring(1) + " from this phone, and that didn't finish. "
+                    + (failure == null && !partly ? "What is still here was kept." : "The removal had already begun, so some may be gone. The rest was kept.")
+                    + "\n\nRemoving takes everything this phone keeps for that account now, also what was added since.")
+                .setOnCancelListener(() -> askedAgain.add(owner))
+                .setNegativeButton("Keep them", (d, i) -> answer(ticket, owner, false))
+                .setPositiveButton("Remove", (d, i) -> answer(ticket, owner, true)).show();
+        }, main);
+    }
+
+    /** The answer counts only for the page, account and request it was asked about, proved once more. */
+    private void answer(long ticket, String owner, boolean remove) {
+        if (!current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket) || !owner.equals(observedScope) || !Erasure.former(prefs()).contains(owner)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            askedAgain.add(owner);
+            if (remove) { erase(owner, true); return; }
+            CompletableFuture.supplyAsync(() -> Erasure.keep(prefs(), owner), worker).whenCompleteAsync((kept, failure) -> {
+                if (current(ticket) && (failure != null || !kept)) reader.notice("The phone couldn't write that down. Nothing was removed, and you'll be asked again.");
+            }, main);
+        }, main);
     }
 
     private void drawOut() {
@@ -1315,14 +1336,14 @@ public final class MainActivity extends ComponentActivity {
     /** Whether this account's files stay shut because a removal isn't done. Says so, and offers to go on with it. */
     boolean heldBack() {
         String owner = observedScope;
-        if (owner == null || !Erasure.closed(prefs(), owner)) return false;
+        if (owner == null || !Erasure.closed(owner)) return false;
         if (Erasure.running(owner)) reader.notice("Still removing the files you asked to remove");
         else reader.notice("Some files you asked to remove are still here. Saved posts and drafts open once they're gone.", "Retry",
-            () -> { if (Erasure.closed(prefs(), owner)) erase(owner, false); else reload(); });
+            () -> { if (Erasure.closed(owner)) erase(owner, false); else reload(); });
         return true;
     }
 
-    boolean shut(String owner) { return Erasure.closed(prefs(), owner); }
+    boolean shut(String owner) { return Erasure.closed(owner); }
 
     /** Looks at the files behind the page, and answers only while the same account's files are open. */
     void savedBytes(java.util.function.Consumer<Long> done) {
@@ -1518,7 +1539,7 @@ public final class MainActivity extends ComponentActivity {
     private void rememberEditor() {
         // A stopped window can lose account proof before the activity receives onStop.
         // Store only the editor kind. The draft itself remains in the owner's existing store.
-        if (!switching && !website && observedScope != null && !Erasure.closed(prefs(), observedScope)) {
+        if (!switching && !website && observedScope != null && !Erasure.closed(observedScope)) {
             boolean article = articleDraft != null && articleDraft.editing();
             boolean note = draft != null && draft.editing();
             boolean reply = reader.talk.editing();
