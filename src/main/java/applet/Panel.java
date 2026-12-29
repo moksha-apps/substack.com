@@ -52,22 +52,27 @@ final class Panel {
     /** The same while the account is asked for once more. A plain panel shows nothing of it, so it may wait for the answer. */
     static void closePrivate() { takeAway(true); }
 
-    /** When a panel last went without the person's doing. */
+    /** When something was last laid open without the person's doing, and which panel that was. None means the page. */
     private static long taken;
+    private static Panel bared;
+
+    private static Panel top() {
+        Panel top = null;
+        for (Panel panel : open) if (!panel.leaving) top = panel;
+        return top;
+    }
 
     /** Closes panels that nobody asked to close. */
     static void takeAway(boolean onlyPrivate) {
-        boolean gone = false;
-        for (Panel panel : new ArrayList<>(open)) {
-            if (onlyPrivate && panel.spec.plain) continue;
-            gone |= panel.isShowing();
-            panel.finish();
-        }
-        if (gone) taken = android.os.SystemClock.uptimeMillis();
+        Panel front = top();
+        for (Panel panel : new ArrayList<>(open)) if (!onlyPrivate || !panel.spec.plain) panel.finish();
+        if (top() == front) return; // What went lay underneath, and the person goes on where they are.
+        bared = top();
+        taken = android.os.SystemClock.uptimeMillis();
     }
 
-    /** Whether a finger that comes down now was still meant for a panel that has just been taken away. */
-    static boolean meantForIt(MotionEvent event) { return taken > 0 && event.getEventTime() - taken < 600; }
+    /** Whether a finger that comes down on this panel, or on the page, was still meant for what has just gone from above it. */
+    static boolean meantForIt(MotionEvent event, Panel here) { return here == bared && taken > 0 && event.getEventTime() - taken < 600; }
 
     private final Builder spec;
     private final Kit kit;
@@ -557,8 +562,7 @@ final class Panel {
 
     /** The line with Stop is as dark as a player, so what stands on top of it changes its color as well. */
     static void shade(ComponentActivity app, Kit kit, boolean dark) {
-        Panel top = null;
-        for (Panel panel : open) if (!panel.leaving) top = panel;
+        Panel top = top();
         icons(app, kit, dark || Halt.shows(app) || top != null && top.spec.tint != null);
     }
 
@@ -576,6 +580,7 @@ final class Panel {
         leaving = true;
         back.remove();
         open.remove(this);
+        if (bared == this) { bared = null; taken = 0; }
         host.removeView(layer);
         if (spec.tint != null) shade(spec.app, kit, false);
         restore(host);
@@ -660,8 +665,8 @@ final class Panel {
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
             int what = event.getActionMasked();
             if (what == MotionEvent.ACTION_DOWN) {
-                stopping = (!seen || meantForIt(event)) && Grasp.silent(this, event.getX(), event.getY());
-                deaf = (!seen || meantForIt(event)) && !stopping;
+                stopping = (!seen || meantForIt(event, Panel.this)) && Grasp.silent(this, event.getX(), event.getY());
+                deaf = (!seen || meantForIt(event, Panel.this)) && !stopping;
                 boolean aside = spec.kind != Kind.PAGE && body.getHeight() > 0 && outside(event.getX(), event.getY());
                 boolean twice = aside && !stopping && repeats(event);
                 deaf |= twice;

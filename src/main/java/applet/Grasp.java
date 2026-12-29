@@ -105,7 +105,7 @@ final class Grasp extends LinearLayout {
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int what = event.getActionMasked();
         if (what == MotionEvent.ACTION_DOWN) {
-            deaf = Panel.meantForIt(event) && !silent(this, event.getX(), event.getY());
+            deaf = Panel.meantForIt(event, null) && !silent(this, event.getX(), event.getY());
             held = !deaf;
         }
         else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) held = false;
