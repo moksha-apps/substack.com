@@ -732,7 +732,7 @@ const suggestionsPath = '/home/suggestions';
  * Lists that only arrive as replies, kept for one visit to the page that asked for them. Each address answers for its
  * own part. `more` is what the last answer said about a next page, and undefined where it said nothing.
  */
-type Part = {first: string; next: string; page: number; more?: boolean; sent: number; empty?: boolean; ranked: Json[];
+type Part = {list: string; first: string; next: string; page: number; seen: Set<string>; board: boolean; more?: boolean; sent: number; empty?: boolean; ranked: Json[];
   people: Map<string, string>; feed?: {read: boolean; end: boolean}};
 let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined;
 
@@ -794,7 +794,10 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
   const further = pages ? !/^0?$/.test(at) : !!at;
   // Any other name that points into a list means this isn't its beginning, and nothing says what came before.
   if ([...url.searchParams].some(([name, value]) => name !== place && placeName.test(name) && !sizeName.test(name) && !['', '0'].includes(value))) {
-    if (last) last.more = true;
+    // It only shows that the list it belongs to may go on, and never against that list's own word.
+    const rest = new URLSearchParams(url.search);
+    for (const name of [...rest.keys()]) if (placeName.test(name)) rest.delete(name);
+    if (last && last.more === undefined && filters(rest.toString(), '') === filters(last.first, place)) last.more = true;
     return;
   }
   if (further) {
@@ -802,16 +805,17 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
     if (!last || filters(url.search, place) !== filters(last.first, place)) return;
     if (pages ? last.more !== true || at !== String(last.page + 1) : at !== last.next) return;
   } else if (last && !place && namesIn(url.search) !== namesIn(last.first)) {
-    // Neither clearly the same list with another filter nor clearly its next page.
-    last.more = true;
+    // Another list under the same address. It could begin anywhere, so neither its rows nor the earlier ones stand.
+    listing.parts.delete(url.pathname);
     return;
   }
-  const part: Part = further ? last! : {first: url.search, next: '', page: 0, sent, ranked: [], people: new Map()};
+  const part: Part = further ? last! : {list: url.pathname, first: url.search, next: '', page: 0, seen: new Set(), board, sent, ranked: [], people: new Map()};
   const next = cursors ? reply.nextCursor ?? reply.next_cursor : undefined;
   part.sent = sent;
   part.page = further && pages ? last!.page + 1 : 0;
-  // A place that leads back to itself goes nowhere.
-  part.next = next && String(next) !== at ? String(next) : '';
+  // A place that was asked for before leads round in a circle, so the list ends there.
+  part.seen.add(at);
+  part.next = next && !part.seen.has(String(next)) ? String(next) : '';
   part.more = cursors ? !!part.next : wholeLists.test(url.pathname) ? false : typeof reply.more === 'boolean' ? reply.more : undefined;
   if (board) for (const item of items!) {
     const home = publicationFact(item.publication);
@@ -828,18 +832,27 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
     (board ? !items!.length && /leaderboard|categor|rank|recommended/i.test(url.pathname) :
       offered.length > 0 && (items ?? []).every(item => Array.isArray(item?.userSuggestions)) && offered.every(group => !group.length));
   // Only the site's own last page proves that a feed is empty or has ended.
-  if (feed) part.feed = {read: further || items!.length > 0, end: !next};
+  if (feed) part.feed = {read: further || items!.length > 0, end: !part.next};
   listing.parts.set(url.pathname, part);
 }
 
 /** What the lists of this visit hold. Nothing from an earlier visit to the same page comes back. */
 const partsOf = (path: string) => listing?.visit === route && listing.path === path ? [...listing.parts.values()] : [];
-/** Whether Substack said that one of this page's lists goes on. */
-const goesOn = (path: string) => partsOf(path).some(part => part.more === true);
-const ranked = (path: string) => partsOf(path).flatMap(part => part.ranked);
+/**
+ * The one list a page shows, with its own word on whether it goes on. Substack can ask for others beside it, such as a
+ * short recommendation, and those neither add rows nor continue it.
+ */
+function listOf(path: string) {
+  const fits = (part: Part) => path === suggestionsPath ? /\/user-suggestions$/.test(part.list) :
+    boardPath.test(path) ? part.board : /\/reads$/.test(part.list);
+  return partsOf(path).filter(fits).sort((a, b) => Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
+}
+const goesOn = (path: string) => listOf(path)?.more === true;
+const ranked = (path: string) => listOf(path)?.ranked ?? [];
 
 function suggested(path: string) {
-  return [...new Map(partsOf(path).flatMap(part => [...part.people]))].slice(0, 120).map(([id, handle]): Json => {
+  const parts = path === suggestionsPath ? [listOf(path)].filter(part => !!part) : partsOf(path);
+  return [...new Map(parts.flatMap(part => [...part.people]))].slice(0, 120).map(([id, handle]): Json => {
     const person = people.get(id) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
       avatar: person.face ?? '', target: '/@' + handle, person: id, follows: person.follows};
@@ -1092,7 +1105,7 @@ function extract(doc: Document, profile: string, visible: number) {
     data.rows = (path === suggestionsPath ? suggested(path) : ranked(path)).slice(0, limit);
     data.overflow = data.rows.length > 0 && goesOn(path);
     // Said outright, so the last copy of a list that has since emptied isn't shown again.
-    if (!data.rows.length && partsOf(path).some(part => part.empty))
+    if (!data.rows.length && listOf(path)?.empty)
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
     readFacts(doc);
@@ -1152,7 +1165,9 @@ function extract(doc: Document, profile: string, visible: number) {
   if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
     data.rows.length = visible;
     data.more = visible < 120;
-    data.overflow = true;
+    // Rows that are here already say nothing about more on the site, until this page can't show them.
+    if (!data.more) data.overflow = true;
+    delete (data as {end?: boolean}).end;
   }
   // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
