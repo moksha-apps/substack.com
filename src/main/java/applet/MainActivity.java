@@ -552,6 +552,7 @@ public final class MainActivity extends ComponentActivity {
                 } else if (error != null) disconnect();
                 else {
                     session = client;
+                    here = new Site("", true, "/"); // Mounting starts Home, and its document hasn't named itself yet.
                     root.removeAllViews();
                     try {
                         signals = client.onSignal(this::signal);
@@ -1144,8 +1145,8 @@ public final class MainActivity extends ComponentActivity {
 
     private static String route(String target) { return target.replaceFirst("[?#].*$", ""); }
 
-    /** Substack's own page for signing in or for the account. No page move of the applet ends there. */
-    private static boolean signs(String route) { return route.matches("/(?:sign-in|account)(?:/.*)?"); }
+    /** Substack's own page for signing in or for the account, or a page of another site. No page move of the applet ends there. */
+    private static boolean signs(String route) { return route.isEmpty() || route.matches("/(?:sign-in|account)(?:/.*)?"); }
 
     /** This document showed another address than the one asked for, and the right one hasn't answered since. */
     private boolean strayed;
@@ -1162,12 +1163,24 @@ public final class MainActivity extends ComponentActivity {
         /** The documents that were already there when a later load began, with the address each had. */
         final java.util.Map<String, String> gone = new java.util.HashMap<>();
 
+        /** Home since the browser opened. Its document has no name here until it first answers. */
+        private boolean unnamed;
+
         Move(Site left) {
             this.left = left;
-            if (left != null) gone.put(left.id, left.route);
+            if (left == null || signs(left.route)) return; // Such a page is refused each time, also when it is the one that is left.
+            unnamed = left.id.isEmpty();
+            if (!unnamed) gone.put(left.id, left.route);
         }
 
-        boolean knows(Site site) { return gone.containsKey(site.id) && samePage(gone.get(site.id), site.route); }
+        boolean knows(Site site) {
+            if (unnamed && !asked(site) && samePage(left.route, site.route)) {
+                unnamed = false;
+                gone.put(site.id, site.route);
+            }
+            return gone.containsKey(site.id) && samePage(gone.get(site.id), site.route);
+        }
+
         boolean asked(Site site) { return !signs(site.route) && routes.stream().anyMatch(route -> samePage(route, site.route)); }
     }
 
@@ -1183,17 +1196,18 @@ public final class MainActivity extends ComponentActivity {
      */
     private void left(Move before, Site site, boolean leaves) {
         if (before != move || before.knows(site)) return;
-        boolean known = before.left == null || before.asked(site)
-            || leaves && !signs(site.route) && samePage(before.left.route, site.route);
+        boolean known = !signs(site.route) && (before.asked(site)
+            || leaves && before.left != null && samePage(before.left.route, site.route));
         if (known) before.gone.put(site.id, site.route); else overtaken(before, site);
     }
 
     /** Nobody asked for this page, and another one is already loading. What sounds ends here, and that load goes on. */
     private void overtaken(Move before, Site site) {
         before.gone.put(site.id, site.route);
-        boolean loads = arriving;
+        boolean loads = arriving, went = strayed;
         wrongPage(site);
         arriving = loads;
+        strayed = went; // That was the page before. The one that loads now has shown nothing wrong yet.
     }
 
     /**
