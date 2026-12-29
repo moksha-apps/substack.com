@@ -1204,7 +1204,11 @@ function extract(doc: Document, profile: string, visible: number) {
         '/inbox/podcasts/saved': 'Nothing saved yet',
       };
       const empty = messages[path];
-      if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
+      // The sentence has to stand by itself in the list. The same words inside a card, or below cards that could not be
+      // read, don't say that the list is empty.
+      if (empty && (column as HTMLElement).innerText?.split('\n').some(line => line.trim() === empty) &&
+          ![...column.querySelectorAll<HTMLElement>('a[href*="/post/"],a[href*="/p/"]')].some(link =>
+            link.getClientRects().length && !link.closest('aside,nav,[hidden],[aria-hidden=true]'))) data.empty = empty;
     }
   } else if (boardPath.test(path) || path === suggestionsPath) {
     data.rows = (path === suggestionsPath ? suggested(path) : ranked(path)).slice(0, limit);

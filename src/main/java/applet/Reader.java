@@ -972,6 +972,7 @@ final class Reader {
 
     void refreshing(boolean on) {
         progress.setIndeterminate(on);
+        if (on) unanswered = false;
         if (on) progress.setVisibility(View.VISIBLE);
         else progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
     }
@@ -1449,7 +1450,7 @@ final class Reader {
 
     private void noteHealth(String status) {
         if (app.offline() || status.toLowerCase(Locale.ROOT).contains("sign")) return;
-        health.put(part(destination), confirmed && !status.startsWith("Open") ? "Working" : status.startsWith("Open")
+        health.put(part(destination), nothing ? "Working" : status.startsWith("Open")
             ? "Can't be read here now. Original page for now." : "Substack didn't answer last time");
     }
 
@@ -1510,11 +1511,14 @@ final class Reader {
                 case "Restacks" -> new String[]{"No restacks yet", "When someone passes your words on, it shows here."};
                 case "Archived here" -> new String[]{"Nothing archived", "Posts you archive on this phone wait here."};
                 case "Hidden here" -> new String[]{"Nothing hidden", "Notes you hide on this phone wait here."};
-                default -> destination.equals("/inbox/podcasts") ? new String[]{"No episodes yet", "New episodes from shows you follow land here."}
-                    : inbox() && category.equals("All") ? new String[]{"You're all caught up", "Posts you archived are in the inbox options."}
+                default -> inbox() && category.equals("All") ? new String[]{"You're all caught up", "Posts you archived are in the inbox options."}
                     : new String[]{"Nothing here yet", "Pick another tab to see the rest."};
             };
-        blank.addView(kit.empty(false, words[0], words[1]));
+        // Substack never says that this list is empty, so shows without episodes are an answer that is still missing.
+        if (whole && destination.equals("/inbox/podcasts") && !page.optBoolean("more"))
+            blank.addView(kit.empty(true, "The episodes didn't load", "Your shows are here, but Substack's list of episodes isn't.",
+                kit.button("Try again", "refresh", Kit.Look.FILLED, false, app::again)));
+        else blank.addView(kit.empty(false, words[0], words[1]));
     }
 
     private String continuation(JSONObject data) {
@@ -1550,9 +1554,11 @@ final class Reader {
         if (rows == null || rows.length() == 0 && !bare(data)) {
             String empty = data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
+            if (empty.isEmpty()) { unread(); return; }
             // Substack says there is nothing here now, so the earlier page may not come back either.
-            if (!empty.isEmpty()) { kept.remove(data.optString("path")); unbuild(data.optString("path")); }
-            message(empty.isEmpty() ? "No readable items yet" : empty, true, true, true);
+            kept.remove(data.optString("path"));
+            unbuild(data.optString("path"));
+            message(empty, true, true, true);
             return;
         }
         String path = data.optString("path");
@@ -1597,6 +1603,18 @@ final class Reader {
         if (article) begin(path);
     }
 
+    /** The page answered without a row and without saying that the list is empty. Rows that are shown already stay. */
+    private void unread() {
+        refreshing(false);
+        if (page == null) { message("Couldn't read this list", true, true); return; }
+        if (unanswered) return;
+        unanswered = true;
+        notice("Couldn't read Substack's list. This is the one from before.", "Try again", app::again);
+    }
+
+    /** Whether the person has heard that the newer list could not be read. */
+    private boolean unanswered;
+
     /** A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then. */
     private void replace(JSONObject data) {
         coming = data;
@@ -1629,6 +1647,7 @@ final class Reader {
         you.compare(data.optString("path"), data.optJSONObject("about"));
         artwork.from(null);
         gone = asked = "";
+        unanswered = false;
     }
 
     /** Substack answered with exactly the copy on screen. The page stays as it is, and only the account's own marks may join it. */
