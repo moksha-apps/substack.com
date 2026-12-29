@@ -97,6 +97,7 @@ final class Playback implements Tape.Screen {
     /** Back ends a Play that is still being prepared, wherever that is. */
     boolean giveUp() {
         if (!pending()) return false;
+        Sound.of(app).calm();
         // The next one in a list waits in the player instead, as the list wasn't what this press was about.
         if (tape.awaited() && !tape.chosen()) tape.command("pause"); else stop();
         return true;
@@ -413,6 +414,7 @@ final class Playback implements Tape.Screen {
     /** Makes this button pause and play what is in the player. What it does is settled when it is pressed down. */
     <V extends View> V toggles(V button, java.util.function.BooleanSupplier pauses, Runnable after) {
         return Press.on(button, pauses, () -> tape.turn() + "/" + tape.wish() + "/" + resumeKey, pause -> {
+            if (pause) Sound.of(app).calm();
             mediaCommand(pause ? "pause" : "resume");
             after.run();
         });
@@ -582,6 +584,7 @@ final class Playback implements Tape.Screen {
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) {
+                reader.hush(); // What was pressed for the headphones doesn't come out of the phone.
                 if (!tape.on()) interrupt("Paused, because the headphones came out.");
             }
         }
@@ -819,6 +822,12 @@ final class Playback implements Tape.Screen {
         clear();
     }
 
+    /** The person pressed Stop, which also ends a Listen that still waits for its article. */
+    void quit() {
+        Sound.of(app).calm();
+        stop();
+    }
+
     /** The page changes. Only its own player goes with it. */
     void pageLeft() {
         tape.doubt();
@@ -938,6 +947,7 @@ final class Playback implements Tape.Screen {
     @Override public void offline() { reader.notice("You're offline. Episodes you downloaded still play.", "View", reader::downloads); }
 
     @Override public void asleep() {
+        reader.hush();
         EpisodeRun run = coming != null ? coming : episodes;
         if (player != null && !local) halt("Paused by the sleep timer");
         else if (run != null) park(run, "");

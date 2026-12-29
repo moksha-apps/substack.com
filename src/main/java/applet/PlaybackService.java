@@ -83,6 +83,7 @@ public final class PlaybackService extends Service {
         start = id;
         if (intent != null && intent.getAction() != null) {
             // A button of an earlier episode does nothing to this one, except for silence, and wakes nothing that is over.
+            if (calm(intent.getAction()) || intent.getAction().equals("dismiss")) sound.calm();
             if (closing) stopSelf(id);
             else if (calm(intent.getAction()) || address(intent.getAction()).equals(intent.getData())) act(intent.getAction());
             return START_NOT_STICKY;
@@ -146,6 +147,7 @@ public final class PlaybackService extends Service {
 
         /** A command that was on its way when another episode took over was meant for the one before. Pause and stop always count. */
         private void act(String operation) {
+            if (calm(operation)) sound.calm();
             if (calm(operation) || turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
         }
 
@@ -154,7 +156,7 @@ public final class PlaybackService extends Service {
             @SuppressWarnings("deprecation") KeyEvent key = press.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if (key == null || key.getKeyCode() != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && key.getKeyCode() != KeyEvent.KEYCODE_HEADSETHOOK)
                 return super.onMediaButtonEvent(press);
-            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0 && tape.wanted()) act("pause");
+            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0) { if (tape.wanted()) act("pause"); else sound.calm(); }
             return true;
         }
 

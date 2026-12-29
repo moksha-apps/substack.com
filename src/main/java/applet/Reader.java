@@ -1831,12 +1831,16 @@ final class Reader {
     /** A row's Listen opens the post and presses its play button once, unless that takes long or something else happens first. */
     void openAloud(String target) {
         String owner = app.owner();
+        int calms = Sound.of(app).calms();
         app.navigate(target);
-        if (owner != null) aloud = new Aloud(target, owner, android.os.SystemClock.elapsedRealtime() + 15000);
+        if (owner != null) aloud = new Aloud(target, owner, calms, android.os.SystemClock.elapsedRealtime() + 15000);
     }
 
-    /** One press on Listen that waits for its article: which one, who pressed it and until when it counts. */
-    private record Aloud(String target, String owner, long until) {}
+    /**
+     * One press on Listen that waits for its article: which one, who pressed it and until when it counts. A Stop or a
+     * Pause after it ends it, also one for something else that is still heard, or from outside the applet.
+     */
+    private record Aloud(String target, String owner, int calms, long until) {}
     private Aloud aloud;
 
     /** Whatever ends the wait ends it for good. Coming back to the article plays nothing. */
@@ -1861,7 +1865,7 @@ final class Reader {
         if (Panel.any() && !Panel.up()) { Panel.after(() -> sound(one)); return; }
         hush();
         if (page != null && !previewing() && one.target.equals(page.optString("path")) && one.target.equals(app.path)
-            && one.owner.equals(app.owner()) && android.os.SystemClock.elapsedRealtime() < one.until
+            && one.owner.equals(app.owner()) && one.calms == Sound.of(app).calms() && android.os.SystemClock.elapsedRealtime() < one.until
             && app.inFront() && !Panel.any() && !app.heldBack()) listen();
     }
 

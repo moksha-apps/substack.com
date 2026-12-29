@@ -100,7 +100,7 @@ final class PlayKey extends FrameLayout {
         Playback playback = reader.app.playback;
         String id = Downloads.id(row);
         // It can have begun under the finger, and then it stops. After it failed there is nothing left to cancel.
-        if (playback.preparing(id) || playback.tape.playing(id) && playback.tape.wanted()) playback.stop();
+        if (playback.preparing(id) || playback.tape.playing(id) && playback.tape.wanted()) playback.quit();
     }
 
     /** Gives a button with words the same states. What it says never changes under a finger. */

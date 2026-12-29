@@ -140,9 +140,9 @@ final class Player extends LinearLayout {
         bar.addView(rewind);
         toggle = toggles(kit.icon("pause", "Pause", p.onNight, () -> { }));
         bar.addView(toggle);
-        end = Grasp.silences(kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop), true);
+        end = Grasp.silences(kit.icon("x", "Stop playing", p.nightMuted, app.playback::quit), true);
         bar.addView(end);
-        cancel = cancel(kit, app.playback::stop);
+        cancel = cancel(kit, app.playback::quit);
         cancel.setVisibility(GONE);
         bar.addView(cancel);
         addView(bar, -1, -2);
@@ -409,19 +409,19 @@ final class Player extends LinearLayout {
             options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
             for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
             options.addView(large ? option("Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
-                : Grasp.silences(option("Done", app.playback::stop), true), new LayoutParams(0, -2, 1));
+                : Grasp.silences(option("Done", app.playback::quit), true), new LayoutParams(0, -2, 1));
             addView(hint, -1, -2);
             addView(words, -1, -2);
             addView(seek, -1, -2);
             addView(clock, -1, -2);
             addView(transport, -1, -2);
-            quit = Grasp.silences(option("Cancel", app.playback::stop), true);
+            quit = Grasp.silences(option("Cancel", app.playback::quit), true);
             addView(quit, -1, -2);
             sound = option("Restore sound", app.playback::unmute);
             addView(sound, -1, -2);
             addView(options, -1, -2);
             if (large) {
-                halt = Grasp.silences(kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::stop), true);
+                halt = Grasp.silences(kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::quit), true);
                 halt.setTextColor(p.onNight);
                 halt.setCompoundDrawables(new Glyph("x", p.onNight, kit.dp(16)), null, null, null);
                 addView(halt, -1, -2);

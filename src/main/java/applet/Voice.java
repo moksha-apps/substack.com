@@ -72,11 +72,11 @@ final class Voice implements Sound.Holder, Sound.Output {
         back.setVisibility(View.INVISIBLE);
         bar.addView(back);
         toggle = Press.on(kit.icon("pause", "Pause", kit.p.onNight, () -> { }), () -> speaking, () -> String.valueOf(presses), pause -> {
-            if (pause) pause(); else if (press()) speak();
+            if (pause) { sound.calm(); pause(); } else if (press()) speak();
         });
         toggle.setVisibility(View.INVISIBLE);
         bar.addView(toggle);
-        bar.addView(Grasp.silences(kit.icon("x", "Stop reading", kit.p.nightMuted, reader::stopVoice), true));
+        bar.addView(Grasp.silences(kit.icon("x", "Stop reading", kit.p.nightMuted, () -> { sound.calm(); reader.stopVoice(); }), true));
         reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new LinearLayout.LayoutParams(-1, -2));
         Motion.fadeIn(bar);
     }

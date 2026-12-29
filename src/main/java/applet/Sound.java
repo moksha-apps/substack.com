@@ -221,8 +221,16 @@ final class Sound {
         if (state == State.STUCK) retry(); else release();
     }
 
+    /** Goes up with every Stop and Pause of the person, wherever it was. A press from before it no longer starts anything. */
+    private int calms;
+    int calms() { return calms; }
+
+    /** The person asked for silence. Something else that takes the place of what plays doesn't count as that. */
+    void calm() { calms++; }
+
     /** Stop, wherever it was pressed. It asks again when silence wasn't confirmed the last time. */
     void stop() {
+        calm();
         Holder who = holder;
         if (who != null) who.stop();
         if (state == State.STUCK) again();
