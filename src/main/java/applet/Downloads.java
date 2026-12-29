@@ -50,6 +50,7 @@ final class Downloads {
     private final LinkedHashMap<String, Job> jobs = new LinkedHashMap<>();
     private Job running;
     private boolean closed, loaded;
+    private final Executor worker;
     /** Redraws whatever shows the list. */
     Runnable watcher;
 
@@ -57,6 +58,7 @@ final class Downloads {
     Downloads(Reader reader, String owner, Executor worker) {
         this.reader = reader;
         this.owner = owner;
+        this.worker = worker;
         index = reader.app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE);
         folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
         worker.execute(() -> {
@@ -67,10 +69,6 @@ final class Downloads {
                 } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
                 File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
                 if (parts != null) for (File part : parts) if (!WRITING.contains(part.getPath())) part.delete();
-                // A file that arrived while the applet closed was never listed, so nothing could play or remove it.
-                File[] whole = folder.listFiles((at, name) -> name.endsWith(".audio"));
-                if (whole != null) for (File one : whole)
-                    if (!index.contains(one.getName().replaceFirst("[.]audio$", ""))) one.delete();
             }
             handler.post(() -> {
                 if (closed) return;
@@ -79,6 +77,30 @@ final class Downloads {
                 if (!found.isEmpty()) reader.downloaded();
                 changed();
             });
+        });
+    }
+
+    /** Recordings here that the list doesn't name. They stay until the person deletes them, as the list may be what is missing. */
+    private File[] unlisted() {
+        File[] found = folder.listFiles((at, name) -> name.endsWith(".audio") && !index.contains(name.substring(0, name.length() - 6)));
+        return found == null ? new File[0] : found;
+    }
+
+    void unlisted(java.util.function.Consumer<Integer> done) {
+        worker.execute(() -> {
+            int count;
+            synchronized (Downloads.class) { count = unlisted().length; }
+            handler.post(() -> { if (!closed) done.accept(count); });
+        });
+    }
+
+    /** Only the person's own choice may run this. */
+    void dropUnlisted(java.util.function.Consumer<Boolean> done) {
+        worker.execute(() -> {
+            boolean gone = true;
+            synchronized (Downloads.class) { for (File one : unlisted()) gone &= one.delete(); }
+            boolean clean = gone;
+            handler.post(() -> { if (!closed) done.accept(clean); });
         });
     }
 

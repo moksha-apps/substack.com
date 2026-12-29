@@ -48,6 +48,19 @@ final class Copies {
         this.worker = worker;
     }
 
+    /** Where an earlier copy waits until the one that replaced it was read back. */
+    private static File spare(File place) { return new File(place.getPath() + ".old"); }
+
+    private static JSONObject words(File place) throws IOException, JSONException {
+        return open(new JSONObject(new String(Files.readAllBytes(new File(place, WORDS).toPath()), StandardCharsets.UTF_8)));
+    }
+
+    /** Whether this copy was read back and holds an article. */
+    private static boolean sound(File place) {
+        try { return words(place).getJSONArray("rows").length() > 0; }
+        catch (IOException | JSONException damaged) { return false; }
+    }
+
     private static File folder(File home, String owner) { return new File(home, "copies-" + owner); }
 
     static boolean allowed(JSONObject page) {
@@ -67,7 +80,7 @@ final class Copies {
 
     boolean has(String link) {
         File place = place(link);
-        return place != null && new File(place, WORDS).isFile();
+        return place != null && (new File(place, WORDS).isFile() || new File(spare(place), WORDS).isFile());
     }
 
     boolean busy(String link) {
@@ -130,7 +143,10 @@ final class Copies {
                     byte[] image = Artwork.bytes(src);
                     if (image != null) Files.write(new File(part, Artwork.name(src)).toPath(), image);
                 }
-                Files.write(new File(part, WORDS).toPath(), words);
+                try (FileOutputStream out = new FileOutputStream(new File(part, WORDS))) {
+                    out.write(words);
+                    out.getFD().sync();
+                }
                 synchronized (Copies.class) { kept = !job.cancelled && replace(place, part); }
             } catch (IOException | RuntimeException full) { /* Reported below. */ }
             finally {
@@ -152,16 +168,33 @@ final class Copies {
         synchronized (Copies.class) { JOBS.remove(place.getPath(), job); }
     }
 
-    /** The earlier copy stays until the new one is in its place. */
+    /** The earlier copy stays until the new one is in its place and was read back from there. */
     private static boolean replace(File place, File part) {
-        File spare = new File(place.getPath() + ".old");
+        File spare = spare(place);
+        if (!sound(part)) return false;
+        repair(place);
         if (place.exists()) {
             delete(spare);
             if (!place.renameTo(spare)) return false;
         }
-        if (!part.renameTo(place)) { spare.renameTo(place); return false; }
-        delete(spare);
-        return true;
+        if (part.renameTo(place) && sound(place)) { delete(spare); return true; }
+        delete(place);
+        if (!place.exists()) spare.renameTo(place);
+        return false;
+    }
+
+    /**
+     * Decides between a copy and the spare an interrupted write left beside it. The spare goes only when the copy
+     * reads well, and takes its place when only the spare does. When neither reads, both stay as they are.
+     */
+    private static void repair(File place) {
+        File spare = spare(place);
+        narrow(place);
+        if (!spare.exists()) return;
+        if (sound(place)) { delete(spare); return; }
+        narrow(spare);
+        if (place.exists() && sound(spare)) delete(place);
+        if (!place.exists()) spare.renameTo(place);
     }
 
     /** Null when the copy can't be read. The file is left as it is. */
@@ -169,7 +202,7 @@ final class Copies {
         File place = place(link);
         worker.execute(() -> {
             JSONObject page = null;
-            try { page = open(new JSONObject(new String(Files.readAllBytes(new File(place, WORDS).toPath()), StandardCharsets.UTF_8))); }
+            try { page = words(sound(place) ? place : spare(place)); }
             catch (IOException | JSONException damaged) { /* Null says so. */ }
             JSONObject found = page;
             handler.post(() -> done.accept(found));
@@ -191,7 +224,7 @@ final class Copies {
         synchronized (Copies.class) { stop(place.getPath()); }
         worker.execute(() -> {
             boolean gone;
-            synchronized (Copies.class) { gone = newer(place, moment) || Erasure.gone(place); }
+            synchronized (Copies.class) { gone = newer(place, moment) || Erasure.gone(spare(place)) & Erasure.gone(place); }
             handler.post(() -> done.accept(gone));
         });
     }
@@ -209,6 +242,7 @@ final class Copies {
             synchronized (Copies.class) {
                 for (String link : links) if (place(link) != null && LEAVING.remove(place(link).getPath(), ticket)) {
                     stop(place(link).getPath());
+                    delete(spare(place(link)));
                     delete(place(link));
                 }
             }
@@ -246,29 +280,59 @@ final class Copies {
         if (job != null) job.cancelled = true;
     }
 
-    /** Drops copies whose saved post is gone, and what an interrupted write left behind. */
-    void tidy(Set<String> links, Consumer<Boolean> done) {
+    /** Ends what an interrupted write left behind. A copy that no saved post asks for stays, as the list may be what is missing. */
+    void repair(Set<String> links) {
+        Set<String> names = names(links);
+        int moment = now();
+        worker.execute(() -> {
+            synchronized (Copies.class) {
+                File[] places = folder.listFiles();
+                if (places != null) for (File at : places) {
+                    File place = post(at);
+                    if (LEAVING.containsKey(place.getPath()) || newer(place, moment) || JOBS.containsKey(place.getPath())) continue;
+                    if (at.getName().endsWith(".part")) delete(at);
+                    else if (names.contains(place.getName())) repair(place);
+                }
+            }
+        });
+    }
+
+    private static Set<String> names(Set<String> links) {
         Set<String> names = new LinkedHashSet<>();
         for (String link : links) names.add(id(link));
+        return names;
+    }
+
+    private boolean unlisted(File at, Set<String> names) {
+        File place = post(at);
+        return !at.getName().endsWith(".part") && !names.contains(place.getName()) && !LEAVING.containsKey(place.getPath()) && !JOBS.containsKey(place.getPath());
+    }
+
+    /** How many copies no saved post asks for. */
+    void unlisted(Set<String> links, Consumer<Integer> done) {
+        Set<String> names = names(links);
+        worker.execute(() -> {
+            Set<String> posts = new LinkedHashSet<>();
+            synchronized (Copies.class) {
+                File[] places = folder.listFiles();
+                if (places != null) for (File at : places) if (unlisted(at, names)) posts.add(post(at).getName());
+            }
+            handler.post(() -> done.accept(posts.size()));
+        });
+    }
+
+    /** Deletes the copies no saved post asks for. Only the person's own choice may run this. */
+    void sweep(Set<String> links, Consumer<Boolean> done) {
+        Set<String> names = names(links);
         int moment = now();
         worker.execute(() -> {
             boolean gone = true;
             synchronized (Copies.class) {
                 File[] places = folder.listFiles();
-                if (places != null) for (File at : places) {
-                    File place = post(at);
-                    if (LEAVING.containsKey(place.getPath()) || newer(place, moment)) continue;
-                    boolean active = JOBS.containsKey(place.getPath());
-                    if (!names.contains(place.getName())) { stop(place.getPath()); gone &= Erasure.gone(at); }
-                    else if (active) continue;
-                    else if (at.getName().endsWith(".old") && !place.exists()) { if (at.renameTo(place)) narrow(place); }
-                    else if (at.equals(place)) narrow(place);
-                    // An earlier copy goes only when a readable one has taken its place.
-                    else if (!at.getName().endsWith(".old") || new File(place, WORDS).isFile()) delete(at);
-                }
+                if (places != null) for (File at : places) if (unlisted(at, names) && !newer(post(at), moment)) gone &= Erasure.gone(at);
             }
             boolean clean = gone;
-            if (done != null) handler.post(() -> done.accept(clean));
+            handler.post(() -> done.accept(clean));
         });
     }
 

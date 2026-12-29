@@ -53,7 +53,7 @@ final class Shelf {
                 handler.post(() -> {
                     if (closed) return;
                     book = result;
-                    copies.tidy(book.items.keySet(), null);
+                    copies.repair(book.items.keySet());
                     answer(true);
                     if (closed) return;
                     began();
@@ -267,9 +267,24 @@ final class Shelf {
 
     /** Tries once more to delete the copies of posts that are no longer saved. */
     private void sweep() {
-        copies.tidy(book.items.keySet(), gone -> {
+        copies.sweep(book.items.keySet(), gone -> {
             if (!closed) reader.notice(gone ? "The offline copies were deleted" : "Some offline copies still couldn't be deleted", gone ? null : "Try again", gone ? null : this::sweep);
         });
+    }
+
+    /** Tells how many copies and recordings are here that no list holds. They stay until the person deletes them. */
+    void unlisted(java.util.function.BiConsumer<Integer, Integer> found) {
+        copies.unlisted(book.items.keySet(), posts -> { if (opened()) downloads.unlisted(sounds -> { if (opened()) found.accept(posts, sounds); }); });
+    }
+
+    void dropUnlisted() {
+        if (!ready()) return;
+        copies.sweep(book.items.keySet(), copied -> { if (opened()) downloads.dropUnlisted(heard -> {
+            if (!opened()) return;
+            boolean gone = copied && heard;
+            reader.notice(gone ? "The leftover files were deleted" : "Some leftover files couldn't be deleted", gone ? null : "Try again", gone ? null : this::dropUnlisted);
+            pages.redraw();
+        }); });
     }
 
     // Up next

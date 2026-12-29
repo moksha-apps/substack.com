@@ -886,6 +886,18 @@ final class Saved {
             LinearLayout wipe = kit.line(kit.glyph("trash", kit.p.red, 21), "Delete everything saved", null, null, kit.p.red, this::wipe);
             Kit.enable(wipe, !book().items.isEmpty() || !book().categories.isEmpty());
             box.addView(wipe);
+            LinearLayout leftovers = kit.column();
+            box.addView(leftovers);
+            shelf.unlisted((posts, sounds) -> {
+                if (posts + sounds == 0 || !page.panel.isShowing()) return;
+                List<String> what = new ArrayList<>();
+                if (posts > 0) what.add(posts == 1 ? "1 offline copy" : posts + " offline copies");
+                if (sounds > 0) what.add(sounds == 1 ? "1 recording" : sounds + " recordings");
+                leftovers.addView(kit.line(kit.glyph("trash", kit.p.red, 21), "Delete leftover files", String.join(" and ", what) + " that none of your lists hold", null, kit.p.red,
+                    () -> sheet(reader.readerDialog().setTitle("Delete leftover files?").setMessage(String.join(" and ", what)
+                        + " on this phone belong to no saved post or download. Saving a post again brings its copy back. Deleting can't be undone.").danger()
+                        .setNegativeButton("Keep them", null).setPositiveButton("Delete", (d, i) -> shelf.dropUnlisted()))));
+            });
             TextView foot = kit.note("Saved on this phone, in the Substack applet's own library. Uninstalling the applet deletes it, so save a copy first.");
             foot.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), kit.dp(40));
             box.addView(foot);
