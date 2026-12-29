@@ -782,6 +782,7 @@ public final class MainActivity extends ComponentActivity {
                         else if (firstProof) {
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
+                            reader.downloaded(); // Marks show from here on, also on a page that was there before.
                             if (owner.equals(failedDraft)) {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");

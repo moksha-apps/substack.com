@@ -33,7 +33,7 @@ final class Listening {
         String[] shown = {null};
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {
-            StringBuilder sign = new StringBuilder();
+            StringBuilder sign = new StringBuilder().append(reader.proven());
             for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id);
             for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row));
             // Progress changes the numbers only, so a row under a finger stays where it is.
@@ -47,6 +47,7 @@ final class Listening {
         };
         page[0].setOnDismissListener(() -> { if (store.watcher == draw) store.watcher = null; });
         store.watcher = draw;
+        app.shelf.listening = page[0];
         draw.run();
         page[0].show();
     }
@@ -78,9 +79,10 @@ final class Listening {
         box.addView(top);
         for (JSONObject row : kept) {
             EpisodeProgress.Position at = reader.position(row);
-            String detail = Cards.join(row.optString("pub", row.optString("author")), Formatter.formatFileSize(app, row.optLong("bytes")),
+            boolean named = reader.named(row);
+            String detail = Cards.join(named ? row.optString("pub", row.optString("author")) : "", Formatter.formatFileSize(app, row.optLong("bytes")),
                 at == null ? "" : at.ended() ? "Played" : Cards.minutes((at.duration() - at.elapsed() + 59) / 60) + " left");
-            String cover = row.optString("cover", row.optString("src"));
+            String cover = named ? row.optString("cover", row.optString("src")) : "";
             View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(44));
             if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(44), kit.dp(44)));
             box.addView(kit.line(art, title(row), detail, kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)),
@@ -91,7 +93,7 @@ final class Listening {
     private void ask(List<JSONObject> played) {
         reader.readerDialog().setTitle(played.size() == 1 ? "Remove 1 played episode?" : "Remove " + played.size() + " played episodes?")
             .setMessage("They leave this phone. You can still play them on Substack.").setNegativeButton("Cancel", null)
-            .setPositiveButton("Remove", (d, i) -> store.remove(played)).show();
+            .setPositiveButton("Remove", (d, i) -> { if (app.shelf != null) app.shelf.drop(played); }).show();
     }
 
     private static TextView find(View view, String words) {
@@ -103,8 +105,8 @@ final class Listening {
         return null;
     }
 
-    private static String title(JSONObject row) {
-        return row.optString("headline", row.optString("text", "Episode").split("\n", 2)[0]);
+    private String title(JSONObject row) {
+        return !reader.named(row) ? "Downloaded episode" : row.optString("headline", row.optString("text", "Episode").split("\n", 2)[0]);
     }
 
     private String amount(Downloads.Job job) {

@@ -88,11 +88,12 @@ final class Menus {
     private void post(JSONObject row) {
         String link = Shelf.link(row);
         Set<String> one = Collections.singleton(link);
-        String title = row.optString("headline", row.optString("articleTitle", "Post"));
+        boolean named = reader.named(row), mine = reader.proven();
+        String title = named ? row.optString("headline", row.optString("articleTitle", "Post")) : "Downloaded episode";
         Panel.Builder sheet = sheet(title.isEmpty() ? "Post" : title);
         saveLines(sheet, row, link);
         boolean own = Library.allowed(link);
-        if (reader.inbox() && own) {
+        if (reader.inbox() && own && mine) {
             boolean read = reader.isRead(link), away = reader.archived.contains(link);
             sheet.item(read ? "mail" : "check", read ? "Mark as unread" : "Mark as read",
                 () -> reader.updateMarks(reader.readHere, one, !read, read ? "Marked as unread" : "Marked as read"));
@@ -101,15 +102,15 @@ final class Menus {
         }
         if (row.optString("kind").equals("episode")) {
             sheet.item("play", "Play", () -> reader.play(row));
-            if (app.shelf != null) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true))
+            if (app.shelf != null && mine) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true))
                 .item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
             download(sheet, row);
             boolean played = reader.played(row);
-            sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
+            if (mine) sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
         } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> app.navigate(row.optString("target")));
-        sheet.item("share", "Share", () -> share(row));
+        if (named) sheet.item("share", "Share", () -> share(row));
         hide(sheet, link, "Hide this post");
-        Publication pub = place(row, "article");
+        Publication pub = named ? place(row, "article") : null;
         if (pub != null) sheet.item("news", row.optString("pub", pub.host), row.optString("kind").equals("episode") ? "Show" : "Publication", kitChevron(), false, () -> publication(pub, row));
         sheet.item("globe", "Open original page", () -> original(row));
         show(sheet);
@@ -119,7 +120,9 @@ final class Menus {
     private void download(Panel.Builder sheet, JSONObject row) {
         if (app.shelf == null) return;
         Downloads store = app.shelf.downloads;
-        if (store.has(row)) sheet.item("trash", "Remove download", () -> store.remove(java.util.List.of(row)));
+        if (store.has(row)) {
+            if (app.shelf.mine()) sheet.item("trash", "Remove download", () -> { if (app.shelf != null) app.shelf.drop(java.util.List.of(row)); });
+        }
         else if (store.busy(row)) sheet.item("download", "Downloading", "See how far it is", null, false, reader::downloads);
         else if (store.offered(row)) sheet.item("download", "Download", () -> store.start(row, false));
     }
@@ -127,7 +130,7 @@ final class Menus {
     private View kitChevron() { return reader.kit.chevron(); }
 
     private void hide(Panel.Builder sheet, String link, String label) {
-        if (!Topics.feed(reader.destination) || !Library.allowed(link)) return;
+        if (!reader.proven() || !Topics.feed(reader.destination) || !Library.allowed(link)) return;
         boolean gone = reader.hidden.contains(link);
         sheet.item(gone ? "eye" : "eyeoff", gone ? "Show again" : label,
             () -> reader.updateMarks(reader.hidden, Collections.singleton(link), !gone, gone ? "Back in your feed" : "Hidden"));

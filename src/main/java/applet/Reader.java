@@ -289,12 +289,12 @@ final class Reader {
     }
 
     void dismiss(JSONObject person, View card) {
-        if (markStore == null) return;
+        if (markStore == null || !confirmed()) return;
         remove(person, true);
         Motion.slot(card, dp(168), false);
         String owner = anchorOwner;
         notice("Removed from suggestions", "Undo", () -> {
-            if (markStore == null || !owner.equals(anchorOwner)) return;
+            if (markStore == null || !owner.equals(anchorOwner) || !confirmed()) return;
             remove(person, false);
             Motion.slot(card, dp(168), true);
         });
@@ -308,7 +308,23 @@ final class Reader {
     }
 
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
-    boolean isRead(String link) { return readHere != null && readHere.contains(link); }
+    boolean isRead(String link) { return proven() && readHere != null && readHere.contains(link); }
+
+    /** Marks and listening history show and change only while Substack confirms whose they are. */
+    boolean proven() { return anchorOwner != null && anchorOwner.equals(app.owner()); }
+
+    private boolean confirmed() {
+        if (!proven()) notice(Shelf.UNCONFIRMED);
+        return proven();
+    }
+
+    /** Whether the name of this episode may show. Without an account a kept one needs Substack's own word that it is open. */
+    boolean named(JSONObject row) {
+        if (proven() || row.optBoolean("everyone") && row.optBoolean("whole")) return true;
+        Tape tape = app.playback.tape;
+        boolean playing = tape.playing(Downloads.id(row));
+        return playing ? tape.open() : app.shelf == null || !app.shelf.downloads.has(row);
+    }
 
     private void loadMarks(String owner) {
         if (app.shut(owner)) {
@@ -334,7 +350,7 @@ final class Reader {
     void saveProgress() { if (positions != null) positions.save(); }
 
     void markPlayed(JSONObject row, boolean played) {
-        if (positions == null || !positions.mark(row, played)) return;
+        if (positions == null || !confirmed() || !positions.mark(row, played)) return;
         refilter();
         notice(played ? "Marked as played" : "Marked as not played", "Undo", () -> markPlayed(row, !played));
     }
@@ -345,7 +361,7 @@ final class Reader {
     }
 
     EpisodeProgress.Position position(JSONObject row) {
-        return positions == null ? null : positions.get(row);
+        return positions == null || !proven() ? null : positions.get(row);
     }
 
     String heard(JSONObject row) {
@@ -354,7 +370,7 @@ final class Reader {
     }
 
     void updateMarks(ReadingMarks marks, Collection<String> links, boolean add, String feedback) {
-        if (page == null || app.heldBack() || markStore == null) return;
+        if (page == null || app.heldBack() || markStore == null || !confirmed()) return;
         String key = marks == readHere ? "read" : marks == archived ? "archive" : "hidden";
         String before = marks.snapshot();
         marks.change(links, add);
@@ -363,7 +379,7 @@ final class Reader {
         markStore.edit().putString(key, after).apply();
         refilter();
         notice(feedback, "Undo", () -> {
-            if (page == null || markStore == null || marks != readHere && marks != archived && marks != hidden) return;
+            if (page == null || markStore == null || !confirmed() || marks != readHere && marks != archived && marks != hidden) return;
             markStore.edit().putString(key, before).apply();
             loadMarks(anchorOwner);
             refilter();

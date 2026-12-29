@@ -1070,7 +1070,7 @@ final class Saved {
     private View playing(Page page) {
         if (app.playback.player == null) return null;
         Kit kit = kit();
-        JSONObject row = app.playback.player.story(), state = app.playback.player.state();
+        JSONObject row = app.playback.player.about(), state = app.playback.player.state();
         LinearLayout box = kit.column();
         box.addView(kit.eyebrow("Now playing"));
         String cover = row.optString("cover", row.optString("src")), from = row.optString("pub");
@@ -1090,7 +1090,8 @@ final class Saved {
     void queue() {
         open("Up next", page -> {
             Kit kit = kit();
-            View clear = book().queue.isEmpty() ? null : kit.button("Clear", null, Kit.Look.PLAIN, true, () -> {
+            boolean closed = unproven();
+            View clear = closed || book().queue.isEmpty() ? null : kit.button("Clear", null, Kit.Look.PLAIN, true, () -> {
                 List<String> old = new ArrayList<>(book().queue);
                 book().queue.clear();
                 shelf.changed();
@@ -1099,6 +1100,11 @@ final class Saved {
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
             View playing = playing(page);
+            if (closed) {
+                if (playing != null) page.body.addView(playing);
+                page.body.addView(kit.scroll(kit.empty(false, "Not shown yet", "Up next shows once Substack confirms your account.")), -1, -1);
+                return;
+            }
             if (book().queue.isEmpty()) {
                 if (playing != null) page.body.addView(playing);
                 page.body.addView(kit.scroll(kit.empty(false, "Nothing up next", "Add an episode from its menu. They play in the order you choose.",

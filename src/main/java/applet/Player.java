@@ -68,7 +68,15 @@ final class Player extends LinearLayout {
 
     void refreshMetrics() { ViewCompat.requestApplyInsets(this); }
 
+    /** What may show about the episode. The phone's own player can outlast the proof of an account. */
+    JSONObject about() {
+        if (!local || reader.named(story)) return story;
+        try { return new JSONObject().put("headline", app.shelf != null && app.shelf.downloads.has(story) ? "Downloaded episode" : "Episode"); }
+        catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+    }
+
     String headline() {
+        JSONObject story = about();
         String title = story.optString("headline");
         if (title.isEmpty()) title = reader.headline();
         return title.isEmpty() ? story.optString("text", "Now playing") : title;
@@ -105,6 +113,7 @@ final class Player extends LinearLayout {
         LinearLayout bar = kit.row();
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(kit.dp(12), kit.dp(7), kit.dp(4), kit.dp(7));
+        JSONObject story = about();
         String cover = story.optString("cover", story.optString("src"));
         if (!cover.isEmpty()) {
             View art = reader.cards.picture(cover, "", 3, kit.dp(42));
@@ -167,6 +176,7 @@ final class Player extends LinearLayout {
 
     /** The words on the full player for the episode that is playing. */
     private void face() {
+        JSONObject story = about();
         String cover = story.optString("cover", story.optString("src")), from = story.optString("pub", story.optString("author"));
         int side = Math.min(getResources().getDisplayMetrics().widthPixels - kit.dp(72), getResources().getDisplayMetrics().heightPixels * 2 / 5);
         art.removeAllViews();
@@ -206,7 +216,7 @@ final class Player extends LinearLayout {
         if (strip != null) strip.update(next);
         if (page != null) {
             page.update(next);
-            show.setText(next.optBoolean("loading") ? "Loading…" : story.optString("pub", story.optString("author")));
+            show.setText(next.optBoolean("loading") ? "Loading…" : about().optString("pub", about().optString("author")));
         }
         if (transcript != null) transcript.update(next);
         if (toggle == null) return;

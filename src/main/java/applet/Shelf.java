@@ -26,6 +26,8 @@ final class Shelf {
     private boolean closed, damaged;
     private final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
     final Downloads downloads;
+    /** The open list of downloads, which shows this account's history and so closes with it. */
+    Panel listening;
     final Copies copies;
     private int write;
     /** The website copy that is running, or the last one that stopped early. */
@@ -90,6 +92,8 @@ final class Shelf {
         waiting.clear();
         pages.close();
         downloads.watcher = null;
+        if (listening != null) listening.dismiss();
+        listening = null;
         book = null;
     }
 
@@ -186,11 +190,16 @@ final class Shelf {
     boolean mine() { return owner.equals(app.owner()); }
 
     /** The list can be changed. Without a confirmed account it only shows what is public. */
-    private boolean editable() {
-        if (!ready()) return false;
+    private boolean editable() { return ready() && confirmed(); }
+
+    private boolean confirmed() {
+        if (closed) return false;
         if (!mine()) reader.notice(UNCONFIRMED);
         return mine();
     }
+
+    /** Deletes recordings on the person's own word, which counts only for their own account. */
+    void drop(List<JSONObject> episodes) { if (confirmed()) downloads.remove(episodes); }
 
     boolean has(String link) { return book != null && book.items.containsKey(link); }
     int size() { return book == null ? 0 : book.items.size(); }
@@ -252,6 +261,7 @@ final class Shelf {
     }
 
     void deleteCategory(String name) {
+        if (!editable()) return;
         int at = book.categories.indexOf(name);
         if (at < 0) return;
         int color = book.colors.get(name);
@@ -272,6 +282,7 @@ final class Shelf {
     }
 
     void clear() {
+        if (!editable()) return;
         book.items.clear();
         book.categories.clear();
         book.colors.clear();
@@ -314,7 +325,7 @@ final class Shelf {
     void enqueue(JSONObject row) { enqueue(row, false); }
 
     void enqueue(JSONObject row, boolean first) {
-        if (!ready()) return;
+        if (!editable()) return;
         Library.Item episode = item(row);
         boolean known = book.queue.contains(episode.link);
         if (known && !first) { reader.notice("Already in Up next", "View", this::queue); return; }

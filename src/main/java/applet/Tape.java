@@ -90,6 +90,8 @@ final class Tape {
     private boolean off = true;
     private String owner;
     private Positions places;
+    /** Started while no account was proved. It then neither shows nor changes what was heard before or waits in Up next. */
+    private boolean apart;
     private LocalAudio audio;
     /** The episode in the player, also while it loads or after it failed. */
     private JSONObject row;
@@ -157,6 +159,7 @@ final class Tape {
     boolean hasNext() { return !ahead.isEmpty() || following() != null; }
 
     private String following() {
+        if (apart) return null;
         for (String link : queue.keySet()) {
             String id = Downloads.id(link);
             if (!playing(id) && !skipped.contains(id)) return link;
@@ -167,15 +170,17 @@ final class Tape {
     // Playing
 
     /** Starts one episode. A negative time carries on from where it stopped before. */
-    void play(JSONObject episode, int at) {
+    void play(JSONObject episode, int at, boolean proven) {
         ask();
+        apart = !proven;
         skipped.remove(Downloads.id(episode));
         turn(episode, at, true);
     }
 
     /** Plays these in order, then whatever is in Up next. */
-    void begin(Collection<String> links) {
+    void begin(Collection<String> links, boolean proven) {
         ask();
+        apart = !proven;
         skipped.clear();
         carry(links);
     }
@@ -343,7 +348,7 @@ final class Tape {
     }
 
     private void load(String source) {
-        EpisodeProgress.Position at = places.get(row);
+        EpisodeProgress.Position at = apart ? null : places.get(row);
         if (from < 0) from = at == null || at.ended() ? 0 : at.elapsed();
         try { audio = new LocalAudio(context, source, from, rate(), beat, this::focused); }
         catch (IOException unreadable) { broke(); return; }
@@ -391,7 +396,7 @@ final class Tape {
             if (screen != null) screen.say("Another app is using the sound");
         } else if (!begun) {
             begun = true;
-            leaveQueue(Downloads.id(row));
+            if (!apart) leaveQueue(Downloads.id(row));
         }
     }
 
@@ -454,7 +459,7 @@ final class Tape {
     }
 
     private void broke() {
-        if (begun) from = -1; // The last place that was written down.
+        if (begun) from = apart ? state.optInt("elapsed") : -1; // The last place that was written down.
         hush();
         broken = true;
         wanted = false;
@@ -536,7 +541,7 @@ final class Tape {
                 .put("elapsed", audio == null ? Math.max(0, from) : audio.elapsed())
                 .put("duration", ready ? audio.duration() : row.optInt("seconds"));
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
-        if (begun && ready) places.observe(row.optString("target"), key(), state);
+        if (begun && ready && !apart) places.observe(row.optString("target"), key(), state);
         if (ended) return;
         this.state = state;
         if (screen != null) screen.heard(state);
@@ -549,6 +554,8 @@ final class Tape {
     boolean wanted() { return on() && wanted; }
     /** Something sounds or loads, so the phone may not fall asleep. */
     boolean busy() { return wanted() && !held && !broken; }
+    /** Substack said in this Play, or when it was downloaded, that everyone may hear it. */
+    boolean open() { return open; }
     boolean streams() { return on() && !stored; }
 
     /** Only the name of an episode that is open to everyone leaves the applet. */

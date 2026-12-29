@@ -61,13 +61,13 @@ final class Playback implements Tape.Screen {
     /** Plays a list in order. Free and downloaded episodes need no page. */
     void playAll(List<String> links) {
         if (muted()) return;
-        if (tape.screen == this) tape.begin(links);
+        if (tape.screen == this) tape.begin(links, reader.proven());
     }
 
     /** Plays one downloaded or free episode. */
     void play(JSONObject row, int from) {
         if (muted()) return;
-        if (tape.screen == this) tape.play(row, from);
+        if (tape.screen == this) tape.play(row, from, reader.proven());
     }
 
     private boolean muted() {
@@ -632,14 +632,16 @@ final class Playback implements Tape.Screen {
     @Override public void broke(boolean kept) {
         JSONObject row = tape.row();
         if (trouble != null) trouble.dismiss();
-        trouble = reader.readerDialog().setTitle("This episode won't play")
-            .setMessage(kept ? "The file on this phone can't be read. Remove it and download it again." : "Substack's audio didn't load.")
-            .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); })
-            .setPositiveButton(kept ? "Remove download" : "Try again", (d, i) -> {
+        boolean stuck = kept && !reader.proven();
+        Panel.Builder words = reader.readerDialog().setTitle("This episode won't play")
+            .setMessage(stuck ? "The file on this phone can't be read. You can remove it once Substack confirms your account." : kept ? "The file on this phone can't be read. Remove it and download it again." : "Substack's audio didn't load.")
+            .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); });
+        if (!stuck) words.setPositiveButton(kept ? "Remove download" : "Try again", (d, i) -> {
                 if (row != tape.row()) return;
                 if (!kept) { tape.command("resume"); return; }
                 stop();
-                if (app.shelf != null) app.shelf.downloads.remove(List.of(row));
-            }).show();
+                if (app.shelf != null) app.shelf.drop(List.of(row));
+            });
+        trouble = words.show();
     }
 }
