@@ -29,11 +29,11 @@ final class You {
             .setNegativeButton("Stay", null).show();
     }
 
-    private Panel page(String title, View content, View... actions) {
+    private Panel page(String title, boolean fades, View content, View... actions) {
         Panel[] shown = new Panel[1];
         Kit kit = reader.kit;
         shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header(title, () -> shown[0].dismiss(), actions))
-            .setView(kit.scroll(content)).create();
+            .setView(kit.scroll(content)).fades(fades).create();
         reader.contents = shown[0];
         shown[0].show();
         return shown[0];
@@ -48,7 +48,23 @@ final class You {
 
     private void leave(Runnable next) { Panel.closeAll(); next.run(); }
 
-    void open() {
+    /** Opens a list of this account. While a page below is still loading, nobody is proved and the list has to wait. */
+    private Runnable proved(java.util.function.Consumer<Shelf> then) {
+        return () -> {
+            if (app.shelf == null) reader.notice("Checking your account. Try again in a moment.");
+            else then.accept(app.shelf);
+        };
+    }
+
+    void open() { build(false).run(); }
+
+    /** Draws You now, so Back can show it over a page that has yet to load. */
+    Runnable again(boolean settings) {
+        Runnable you = build(true);
+        return () -> { you.run(); if (settings) new Settings(reader, app).again(); };
+    }
+
+    private Runnable build(boolean fades) {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
         boolean known = !reader.myPath().isEmpty();
@@ -63,27 +79,27 @@ final class You {
         words.addView(kit.text(known ? "See your profile" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
         me.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         me.addView(kit.chevron());
-        kit.tap(me, () -> leave(() -> { if (known) app.navigate(reader.myPath()); else if (app.owner() == null) app.site("/sign-in"); else app.site(null); }));
+        kit.tap(me, () -> leave(() -> { if (known) app.visit(reader.myPath(), false); else if (app.owner() == null) app.site("/sign-in"); else app.site(null); }));
         Kit.role(me, android.widget.Button.class);
         box.addView(me);
         box.addView(kit.hairline());
         if (app.shelf != null) {
-            box.addView(kit.line("bookmark", app.owner() == null ? "Saved" : "Saved and categories", null, reader.proven() ? kit.count(app.shelf.size()) : kit.chevron(), app.shelf::browse));
-            if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(Drafts.count(app, app.owner())), () -> app.showDrafts(0)));
-            box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), reader::downloads));
-            if (reader.proven()) box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), app.shelf::queue));
+            box.addView(kit.line("bookmark", app.owner() == null ? "Saved" : "Saved and categories", null, reader.proven() ? kit.count(app.shelf.size()) : kit.chevron(), proved(Shelf::browse)));
+            if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(Drafts.count(app, app.owner())), proved(shelf -> app.showDrafts(0))));
+            box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), proved(shelf -> reader.downloads())));
+            if (reader.proven()) box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), proved(Shelf::queue)));
         }
         box.addView(kit.line("news", "Subscriptions", null, kit.chevron(),
-            () -> leave(() -> { if (known) app.navigate(reader.myPath() + "/reads"); else app.manageSubscriptions(); })));
+            () -> leave(() -> { if (known) app.visit(reader.myPath() + "/reads", false); else app.manageSubscriptions(); })));
         box.addView(kit.line("gear", "Settings", null, kit.chevron(), this::settings));
         int other = reader.slot == 1 ? 2 : 1;
         box.addView(kit.line("swap", "Switch to account " + other, "Each account has its own sign-in", kit.chevron(), () -> leave(() -> app.switchAccount(other))));
         box.addView(kit.line("help", "Help from Substack", null, kit.chevron(), () -> leave(() -> app.link("https://support.substack.com/"))));
         if (app.owner() != null) box.addView(kit.line(kit.glyph("logout", kit.p.red, 21), "Sign out",
-            null, null, kit.p.red, this::signOut));
+            null, null, kit.p.red, proved(shelf -> signOut())));
         TextView gear = MokshaSettings.gear(app);
         gear.setTextColor(kit.p.ink);
-        page("You", box, gear);
+        return () -> page("You", fades, box, gear);
     }
 
     void settings() { new Settings(reader, app).open(); }

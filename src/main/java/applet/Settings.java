@@ -34,10 +34,12 @@ final class Settings {
         kit = reader.kit;
     }
 
-    private Panel page(String title, View content) {
+    private Panel page(String title, View content) { return page(title, false, content); }
+
+    private Panel page(String title, boolean fades, View content) {
         Panel[] shown = new Panel[1];
         shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header(title, () -> shown[0].dismiss()))
-            .setView(kit.scroll(content)).create();
+            .setView(kit.scroll(content)).fades(fades).create();
         reader.contents = shown[0];
         shown[0].show();
         return shown[0];
@@ -71,10 +73,13 @@ final class Settings {
         List<Entry> all = new ArrayList<>();
         all.add(new Entry("Account", "user", "Profile", "Photo, name, handle and bio", "edit picture link", () -> {
             if (reader.myPath().isEmpty()) there("Choose Edit profile").run();
-            else leave(() -> app.navigate(reader.myPath()));
+            else leave(() -> app.visit(reader.myPath(), true));
         }));
         all.add(new Entry("Account", "at", "Email, phone, password", null, "sign in security devices delete account notes two-factor", this::access));
-        all.add(new Entry("Account", "news", "Subscriptions", "Plans, payments and what each sends you", "paid card cancel unsubscribe", there("Choose Subscriptions")));
+        all.add(new Entry("Account", "news", "Subscriptions", "The publications you read, paid and free", "plans payments card cancel unsubscribe email", () -> {
+            if (reader.myPath().isEmpty()) there("Choose Subscriptions").run();
+            else leave(() -> app.visit(reader.myPath() + "/reads", true));
+        }));
         all.add(new Entry("Account", "edit", "Your publication", null, "posts drafts subscribers money design stats", this::publication));
         all.add(new Entry("What you see", "bell", "Alerts", null, "notifications push email quiet hours digest", this::alerts));
         all.add(new Entry("What you see", "spark", "Interests", "Shapes For you, here and on the web", "topics subjects", there("Choose Interests in your content preferences")));
@@ -94,7 +99,12 @@ final class Settings {
 
     private static String terms(ReaderSetting setting) { return setting.terms(); }
 
-    void open() {
+    void open() { open(false); }
+
+    /** Back from a page that was opened here. */
+    void again() { open(true); }
+
+    private void open(boolean fades) {
         LinearLayout box = kit.column();
         EditText find = reader.field("Search settings", 80);
         find.setSingleLine();
@@ -122,7 +132,7 @@ final class Settings {
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(android.text.Editable s) { fill.run(); }
         });
-        page("Settings", box);
+        page("Settings", fades, box);
     }
 
     // Kept by Substack
@@ -144,7 +154,7 @@ final class Settings {
 
     private void publication() {
         LinearLayout box = kit.column();
-        if (!reader.myPath().isEmpty()) box.addView(kit.line("news", "Posts", null, kit.chevron(), () -> leave(() -> app.navigate(reader.myPath() + "/posts"))));
+        if (!reader.myPath().isEmpty()) box.addView(kit.line("news", "Posts", null, kit.chevron(), () -> leave(() -> app.visit(reader.myPath() + "/posts", true))));
         if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "On this phone", kit.count(Drafts.count(app, app.owner())), () -> app.showDrafts(1)));
         box.addView(kit.line("globe", "Subscribers, money and design", "On Substack's page", kit.chevron(), there("Choose your publication")));
         page("Your publication", box);

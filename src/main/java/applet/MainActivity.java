@@ -179,6 +179,11 @@ public final class MainActivity extends ComponentActivity {
             savedVisit = null;
             if (from.owner().equals(owner)) target.reopen(from.tag());
         }
+        if (due != null) {
+            Away from = due;
+            due = null;
+            if (from.owner().equals(owner)) reader.you.again(from.settings()).run();
+        }
         if (pickedFile != null) { finishPicker(target,owner); return; }
         if (!owner.equals(checkedAtLaunch)) {
             if (path.equals("/") && draft != null && !draft.editing() && !commentsBusy && articleDraft == null)
@@ -253,11 +258,36 @@ public final class MainActivity extends ComponentActivity {
     }
     SavedVisit savedVisit;
 
+    /** A profile page that was opened from You or from Settings, and how deep it is. Back from there shows them again. */
+    private record Away(String owner, String profile, int depth, boolean settings) { }
+    private Away away;
+
+    /** Opens a profile page from You or Settings. */
+    void visit(String profile, boolean settings) {
+        String owner = observedScope;
+        navigate(profile);
+        away = owner == null || !isProfile(path) ? null : new Away(owner, path.split("/")[1], history.size(), settings);
+    }
+
+    /** What Back shows over the page below, if this page was opened from You. It is drawn while the account is still proved. */
+    private Runnable over() {
+        if (away == null || !isProfile(path) || history.size() != away.depth || !away.profile.equals(path.split("/")[1])) return null;
+        Away from = away;
+        away = null;
+        if (from.owner.equals(observedScope)) return reader.you.again(from.settings);
+        return observedScope == null ? () -> due = from : null;
+    }
+
+    /** The same, waiting for an account to be proved. */
+    private Away due;
+
     private final java.util.ArrayDeque<String> history = new java.util.ArrayDeque<>();
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             if (playback.player != null && !playback.player.compact) { playback.stop(); return; }
             if (reader.leaveFind()) return;
+            due = null;
+            Runnable over = over();
             if (!history.isEmpty()) {
                 String target = history.removeLast(), left = path;
                 if (savedVisit != null) savedVisit = savedVisit.path().equals(path) ? savedVisit.leaving() : null;
@@ -267,6 +297,7 @@ public final class MainActivity extends ComponentActivity {
             }
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
             else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
+            if (over != null) over.run();
         }
     };
 
@@ -595,6 +626,7 @@ public final class MainActivity extends ComponentActivity {
     void openConfirmed(String target) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
         history.clear();
+        away = due = null;
         trip = null;
         reader.arrive(direction(target), target, path);
         path = target;
@@ -606,6 +638,7 @@ public final class MainActivity extends ComponentActivity {
     void navigate(String target) {
         if (sensitive(target)) { reader.openSection(target); return; }
         trip = null;
+        due = null;
         if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1])
@@ -614,7 +647,7 @@ public final class MainActivity extends ComponentActivity {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
-        } else if (!target.startsWith("/search/")) { history.clear(); reader.places.clear(); }
+        } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.clear(); }
         reader.places.leave(target);
         reader.arrive(direction(target), target, path);
         display(target);
@@ -741,6 +774,7 @@ public final class MainActivity extends ComponentActivity {
                 failedDraft = null;
                 limits.clear();
                 history.clear();
+                away = due = null;
                 lastOwner = scope.get();
                 display("/");
                 return;
