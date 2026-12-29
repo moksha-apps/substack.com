@@ -27,7 +27,8 @@ final class Copies {
     private static final String WORDS = "post", OLD_WORDS = "page";
     private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied", Access.MARK},
         ABOUT = {"headline", "text", "deck", "author", "by", "avatar", "face", "pub", "home", "logo", "cover", "date", "minutes", "seconds"},
-        ROW = {"kind", "text", "rich", "anchors", "src", "alt", "ratio", "author", "avatar", "when", "stamp"};
+        ROW = {"kind", "text", "rich", "anchors", "src", "alt", "ratio", "author", "avatar", "when", "stamp",
+            "target", "headline", "deck", "pub", "reading"};
 
     /** One post being written. Every change to its files happens under the class lock. */
     private static final class Job { boolean cancelled; }

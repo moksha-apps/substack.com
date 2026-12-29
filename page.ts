@@ -144,6 +144,33 @@ function publicText(doc: Document, body: HTMLElement, source: string) {
   return text.length <= 40000 ? text : '';
 }
 
+const postCards = '.embedded-post-wrap,.digest-post-embed';
+
+/**
+ * A card for another post inside an article. Only when the card's own data and every link in it name the same post.
+ * Anything less stays an ordinary part of the page.
+ */
+function linkedPost(block: Element, source: string): Json | undefined {
+  const card = block.matches(postCards) ? block : block.querySelector(':scope > :is(' + postCards + '):only-child');
+  if (!card || card.querySelector('form,video,audio,iframe,embed,object,canvas,table,' + postCards)) return undefined;
+  if (card !== block && block.textContent?.trim() !== card.textContent?.trim()) return undefined; // Words beside it stay.
+  let about: Json;
+  try { about = JSON.parse(card.getAttribute('data-attrs') ?? ''); } catch { return undefined; }
+  const id = whole(about?.id), named = [about?.canonical_url, about?.url].filter(url => url !== undefined && url !== null);
+  if (!id || !named.length || !named.every(url => typeof url === 'string' && URL.canParse(url))) return undefined;
+  const links = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]'))
+    .filter(link => link.origin !== 'https://substack.com' || !profilePath.test(link.pathname)).map(publicationPost);
+  const all = new Set([...named.map(url => publicationPost(new URL(url) as unknown as HTMLAnchorElement)), ...links]);
+  const [article] = all, title = words(about.title, 240);
+  if (all.size !== 1 || !article || article === source || !title) return undefined;
+  const deck = words(card.querySelector('.embedded-post-body')?.textContent ?? about.caption, 400);
+  const reading = Array.from(card.querySelectorAll('*')).filter(part => !part.childElementCount)
+    .map(part => part.textContent?.trim() ?? '').find(label => /^\d{1,3}\s+min(?:ute)?s?\s+read$/i.test(label));
+  return {kind: 'linked', target: '/home/post/p-' + id, article, headline: title, deck, pub: words(about.publication_name, 120),
+    text: title + (deck ? '\n' + deck : ''), ...(reading ? {reading} : {}), ...artwork(card),
+    ...(about.cover_image ? {src: asset(about.cover_image, 640)} : {})};
+}
+
 function articleRows(body: Element, rows: object[]) {
   const title = body.closest('article')?.querySelector('a[href*="/p/"]')?.textContent?.trim();
   if (title) rows.push({ kind: 'title', text: title });
@@ -153,7 +180,7 @@ function articleRows(body: Element, rows: object[]) {
   if (deck?.getClientRects().length && deck.innerText.trim()) rows.push({kind: 'deck',text:deck.innerText.trim().slice(0,500)});
   const source = head && postIdentity(head);
   if (source && 'author' in source) rows.push({kind: 'byline', ...source});
-  const bodyStart = rows.length;
+  const bodyStart = rows.length, own = articleSource(body);
   for (const block of body.children) {
     if (block.matches('script,style,[hidden]')) continue;
     if (block.matches('.paywall,.paywall-jump,[data-testid="paywall"]') ||
@@ -163,6 +190,11 @@ function articleRows(body: Element, rows: object[]) {
     }
     if (block.matches('hr')) {
       rows.push({ kind: 'hr' });
+      continue;
+    }
+    const linked = linkedPost(block, own);
+    if (linked) {
+      rows.push(linked);
       continue;
     }
     if ((block.matches('figure') || block.querySelector(':scope > figure:only-child')) && block.querySelector('img') && !block.querySelector('video,audio,iframe')) {
@@ -769,6 +801,8 @@ const entity = (target: unknown) => typeof target === 'string'
 function enrich(row: Json) {
   const fact = facts.get(entity(row.target));
   if (!fact) return;
+  // The writer's card keeps its own words, which a kept copy may hold too.
+  if (row.kind === 'linked') { if (fact.minutes) row.minutes = fact.minutes; return; }
   const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
   if (body && row.kind === 'note' && !row.poll) row.text = body;

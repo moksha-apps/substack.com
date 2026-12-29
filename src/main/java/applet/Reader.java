@@ -1938,7 +1938,7 @@ final class Reader {
             String kind = row.optString("kind");
             if (kind.equals("byline")) author = row.optString("author");
             if (kind.equals("actions")) break;
-            if (!kind.equals("player") && !kind.equals("embed") && !row.optString("text").isEmpty())
+            if (!kind.equals("player") && !kind.equals("embed") && !kind.equals("linked") && !row.optString("text").isEmpty())
                 excerpt.append(row.optString("text")).append('\n');
         }
         String copy = excerpt.toString().trim();
