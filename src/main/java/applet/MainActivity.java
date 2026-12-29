@@ -465,11 +465,13 @@ public final class MainActivity extends ComponentActivity {
             } else playback.website();
         } else if (signal instanceof SessionSignal.Account account) {
             if (phone) return; // Nothing is read there, so no proof is kept.
+            // The browser puts the proof away just before onStop, and by then the lifecycle already says so.
+            boolean stopping = !account.getVerified() && started && !onScreen();
             // The page on its way out was drawn under a proof that has just ended.
             if (!account.getVerified()) {
                 reader.settle();
-                // A window that leaves the screen has its proof put away as well, which is no loss.
-                if (onScreen()) playback.revoked();
+                // That is no loss. Any other end of the proof is one, whatever caused it.
+                if (stopping) playback.rest(); else playback.revoked();
             }
             if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null || reader.previewing()) {
                 rememberEditor();
@@ -478,7 +480,8 @@ public final class MainActivity extends ComponentActivity {
                 // repeatedly interrupt the replacement document before it settles.
                 long ticket = generation;
                 reader.message("Checking your account…", false);
-                if (++proofAttempts <= 2) {
+                if (stopping) { /* The next start asks again. */ }
+                else if (++proofAttempts <= 2) {
                     handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
                 } else {
                     playback.leave();

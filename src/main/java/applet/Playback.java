@@ -542,6 +542,11 @@ final class Playback implements Tape.Screen {
     /** Substack can't say who is here, whether or not a page is open. */
     void lapse() { tape.lapse(); }
 
+    /** The browser said that it puts the proof away because the window leaves the screen. Nothing else ends in a rest. */
+    private boolean rested;
+
+    void rest() { rested = true; }
+
     /**
      * The browser took the proof back. A page that is being replaced always does that, and the first answer of the next
      * one decides. Until then the list waits anyway.
@@ -566,8 +571,10 @@ final class Playback implements Tape.Screen {
     void hide() {
         prompted();
         if (!tape.on()) interrupt();
-        // The next page never got to say who is here, and nothing will answer behind the window.
-        if (tape.unsure()) lapse();
+        // Only a known rest lets the list go on. Without that word, or with a page that never got to say who is
+        // here, the cause is unknown, and nothing will answer behind the window.
+        if (!rested || tape.unsure()) lapse();
+        rested = false;
         aside();
     }
 
