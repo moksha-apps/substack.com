@@ -90,7 +90,7 @@ final class Bars {
             gear.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)));
             bar = kit.header("Substack", null, gear);
         } else if (route.startsWith("/search/")) {
-            bar = kit.header(title, app::back, kit.icon("search", "Search again", kit.p.ink, reader::search));
+            bar = sought(kit, title);
         } else if (reader.subscriptions()) {
             bar = kit.header("Subscriptions", app::back, kit.icon("sort", "Sort subscriptions", kit.p.ink, reader.menus::subscriptions));
         } else if (MainActivity.isProfile(route) && reader.missed()) {
@@ -270,6 +270,30 @@ final class Bars {
             kit.chip("Paid", reader.onlyPaid, false, () -> { reader.onlyPaid = !reader.onlyPaid; again.run(); })));
     }
 
+    /** The words that were searched for, in a field that opens the search again. */
+    private LinearLayout sought(Kit kit, String words) {
+        LinearLayout bar = kit.header("", app::back);
+        bar.removeViewAt(1);
+        LinearLayout field = kit.row();
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(kit.outline(kit.p.card, kit.p.edge, 3));
+        TextView label = Kit.clamp(kit.text(words, 16, 400, kit.p.ink), 1);
+        label.setGravity(Gravity.CENTER_VERTICAL);
+        label.setMinHeight(kit.dp(48));
+        label.setPadding(kit.dp(12), 0, kit.dp(8), 0);
+        label.setCompoundDrawablesRelative(sized(new Glyph("search", kit.p.muted, kit.dp(18)), kit.dp(18)), null, null, null);
+        label.setCompoundDrawablePadding(kit.dp(10));
+        label.setContentDescription("Change the search, " + words);
+        Kit.role(label, android.widget.Button.class);
+        kit.tap(label, reader::search);
+        field.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        field.addView(kit.icon("x", "New search", kit.p.muted, reader::searchAnew));
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
+        wide.setMargins(kit.dp(4), 0, kit.dp(8), 0);
+        bar.addView(field, wide);
+        return bar;
+    }
+
     /** Looks like a field and opens the real one in the header, where the keyboard cannot hide it. */
     View finder() {
         Kit kit = reader.kit;
@@ -393,7 +417,8 @@ final class Bars {
     private void footer() {
         Kit kit = reader.kit;
         boolean show = !reader.article && reader.framed();
-        int at = tab(reader.destination);
+        // Explore and search belong to Home, where their button is.
+        int at = reader.destination.startsWith("/search/") || Topics.branch(reader.destination) ? 0 : tab(reader.destination);
         // The dot says something about one account, so it waits for the proof as well.
         boolean news = at != 4 && known() && (reader.page != null ? reader.page.optBoolean("activityBadge")
             : badges[4] != null && badges[4].getVisibility() == View.VISIBLE);

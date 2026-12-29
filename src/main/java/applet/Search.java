@@ -25,9 +25,9 @@ final class Search {
     private final LinearLayout matches, past;
     private Panel panel;
 
-    static void open(Reader reader) { new Search(reader); }
+    static void open(Reader reader, boolean empty) { new Search(reader, empty); }
 
-    private Search(Reader reader) {
+    private Search(Reader reader, boolean empty) {
         this.reader = reader;
         kit = reader.kit;
         query = new EditText(reader.app);
@@ -84,7 +84,7 @@ final class Search {
                 suggest();
             }
         });
-        if (reader.page != null && reader.destination.startsWith("/search/")) {
+        if (!empty && reader.page != null && reader.destination.startsWith("/search/")) {
             query.setText(Uri.decode(reader.destination.split("[?]", 2)[0].substring("/search/".length())));
             query.selectAll();
         }

@@ -990,7 +990,7 @@ final class Reader {
             if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
             if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are in Saved, on this phone.", "saved"};
-            if (destination.equals(Topics.FOLLOWING)) return new String[]{"Nothing from people you follow yet", "Follow a few writers and their notes show here.", "people"};
+            if (destination.equals(Topics.FOLLOWING)) return new String[]{"Nothing from people you follow yet", "Notes from people you follow show here in order.", "people"};
             if (destination.equals("/inbox/paid")) return new String[]{"You're all caught up", "Paid posts from publications you pay for show here.", "explore"};
             if (destination.equals("/inbox/history")) return new String[]{"Nothing read yet", "Posts you open show here.", "explore"};
             if (inbox()) return new String[]{"No letters yet", "Subscribe to a publication and its posts arrive here.", "explore"};
@@ -1025,6 +1025,10 @@ final class Reader {
     private View waiting() {
         LinearLayout box = kit.column();
         box.setBackgroundColor(paper);
+        if (Topics.feed(destination)) {
+            box.addView(kit.covers(3), -1, -2);
+            return kit.scroll(box);
+        }
         if (destination.equals("/explore")) topics.finder(box);
         box.addView(kit.skeleton(article ? 5 : 7, !article || note, destination.startsWith("/inbox")), -1, -2);
         return kit.scroll(box);
@@ -1133,7 +1137,7 @@ final class Reader {
         String[] words = page.optBoolean("more") ? new String[]{"Nothing here so far", "Only part of this list is loaded. Load more to keep looking."}
             : !whole ? new String[]{"Nothing matches", "Try fewer words, or take a filter off."}
             : switch (category) {
-                case "Unread", "Unread here" -> new String[]{"You're all caught up", destination.equals("/chat") ? "Every chat is read." : "Every post here is read."};
+                case "Unread", "Unread here" -> new String[]{"You're all caught up", destination.equals("/chat") ? "New messages show here." : "Every post here is read."};
                 case "Replies" -> new String[]{"No replies yet", "Replies to you and notes that mention you show here."};
                 case "Restacks" -> new String[]{"No restacks yet", "When someone passes your words on, it shows here."};
                 case "Archived here" -> new String[]{"Nothing archived", "Posts you archive on this phone wait here."};
@@ -1269,6 +1273,18 @@ final class Reader {
         return met ? count : waiting;
     }
 
+    /** The day of the last note in Following, when Substack gave its time. The list runs from new to old. */
+    private String since() {
+        long oldest = rows().length() == 0 ? 0 : rows().optJSONObject(rows().length() - 1).optLong("stamp");
+        if (oldest <= 0) return "";
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        java.time.LocalDate day = java.time.Instant.ofEpochMilli(oldest).atZone(zone).toLocalDate();
+        long ago = java.time.temporal.ChronoUnit.DAYS.between(day, java.time.Instant.ofEpochMilli(System.currentTimeMillis()).atZone(zone).toLocalDate());
+        if (ago < 0) return "";
+        return ", back to " + (ago == 0 ? "today" : ago == 1 ? "yesterday"
+            : day.format(java.time.format.DateTimeFormatter.ofPattern(ago < 7 ? "EEEE" : ago < 300 ? "d MMMM" : "d MMMM yyyy")));
+    }
+
     private void offerNew(int count) {
         if (pill == null) return;
         pill.setText(count == 1 ? "1 new note" : count + " new notes");
@@ -1309,7 +1325,7 @@ final class Reader {
         more = kit.button(continuation(page), null, Kit.Look.PLAIN, false, this::tapMore);
         LinearLayout foot = kit.column();
         foot.setPadding(dp(16), dp(10), dp(16), dp(Topics.feed(path) ? 84 : 26));
-        if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "You're up to date", "That's everything from people you follow.",
+        if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "That's everyone" + since(), "Older notes are on each person's page.",
             kit.button("Go to For you", null, Kit.Look.OUTLINED, true, () -> app.navigate("/"))));
         blank = new android.widget.FrameLayout(app);
         foot.addView(blank, -1, -2);
@@ -1542,7 +1558,8 @@ final class Reader {
     void shareProfile() { menus.shareProfile(); }
     void appearance() { menus.text(); }
     void shareUrl(String link) { menus.shareUrl(link); }
-    void search() { Search.open(this); }
+    void search() { Search.open(this, false); }
+    void searchAnew() { Search.open(this, true); }
     void comments() {
         if (copied() == null && note) {
             if (page != null && page.optBoolean("closed")) notice("Replies are closed on this note");

@@ -511,7 +511,7 @@ final class Talk {
         });
         leave[0] = () -> {
             if (input.getText().toString().isBlank()) { editor.dismiss(); return; }
-            reader.readerDialog().setTitle(chat ? "Leave the message?" : "Leave the reply?")
+            reader.readerDialog().setTitle(chat ? "Keep this message?" : "Keep this reply?")
                 .setMessage("It can wait on this phone until you come back.")
                 .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
                 .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();

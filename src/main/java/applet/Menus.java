@@ -613,7 +613,10 @@ final class Menus {
                 TextView name = reader.kit.eyebrow(group == 0 ? "When" : "From");
                 name.setPadding(reader.dp(20), reader.dp(10), reader.dp(20), reader.dp(4));
                 box.addView(name);
-                box.addView(chips(group == 0 ? times : new String[]{"All publications", "Only my subscriptions"}, at[group], i -> { at[of] = i; draw[0].run(); }));
+                java.util.function.IntConsumer pick = i -> { at[of] = i; draw[0].run(); };
+                if (group == 0) { box.addView(chips(times, at[0], pick)); continue; }
+                String[] from = {"All publications", "Only my subscriptions"};
+                for (int i = 0; i < 2; i++) { int one = i; box.addView(reader.kit.choice(from[i], null, at[1] == i, false, () -> pick.accept(one))); }
             }
         };
         draw[0].run();

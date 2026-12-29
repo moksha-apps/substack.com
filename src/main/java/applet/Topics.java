@@ -124,12 +124,13 @@ final class Topics {
         LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
         place.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
         box.addView(field, place);
-        View[] chips = new View[9];
+        View[] chips = new View[10];
+        chips[0] = kit.chip("All", true, false, reader::toTop);
         for (int i = 0; i < 8; i++) {
             Topic topic = ALL[i];
-            chips[i] = kit.chip(topic.name, false, false, () -> app.navigate("/home/category/" + topic.id));
+            chips[i + 1] = kit.chip(topic.name, false, false, () -> app.navigate("/home/category/" + topic.id));
         }
-        chips[8] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
+        chips[9] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
         box.addView(kit.chips(chips));
     }
 
