@@ -33,6 +33,10 @@ final class Topics {
 
     private final Reader reader;
     private final MainActivity app;
+    /** The first bestsellers of the topic Explore shows, as Substack lists them for everyone. */
+    private JSONArray best;
+    private boolean asked;
+    private LinearLayout ranked;
 
     Topics(Reader reader, MainActivity app) {
         this.reader = reader;
@@ -100,7 +104,10 @@ final class Topics {
             }
             chips[8] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
             box.addView(kit.chips(chips));
-            box.addView(kit.line("news", "Bestsellers", "In Substack's order", kit.chevron(), () -> app.navigate(EVERY)));
+            ranked = kit.column();
+            box.addView(ranked);
+            bestsellers();
+            box.addView(kit.line("news", "All bestsellers", "In Substack's order", kit.chevron(), () -> app.navigate(EVERY)));
             box.addView(kit.hairline());
             box.addView(kit.line("up", "Rising", "Growing now, by topic", kit.chevron(), () -> app.navigate("/leaderboard/culture/rising")));
             box.addView(kit.hairline());
@@ -114,6 +121,42 @@ final class Topics {
             box.addView(kit.chips(kit.chip(topic == null ? "All topics" : "Change topic", false, true,
                 () -> all("Topic", next -> app.navigate(next == null ? EVERY : "/leaderboard/" + next.slug + end)))));
         } else if (feed(route) && page != null && page.optJSONArray("people") != null) people(box, page.optJSONArray("people"));
+    }
+
+    /** Three from one topic, since only a topic's list can be read without the account. */
+    private void bestsellers() {
+        Topic topic = ALL[0];
+        if (best == null) {
+            if (asked) return;
+            asked = true;
+            Wire.read("https://substack.com/api/v1/category/leaderboard/" + topic.id + "/paid?page=0", reply -> {
+                asked = false;
+                best = reply.data() == null ? null : reply.data().optJSONArray("items");
+                if (best != null && ranked != null) bestsellers();
+            });
+            return;
+        }
+        Kit kit = reader.kit;
+        ranked.removeAllViews();
+        for (int i = 0; i < best.length() && ranked.getChildCount() < 6; i++) {
+            JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");
+            Publication pub = about == null ? null : Place.home(about);
+            String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), 128);
+            if (pub == null || name.isEmpty()) continue;
+            ranked.addView(kit.line(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
+                kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")), kit.p.ink,
+                () -> reader.places.open(pub, name, logo)));
+            ranked.addView(kit.hairline());
+        }
+        if (ranked.getChildCount() == 0) return;
+        LinearLayout head = kit.row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(kit.dp(16), kit.dp(8), kit.dp(6), 0);
+        TextView title = kit.text("Bestsellers in " + topic.name, 16, 700, kit.p.heading);
+        androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate("/leaderboard/" + topic.slug + "/paid")));
+        ranked.addView(head, 0);
     }
 
     void interests() { app.site("/settings", "Choose Interests in your content preferences"); }
