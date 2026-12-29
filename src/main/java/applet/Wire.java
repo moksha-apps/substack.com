@@ -17,11 +17,9 @@ import org.json.JSONObject;
 /** Reads what a publication shows to everyone. It has no cookies, so it never sees an account. */
 final class Wire {
     private static final int MOST = 3 * 1024 * 1024;
-    private static final ExecutorService WORKERS = Executors.newFixedThreadPool(2, job -> {
-        Thread thread = new Thread(job, "public-pages");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private static final ExecutorService WORKERS = workers("public-pages");
+    /** What a press on Play waits for. It never stands behind a publication's pages, which can take long to come. */
+    private static final ExecutorService EPISODES = workers("episodes");
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     /** What came back. A bare list arrives under "items". The code is zero when nothing answered. */
@@ -35,6 +33,14 @@ final class Wire {
 
     private Wire() { }
 
+    private static ExecutorService workers(String name) {
+        return Executors.newFixedThreadPool(2, job -> {
+            Thread thread = new Thread(job, name);
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+
     static void read(String url, Consumer<Reply> done) {
         WORKERS.execute(() -> {
             Reply reply = fetch(url, 2, false);
@@ -44,7 +50,7 @@ final class Wire {
 
     /** Reads what decides whether something may play. Only Substack itself may answer, wherever it sends the question. */
     static <T> void evidence(String url, java.util.function.Function<Reply, T> weigh, Consumer<T> done) {
-        WORKERS.execute(() -> {
+        EPISODES.execute(() -> {
             T found = weigh.apply(fetch(url, 2, true));
             MAIN.post(() -> done.accept(found));
         });
@@ -52,7 +58,7 @@ final class Wire {
 
     /** Opens the recording of a post where Substack keeps it. Whoever takes the answer closes it. */
     static void source(String post, String sound, Consumer<Source> done) {
-        WORKERS.execute(() -> {
+        EPISODES.execute(() -> {
             Source found;
             try { found = new Source(new Stream(post, sound), ""); }
             catch (Stream.Refused refused) { found = new Source(null, refused.getMessage()); }
