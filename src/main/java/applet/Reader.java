@@ -325,24 +325,29 @@ final class Reader {
 
     void dismiss(JSONObject person, View card) {
         if (markStore == null || !confirmed()) return;
-        remove(person, true);
+        if (!remove(person, true)) return;
         Motion.slot(card, dp(168), false);
         String owner = anchorOwner;
         notice("Removed from suggestions", "Undo", () -> {
             if (markStore == null || !owner.equals(anchorOwner) || !confirmed()) return;
-            remove(person, false);
+            if (!remove(person, false)) return;
             // The row may have been drawn again without this card since.
             if (card.isAttachedToWindow()) Motion.slot(card, dp(168), true);
             else if (page != null && page.optJSONArray("people") != null) redraw();
         });
     }
 
-    private void remove(JSONObject person, boolean gone) {
+    private boolean remove(JSONObject person, boolean gone) {
+        if (!Prefs.holds(markStore, "people")) {
+            notice("This list is damaged on this phone, so it stays as it is");
+            return false;
+        }
         java.util.Set<String> all = new java.util.HashSet<>(markStore.getStringSet("people", java.util.Set.of()));
         String id = person.optString("person");
         if (gone) all.add(id); else all.remove(id);
         markStore.edit().putStringSet("people", all).apply();
         unbuild(); // A covered page may suggest the same person.
+        return true;
     }
 
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
@@ -374,7 +379,7 @@ final class Reader {
         for (String link : new String[]{"https://substack.com" + path.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"),
                 page.optString("source"), addresses.getOrDefault(path, "")})
             if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
-        if (links.isEmpty()) return;
+        if (links.isEmpty() || !intact("read")) return;
         readHere.change(links, true);
         opened.addAll(links);
         markStore.edit().putString("read", readHere.snapshot()).apply();
@@ -444,9 +449,19 @@ final class Reader {
         return (at == null ? "" : at.toString()) + (app.shelf != null && app.shelf.downloads.has(row));
     }
 
+    /** Damaged marks can be read and stay on the phone as they are. Nothing is written over them. */
+    private boolean intact(String key) { return ReadingMarks.whole(markStore.getAll().get(key)); }
+
+    private boolean changeable(String key) {
+        if (intact(key)) return true;
+        notice("These marks are damaged on this phone, so they stay as they are");
+        return false;
+    }
+
     void updateMarks(ReadingMarks marks, Collection<String> links, boolean add, String feedback) {
         if (page == null || app.heldBack() || markStore == null || !confirmed()) return;
         String key = marks == readHere ? "read" : marks == archived ? "archive" : "hidden";
+        if (!changeable(key)) return;
         String before = marks.snapshot();
         marks.change(links, add);
         String after = marks.snapshot();
@@ -454,7 +469,7 @@ final class Reader {
         markStore.edit().putString(key, after).apply();
         refilter();
         notice(feedback, "Undo", () -> {
-            if (page == null || markStore == null || !confirmed() || marks != readHere && marks != archived && marks != hidden) return;
+            if (page == null || markStore == null || !confirmed() || marks != readHere && marks != archived && marks != hidden || !changeable(key)) return;
             markStore.edit().putString(key, before).apply();
             loadMarks(anchorOwner);
             refilter();
@@ -462,7 +477,7 @@ final class Reader {
     }
 
     void markLoadedRead() {
-        if (!inbox() || visibleRows == null) return;
+        if (!inbox() || visibleRows == null || app.heldBack() || markStore == null || !changeable("read")) return;
         List<String> links = new ArrayList<>();
         for (int i = 0; i < visibleRows.length(); i++) {
             String link = Shelf.link(visibleRows.optJSONObject(i));

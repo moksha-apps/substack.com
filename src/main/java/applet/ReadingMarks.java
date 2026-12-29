@@ -14,6 +14,17 @@ final class ReadingMarks {
         }
     }
 
+    /**
+     * Whether this is all a list of marks. A value of another type, or one with a line nobody here wrote, is damaged.
+     * It may be read, but a write would replace it with only the lines that could be read.
+     */
+    static boolean whole(Object stored) {
+        if (stored == null || stored.equals("")) return true;
+        if (!(stored instanceof String lines)) return false;
+        for (String link : lines.split("\n", -1)) if (!Library.allowed(link)) return false;
+        return true;
+    }
+
     boolean contains(String link) { return entries.contains(link); }
 
     void change(Collection<String> links, boolean mark) {
