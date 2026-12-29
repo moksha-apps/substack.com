@@ -289,6 +289,7 @@ final class NoteDraft {
         /** Which edit of the draft this is. A picture asked for in another one doesn't go in by itself. */
         long edits = Picks.edits(prefs, "") + (dirty ? 1 : 0);
         NotePlan plan = NotePlan.read(open.plan());
+        private final Pen pen = new Pen(reader);
         final LinearLayout extras = kit.column(), late = kit.column();
 
         Editor() {
@@ -340,7 +341,7 @@ final class NoteDraft {
 
             page = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("New note").header(head()).setView(body)
                 .setBack(() -> { leave(); return true; })
-                .setOnDismissListener(() -> { if (flush == this) flush = null; if (dirty) run(); app.sweepPictures(false); }).create();
+                .setOnDismissListener(() -> { if (flush == this) flush = null; if (dirty) run(); pen.drop(); app.sweepPictures(false); }).create();
             input.addTextChangedListener(new Drafts.Typed(value -> changed()));
             photo();
             choices();
@@ -351,7 +352,7 @@ final class NoteDraft {
         }
 
         private void changed() {
-            if (!active() || closing) return;
+            if (!active() || closing || !pen.writes()) return;
             revision++;
             edits++;
             dirty = true;

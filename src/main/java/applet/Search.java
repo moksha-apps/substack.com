@@ -23,6 +23,7 @@ final class Search {
     private final Kit kit;
     private final EditText query;
     private final LinearLayout matches, past;
+    private final Pen pen;
     private Panel panel;
 
     static void open(Reader reader, boolean empty) { new Search(reader, empty); }
@@ -30,6 +31,7 @@ final class Search {
     private Search(Reader reader, boolean empty) {
         this.reader = reader;
         kit = reader.kit;
+        pen = new Pen(reader);
         query = new EditText(reader.app);
         query.setSingleLine();
         query.setSaveEnabled(false);
@@ -80,6 +82,7 @@ final class Search {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(Editable s) {
+                if (!pen.writes()) return;
                 clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
                 suggest();
             }
@@ -94,10 +97,12 @@ final class Search {
     }
 
     private void submit(int scope) {
+        if (!pen.acts(query)) return; // Words from an earlier proof never go out.
         String value = query.getText().toString().trim();
         if (value.isEmpty()) { query.setError("Enter a search"); return; }
         if (value.equals(".") || value.equals("..") || value.length() > 180) { query.setError("Try a shorter search"); return; }
         if (reader.page != null) reader.recent.record(value);
+        pen.drop();
         panel.dismiss();
         reader.app.navigate("/search/" + Uri.encode(value) + SCOPES[scope]);
     }

@@ -1000,8 +1000,14 @@ final class Reader {
     /** Ends a move now, so the page that was open is off the screen. */
     void settle() { coming = null; stage.finish(); }
 
+    /** How often the proof behind the screen ended. An editor that was opened before the last time takes nothing more. */
+    private long proofs;
+    long proofs() { return proofs; }
+    void expire() { proofs++; }
+
     /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
     void wipe() {
+        expire();
         hush();
         screen.letGo();
         leave();

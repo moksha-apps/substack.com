@@ -328,10 +328,12 @@ final class Bars {
         View clear = kit.icon("x", "Clear", kit.p.muted, () -> words.setText(""));
         clear.setVisibility(words.length() == 0 ? View.INVISIBLE : View.VISIBLE);
         bar.addView(clear);
+        Pen pen = new Pen(reader);
         words.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable text) {
+                if (!pen.writes() || !words.isAttachedToWindow()) return; // Another field filters now, or none.
                 clear.setVisibility(text.length() == 0 ? View.INVISIBLE : View.VISIBLE);
                 reader.localQuery = text.toString().trim();
                 reader.refreshFilter();

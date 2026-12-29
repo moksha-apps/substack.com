@@ -680,6 +680,7 @@ public final class MainActivity extends ComponentActivity {
      * messages and their Undo belong to the account that was open, so they go at once and nothing moves.
      */
     private void loseProof() {
+        reader.expire(); // First, as closing the editors below makes the keyboard hand over what it has.
         carried = null;
         Snack.clear(this);
         playback.aside();

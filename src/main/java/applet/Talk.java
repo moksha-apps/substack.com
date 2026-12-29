@@ -456,13 +456,15 @@ final class Talk {
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
         int[] revision = {0};
         boolean[] changed = {held != null}, saving = {false};
+        String[] taken = {input.getText().toString()};
+        Pen pen = new Pen(reader);
         Runnable save = () -> {
             if (!changed[0]) return;
             input.removeCallbacks(flush);
             changed[0] = false;
             saving[0] = true;
             status.setText("Saving…");
-            String value = input.getText().toString();
+            String value = taken[0];
             int version = revision[0];
             worker.execute(() -> {
                 SharedPreferences.Editor write = Prefs.spare(drafts, drafts.edit(), key);
@@ -494,6 +496,8 @@ final class Talk {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
             public void afterTextChanged(android.text.Editable value) {
+                if (!pen.writes()) return;
+                taken[0] = value.toString();
                 revision[0]++;
                 changed[0] = true;
                 // Copying waited for the words as they were. New ones need a new tap.
@@ -508,6 +512,7 @@ final class Talk {
             input.removeCallbacks(save);
             if (flush == save) flush = null;
             save.run();
+            pen.drop();
         });
         leave[0] = () -> {
             if (input.getText().toString().isBlank()) { editor.dismiss(); return; }

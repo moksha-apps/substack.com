@@ -651,11 +651,13 @@ final class Place {
         clear.setVisibility(before.isEmpty() ? View.GONE : View.VISIBLE);
         frame.addView(clear);
         head.addView(frame, new LinearLayout.LayoutParams(0, -2, 1));
-        Runnable ask = this::find;
+        Pen pen = new Pen(reader);
+        Runnable ask = () -> { if (pen.acts(field)) find(); };
         field.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(Editable s) {
+                if (!pen.writes()) return;
                 clear.setVisibility(s.length() > 0 ? View.VISIBLE : View.GONE);
                 list.removeCallbacks(ask);
                 list.postDelayed(ask, 450);
@@ -663,6 +665,7 @@ final class Place {
         });
         field.setOnEditorActionListener((v, id, event) -> {
             if (!Kit.entered(id, event)) return false;
+            if (!pen.acts(field)) return true;
             find();
             Keys.close(field);
             return true;

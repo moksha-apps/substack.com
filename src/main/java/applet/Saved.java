@@ -959,6 +959,7 @@ final class Saved {
         changed(field, words -> me[0].draw.run());
         field.setImeOptions(field.getImeOptions() | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         field.setOnEditorActionListener((v, id, event) -> {
+            if (Panel.left(field)) return true;
             if (!unproven() && !field.getText().toString().isBlank()) recent.record(field.getText().toString().trim());
             Keys.close(field);
             return true;

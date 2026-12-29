@@ -720,12 +720,13 @@ final class Story {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void afterTextChanged(Editable text) {
+                if (finder != box) return;
                 phrase = searchable(text.toString()).trim();
                 matchRow = matchOffset = -1;
                 step(0);
             }
         });
-        field.setOnEditorActionListener((v, action, event) -> { step(1); return true; });
+        field.setOnEditorActionListener((v, action, event) -> { if (finder == box) step(1); return true; });
         finder = box;
         reader.top.addView(box, -1, -2);
         reader.header.setVisibility(View.GONE);
