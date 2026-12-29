@@ -499,11 +499,15 @@ final class Story {
         Kit kit = reader.kit;
         box.removeAllViews();
         String here = reader.destination, source = reader.page == null ? "" : reader.page.optString("source");
+        java.util.Set<String> shown = new java.util.HashSet<>(java.util.Arrays.asList(here, source));
         for (int i = 0; latest != null && i < latest.length() && box.getChildCount() < 2; i++) {
             JSONObject post = latest.optJSONObject(i);
             if (post == null || post.optLong("id") <= 0 || post.isNull("title") || post.optString("title").isBlank()) continue;
             String target = "/home/post/p-" + post.optLong("id"), address = post.optString("canonical_url");
-            if (target.equals(here) || !address.isEmpty() && address.equals(source)) continue;
+            // The same post can come twice, also under another number.
+            if (shown.contains(target) || !address.isEmpty() && shown.contains(address)) continue;
+            shown.add(target);
+            shown.add(address);
             box.addView(kit.line((View) null, post.optString("title"), Place.when(Place.day(post.optString("post_date"))),
                 kit.chevron(), kit.p.ink, () -> app.navigate(target)));
         }

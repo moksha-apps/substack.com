@@ -143,8 +143,8 @@ final class Topics {
             Publication pub = about == null ? null : Place.home(about);
             String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), 128);
             if (pub == null || name.isEmpty()) continue;
-            ranked.addView(kit.line(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
-                kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")), kit.p.ink,
+            ranked.addView(kit.offer(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
+                kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")),
                 () -> reader.places.open(pub, name, logo)));
             ranked.addView(kit.hairline());
         }

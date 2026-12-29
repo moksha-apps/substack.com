@@ -113,7 +113,8 @@ final class ArticleDraft {
         byline.addView(reader.cards.face(reader.myFace(), reader.myName(), 26, true));
         TextView name = kit.text(reader.myName(), 14, 700, kit.p.ink);
         name.setPadding(kit.dp(9), 0, 0, 0);
-        byline.addView(name);
+        // A long name gives way, so the button stays on the screen.
+        byline.addView(kit.roomy(name, 1), new LinearLayout.LayoutParams(0, -2, 1));
         byline.addView(kit.icon("plus", "Add a writer", kit.p.accent, () -> there("another writer")));
 
         LinearLayout fields = kit.column();
@@ -198,12 +199,19 @@ final class ArticleDraft {
     private void apply(Style style) {
         if (!active()) return;
         if (!body.isFocused()) body.requestFocus();
-        int start = start(), end = end();
+        int start = start(), end = style == Style.BOLD || style == Style.ITALIC || style == Style.STRIKE ? end() : lastLine();
         replace(start, end, DraftText.format(body.getText().toString(), start, end, style));
     }
 
     private int start() { return Math.max(0, Math.min(body.getSelectionStart(), body.getSelectionEnd())); }
     private int end() { return Math.max(start(), Math.max(body.getSelectionStart(), body.getSelectionEnd())); }
+
+    /** The end of the last line with words. A selection that runs on to an empty line doesn't mean that one. */
+    private int lastLine() {
+        int start = start(), end = end();
+        while (end > start && body.getText().charAt(end - 1) == '\n') end--;
+        return end;
+    }
 
     private void styles() {
         if (!active()) return;
@@ -213,7 +221,7 @@ final class ArticleDraft {
             if (style != Style.LINK) menu.item(icons[style.ordinal()], style.label, () -> apply(style));
         menu.item("list", "Numbers", () -> {
             if (!active()) return;
-            int start = start(), end = end();
+            int start = start(), end = lastLine();
             replace(start, end, DraftText.numbered(body.getText().toString(), start, end));
         });
         show(menu);
@@ -432,8 +440,8 @@ final class ArticleDraft {
             if (!storage.contains(key + "time")) continue;
             Article old = read(storage, key);
             String time = Drafts.when(storage.getLong(key + "time", 0));
-            list.addView(kit.line((View) null, Character.toUpperCase(time.charAt(0)) + time.substring(1), DraftText.count(old.body()),
-                kit.button("Bring back", null, Kit.Look.OUTLINED, true, () -> restore(old)), kit.p.ink,
+            list.addView(kit.offer(null, Character.toUpperCase(time.charAt(0)) + time.substring(1), DraftText.count(old.body()),
+                kit.button("Bring back", null, Kit.Look.OUTLINED, true, () -> restore(old)),
                 () -> show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older version").setView(reader.localPreview(old)))));
         }
         show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older versions").setView(kit.scroll(list)));

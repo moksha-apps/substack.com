@@ -342,6 +342,17 @@ final class Kit {
         return line;
     }
 
+    /** A list line that ends in a button, or has it under its words at a large size. */
+    LinearLayout offer(View start, CharSequence label, CharSequence detail, View button, Runnable action) {
+        LinearLayout line = line(start, label, detail, large() ? null : button, p.ink, action);
+        if (large()) {
+            LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-2, -2);
+            under.topMargin = dp(8);
+            ((LinearLayout) line.getChildAt(start == null ? 0 : 1)).addView(button, under);
+        }
+        return line;
+    }
+
     /** A background whose last pixel row is the hairline. */
     Drawable ruled(int fill) {
         int rule = p.line, thick = Math.max(1, dp(1));

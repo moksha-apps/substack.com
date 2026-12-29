@@ -58,8 +58,11 @@ final class Places {
         return found;
     }
 
+    /** Closes the publications. What the search knows about the reader's own ones stays with the account. */
+    void close() { open.clear(); }
+
     void clear() {
-        open.clear();
+        close();
         subscriptions = new org.json.JSONArray();
     }
 }

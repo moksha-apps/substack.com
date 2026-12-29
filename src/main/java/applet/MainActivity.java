@@ -651,7 +651,7 @@ public final class MainActivity extends ComponentActivity {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
-        } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.clear(); }
+        } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.close(); }
         reader.places.leave(target);
         reader.arrive(direction(target), target, path);
         display(target);

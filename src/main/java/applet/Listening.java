@@ -66,8 +66,8 @@ final class Listening {
         }
         if (!store.waiting().isEmpty()) box.addView(kit.eyebrow("Downloading"));
         for (Downloads.Job job : store.waiting()) {
-            LinearLayout line = kit.line((View) null, title(job.row), amount(job),
-                kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), kit.p.ink, null);
+            LinearLayout line = kit.offer(null, title(job.row), amount(job),
+                kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), null);
             TextView label = find(line, amount(job));
             if (label != null) amounts.put(job, label);
             box.addView(line);
