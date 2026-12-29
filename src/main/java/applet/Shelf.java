@@ -517,7 +517,7 @@ final class Shelf {
     int size() { return book == null ? 0 : book.items.size(); }
 
     boolean asks() { return reader.prefs.getBoolean("ask-" + owner, false); }
-    void asks(boolean on) { reader.prefs.edit().putBoolean("ask-" + owner, on).apply(); }
+    void asks(boolean on) { if (writable()) reader.prefs.edit().putBoolean("ask-" + owner, on).apply(); }
 
     /** Saves to the phone first. Choosing categories comes after, so closing that sheet loses nothing. */
     void save(Library.Item item, boolean choose) {

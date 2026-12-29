@@ -975,7 +975,7 @@ final class Saved {
             fill(page.top, kit.header("Saved settings", () -> page.panel.cancel()));
             LinearLayout box = kit.column();
             box.addView(kit.eyebrow("When you save"));
-            box.addView(kit.toggle(null, "Ask for a category every time", "Otherwise Save is one tap", shelf.asks(), shelf::asks));
+            box.addView(kit.toggle(null, "Ask for a category every time", "Otherwise Save is one tap", shelf.asks(), shelf::writable, shelf::asks));
             box.addView(kit.line((String) null, "Usual category", null, kit.count(name(book().defaultTag)), () -> {
                 if (!shelf.writable()) return;
                 List<String> tags = new ArrayList<>(List.of("No category"));

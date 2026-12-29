@@ -380,9 +380,15 @@ final class Kit {
     }
 
     LinearLayout toggle(String icon, CharSequence label, CharSequence detail, boolean on, Consumer<Boolean> change) {
+        return toggle(icon, label, detail, on, () -> true, change);
+    }
+
+    /** One that may refuse. It says why itself, and the knob stays where it is. */
+    LinearLayout toggle(String icon, CharSequence label, CharSequence detail, boolean on, java.util.function.BooleanSupplier may, Consumer<Boolean> change) {
         Toggle knob = new Toggle(on);
         knob.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout line = line(icon, label, detail, knob, () -> {
+            if (!may.getAsBoolean()) return;
             knob.set(!knob.on);
             change.accept(knob.on);
         });
