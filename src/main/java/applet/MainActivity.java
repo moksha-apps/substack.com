@@ -1586,7 +1586,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void site(String target) {
-        site(target, "/sign-in".equals(target) ? "Sign in here. Home opens by itself afterwards." : "Tap the bar at the bottom to return");
+        site(target, "/sign-in".equals(target) ? "Home opens after you sign in. If it doesn't, tap the bar at the bottom." : "Tap the bar at the bottom to return");
     }
 
     void site(String target, String detail) { site(target, detail, null, null); }
@@ -1603,13 +1603,16 @@ public final class MainActivity extends ComponentActivity {
         relayout(true, () -> visit(wanted, detail, leave, shown));
     }
 
-    /** Where Substack goes once someone has signed in. Nothing else leads there, so it ends the visit. */
-    private static final String SIGNED_IN = "/?from=sign-in";
+    /**
+     * Substack goes to the first address once someone has signed in. The sheet closes as soon as its last address starts
+     * to load, so only the page reader goes there, after the first page has finished and shows a signed-in person.
+     */
+    private static final String LANDING = "/?from=sign-in", SIGNED_IN = "/?from=signed-in";
 
     private void visit(String target, String detail, Leaving leave, Runnable shown) {
         boolean entering = "/sign-in".equals(target);
         long ticket = generation;
-        session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(SIGNED_IN) : target).whenCompleteAsync((ok, failure) -> {
+        session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(LANDING) : target).whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
             if (leave != null) leave.until = SystemClock.elapsedRealtime() + 600_000;

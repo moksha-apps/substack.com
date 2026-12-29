@@ -647,6 +647,29 @@ function subscription(origin: string, reader: unknown) {
   return {};
 }
 
+/** Whether Substack made this page for someone who is signed in. */
+function signedIn(doc: Document) {
+  if (owner(doc)) return true;
+  try {
+    let data = JSON.parse(doc.querySelector('script#preloads-json[type="application/json"]')?.textContent ?? 'null');
+    if (typeof data === 'string') data = JSON.parse(data);
+    return Number.isInteger(data?.user?.id) && data.user.id > 0;
+  } catch { return false; }
+}
+
+/**
+ * The visit ends when a page with the agreed address starts to load, which is too early for the page after a sign-in.
+ * So that page finishes first, and only then goes on to the agreed address. If it never finishes, the person returns.
+ */
+function finishSignIn(doc: Document) {
+  const timer = window.setInterval(() => {
+    if (doc.location.pathname !== '/') { window.clearInterval(timer); return; }
+    if (doc.readyState !== 'complete' || !signedIn(doc)) return;
+    window.clearInterval(timer);
+    doc.location.replace('/?from=signed-in');
+  }, 400);
+}
+
 /** Takes over what the site's data says. Sent is when it was asked for. */
 function learn(root: unknown, sent: number) {
   if (sent < readerSince) return;
@@ -1254,6 +1277,7 @@ startAgent(definePageModule({
   },
   start(page) {
     const doc = page.document;
+    if (doc.location.pathname + doc.location.search === '/?from=sign-in') finishSignIn(doc);
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
     doc.addEventListener('play', silenceHidden, true);
