@@ -57,15 +57,30 @@ final class Listening {
         page[0].show();
     }
 
-    /** The line above the episodes. Without its button it stays as tall, so no row moves under a finger. */
-    private View head;
+    /** What keeps its height in the list now, by what it stands for. */
+    private final Map<String, View> lines = new HashMap<>();
+    /** How tall each line was with the account proved. Without its names it stays as tall, so no row moves under a finger. */
+    private final Map<String, Integer> room = new HashMap<>();
+    private boolean whole;
+
+    private void add(LinearLayout box, String name, View line) { add(box, name, line, line); }
+
+    private void add(LinearLayout box, String name, View line, View part) {
+        part.setMinimumHeight(Math.max(part.getMinimumHeight(), room.getOrDefault(name, 0)));
+        lines.put(name, part);
+        box.addView(line);
+    }
 
     private void fill(LinearLayout box, Map<Downloads.Job, TextView> amounts) {
-        int tall = head == null || reader.proven() ? 0 : head.getHeight();
-        head = null;
+        boolean proven = reader.proven();
+        if (proven) room.clear();
+        else if (whole) lines.forEach((name, line) -> room.put(name, line.getHeight()));
+        whole = proven;
+        lines.clear();
         box.removeAllViews();
-        int waiting = reader.proven() ? app.playback.tape.unclaimed() : 0;
-        if (waiting > 0) box.addView(kit.banner("clock", (waiting == 1 ? "1 episode" : waiting + " episodes")
+        int waiting = proven ? app.playback.tape.unclaimed() : 0;
+        if (room.containsKey("banner")) add(box, "banner", new View(app));
+        if (waiting > 0) add(box, "banner", kit.banner("clock", (waiting == 1 ? "1 episode" : waiting + " episodes")
             + " played here before your account was confirmed. Those places are kept apart from yours.", "Review", this::claim));
         List<JSONObject> kept = store.list();
         List<JSONObject> played = new ArrayList<>();
@@ -80,18 +95,19 @@ final class Listening {
                 kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), null);
             TextView label = find(line, amount(job));
             if (label != null) amounts.put(job, label);
-            box.addView(line);
+            // With large text Cancel stands under the name, so the name keeps its height and not the whole line.
+            add(box, job.id, line, kit.large() ? ((LinearLayout) line.getChildAt(0)).getChildAt(0) : line);
         }
         if (kept.isEmpty()) return;
         LinearLayout top = kit.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(kit.dp(16), kit.dp(10), kit.dp(8), kit.dp(4));
-        top.addView(kit.note((kept.size() == 1 ? "1 episode" : kept.size() + " episodes") + " · " + Formatter.formatFileSize(app, store.bytes())
-            + (app.shelf == null ? " · Checking your account…" : "")),
+        // One line for another, so the summary doesn't grow while the account is checked.
+        top.addView(app.shelf == null ? Kit.clamp(kit.note("Checking your account…"), 1)
+            : kit.note((kept.size() == 1 ? "1 episode" : kept.size() + " episodes") + " · " + Formatter.formatFileSize(app, store.bytes())),
             new LinearLayout.LayoutParams(0, -2, 1));
         if (!played.isEmpty()) top.addView(kit.button("Remove played", null, Kit.Look.PLAIN, true, () -> ask(played)));
-        top.setMinimumHeight(tall);
-        box.addView(head = top);
+        add(box, "files", top);
         for (JSONObject row : kept) {
             EpisodeProgress.Position at = reader.position(row);
             boolean named = reader.named(row);
@@ -100,7 +116,7 @@ final class Listening {
             String cover = named ? row.optString("cover", row.optString("src")) : "";
             View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(44));
             if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(44), kit.dp(44)));
-            box.addView(kit.line(art, title(row), detail, ends(row),
+            add(box, Downloads.id(row), kit.line(art, title(row), detail, ends(row),
                 kit.p.ink, () -> play(row)));
         }
     }
