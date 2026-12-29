@@ -525,7 +525,7 @@ function outdated(fact: Fact, name: string, sent: number) {
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
-const stated = ['audience', 'place', 'seat', 'invited', 'titled', 'named', 'recording', 'paid', 'liked', 'restacked'];
+const stated = ['audience', 'place', 'seat', 'invited', 'clash', 'titled', 'named', 'recording', 'paid', 'liked', 'restacked'];
 
 /** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
@@ -557,50 +557,49 @@ function publicationFact(publication: Json | undefined) {
 }
 
 /** A real number, or nothing. */
-function whole(id: unknown) { return Number.isInteger(id) && Number(id) > 0 ? Number(id) : undefined; }
-
-function openAudio(address: unknown) {
-  return /^https:\/\/api\.substack\.com\/api\/v1\/audio\/upload\/([0-9a-f-]{36})\/src$/.exec(String(address))?.[1];
-}
+function whole(id: unknown) { return Number.isSafeInteger(id) && Number(id) > 0 ? Number(id) : undefined; }
 
 /**
- * The post's own publication, from the same answer. Lists of posts leave it out beside the post and name it only under
- * the post's writers. There, one entry that isn't plainly open decides.
+ * The post's own publication, from the same answer. It can stand beside the post and under each of its writers, and
+ * every one of those records must say the same. Access.java follows the same rule for what it reads itself.
  */
-function ownPublication(post: Json, near: Json | undefined): Json | undefined {
+function ownPublication(post: Json, near: Json | undefined): {place?: Json; clash?: true} {
   const id = whole(post.publication_id);
-  if (!id || near?.id === id) return near;
-  let found: Json | undefined;
+  if (!id) return {};
+  const places: Json[] = near?.id === id ? [near!] : [];
   for (const writer of Array.isArray(post.publishedBylines) ? post.publishedBylines : [])
-    for (const place of Array.isArray(writer?.publicationUsers) ? writer.publicationUsers : []) {
-      if (place?.publication?.id !== id) continue;
-      found = place.publication;
-      if (found!.invite_only !== false) return found;
-    }
-  return found ?? near;
+    for (const place of Array.isArray(writer?.publicationUsers) ? writer.publicationUsers : [])
+      if (place?.publication?.id === id) places.push(place.publication);
+  const clash = places.some(place => place.invite_only !== places[0].invite_only ||
+    ['name', 'subdomain', 'custom_domain'].some(name => name in place && name in places[0] && place[name] !== places[0][name]));
+  return clash ? {clash: true} : {place: places[0]};
 }
 
-/** The recording's own id. The address can take another form, so the id that stands beside it counts too. */
+/** The recording's own id. Its address and every id beside it must name the same one, and none may be a preview. */
 function recordingOf(post: Json) {
-  return openAudio(post.podcast_url) ?? /^[0-9a-f-]{36}$/.exec(String(post.podcast_upload_id))?.[0];
+  const upload = post.podcastUpload;
+  if ([post.is_editor_preview, post.free_unlock_required, post.should_send_free_preview, upload?.is_free_preview].includes(true) ||
+    post.podcast_preview_upload_id || post.podcastPreviewUpload || post.podcastFields?.free_podcast_url) return undefined;
+  if (upload?.post_id && upload.post_id !== post.id) return undefined;
+  const ids = [post.podcast_upload_id, upload?.id].filter(id => id !== undefined && id !== null && id !== '');
+  if (post.podcast_url) ids.push(/^https:\/\/api\.substack\.com\/api\/v1\/audio\/upload\/([0-9a-f-]{36})\/src$/.exec(String(post.podcast_url))?.[1]);
+  return ids.length && ids.every(id => id === ids[0]) && /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(String(ids[0])) ? String(ids[0]) : undefined;
 }
 
 function learnPost(post: Json, near: Json | undefined) {
-  const publication = ownPublication(post, near);
+  // Another publication's name or word never stands in for this one's.
+  const {place: mine, clash} = ownPublication(post, near);
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
   const length = count(post.wordcount);
   const audio = count(post.podcast_duration);
-  // Two missing numbers are not a match. Another publication's name or word never stands in for this one's.
-  const mine = publication && Number.isInteger(post.publication_id) && post.publication_id > 0 &&
-    publication.id === post.publication_id ? publication : undefined;
-  const other = !mine && !!post.publication_id && !!publication?.id;
   remember(facts, 'p-' + post.id, {
-    headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(other ? undefined : publication),
+    headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(mine ?? (post.publication_id ? undefined : near)),
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
     // What this very answer said, word for word. Whether that makes the post open to everyone is decided in Access.java.
-    audience: words(post.audience, 40), place: whole(post.publication_id), seat: whole(publication?.id),
-    invited: typeof publication?.invite_only === 'boolean' ? publication.invite_only : undefined,
+    audience: typeof post.audience === 'string' ? post.audience.slice(0, 40) : undefined,
+    place: whole(post.publication_id), seat: whole(mine?.id), clash,
+    invited: typeof mine?.invite_only === 'boolean' ? mine.invite_only : undefined,
     titled: !!words(post.title, 240) || undefined, named: !!publicationFact(mine).pub || undefined,
     recording: post.type === 'podcast' ? recordingOf(post) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,

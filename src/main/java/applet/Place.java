@@ -22,7 +22,9 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.function.Supplier;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -157,7 +159,7 @@ final class Place {
         Wire.read("https://substack.com/api/v1/publication/public/" + first.optLong("publication_id"), reply -> {
             if (reply.data() == null || reply.data().optJSONObject("pub") == null) return;
             about = reply.data().optJSONObject("pub");
-            for (Part shelf : shelves) for (JSONObject row : shelf.rows) confirm(row, about);
+            for (Part shelf : shelves) for (JSONObject row : shelf.rows) confirm(row);
             draw();
         });
     }
@@ -246,18 +248,14 @@ final class Place {
     private JSONObject row(JSONObject post, LocalDate day) {
         JSONObject row = new JSONObject();
         boolean episode = "podcast".equals(post.optString("type"));
-        String audience = text(post, "audience"), sound = text(post, "podcast_upload_id");
+        String audience = post.opt("audience") instanceof String said ? said : "";
         put(row, "kind", episode ? "episode" : "post");
         put(row, "target", "/home/post/p-" + post.optLong("id"));
         put(row, "headline", text(post, "title"));
         put(row, "deck", text(post, "subtitle"));
         put(row, "text", text(post, "title") + "\n" + text(post, "subtitle"));
-        put(row, "pub", name);
-        put(row, "author", name);
-        put(row, "logo", logo());
         put(row, "src", picture(text(post, "cover_image"), 640));
         put(row, "article", post.optString("canonical_url"));
-        put(row, "home", pub.home);
         put(row, "date", post.optString("post_date"));
         put(row, "when", when(day));
         if (!audience.isEmpty()) put(row, "paid", !audience.equals("everyone") && !audience.equals("only_free"));
@@ -265,49 +263,46 @@ final class Place {
         if (post.optDouble("podcast_duration", 0) > 0) put(row, "seconds", (int) post.optDouble("podcast_duration"));
         put(row, "audience", audience);
         put(row, "place", Access.id(post, "publication_id"));
-        if (episode && sound.matches("[0-9a-f-]{36}")) put(row, "recording", sound);
-        JSONObject itself = itself(post);
-        confirm(row, itself != null ? itself : about);
+        told.put(row, post);
+        confirm(row);
         JSONArray audio = post.optJSONArray("audio_items");
         for (int i = 0; audio != null && i < audio.length(); i++)
             if (!text(audio.optJSONObject(i), "audio_url").isEmpty()) put(row, "aloud", true);
         return row;
     }
 
-    /** Offers a title and a recording once the post's own publication is known to be open. Until then neither is. */
-    private void confirm(JSONObject row, JSONObject itself) {
-        if (row.optBoolean("withheld") || itself == null) return;
-        if (!Access.everyone(row.opt("audience"), row.optLong("place"), itself)) {
-            // A publication that contradicts an earlier answer closes the post again.
-            if (row.optLong("place") == Access.id(itself, "id")) for (String name : new String[]{"openTitle", "openPub", "sound"}) row.remove(name);
-            if (row.optLong("place") == Access.id(itself, "id")) put(row, "withheld", true);
-            if (reader.app.shelf != null) reader.app.shelf.seen(row, "");
-            return;
-        }
-        if (!row.optString("headline").isEmpty()) {
-            put(row, "openTitle", true);
-            if (!name.isEmpty() && name.equals(text(itself, "name"))) put(row, "openPub", true);
-        }
-        if (row.has("recording")) put(row, "sound", row.optString("recording"));
+    /** What Substack said about each post in these lists, so that a later answer about the publication is weighed with it. */
+    private final Map<JSONObject, JSONObject> told = new WeakHashMap<>();
+
+    /**
+     * Offers a title and a recording once the post's own publication is known to be open. Until then neither is. Its
+     * name and its address come from that same record, as a post can belong to another publication than this one.
+     */
+    private void confirm(JSONObject row) {
+        JSONObject post = told.get(row);
+        if (post == null) return;
+        Access.Proof proof = Access.prove(post, about);
+        for (String name : new String[]{"openTitle", "openPub", "sound", "withheld"}) row.remove(name);
+        JSONObject place = proof.place();
+        long id = Access.id(post, "publication_id");
+        boolean here = about == null ? place == null || pub.home.equals(address(place)) : id == Access.id(about, "id");
+        put(row, "pub", place != null ? text(place, "name") : here ? name : "");
+        put(row, "author", row.optString("pub"));
+        put(row, "logo", here ? logo() : place == null ? "" : picture(text(place, "logo_url"), 256));
+        put(row, "home", place != null && !address(place).isEmpty() ? address(place) : here ? pub.home : "");
+        if (proof.word() == Access.Word.OPEN) {
+            if (!row.optString("headline").isEmpty()) {
+                put(row, "openTitle", true);
+                if (!row.optString("pub").isEmpty()) put(row, "openPub", true);
+            }
+            if ("episode".equals(row.optString("kind")) && !row.optBoolean("paid")) put(row, "sound", Access.sound(post).id());
+        } else if (proof.word() != Access.Word.UNKNOWN) put(row, "withheld", true);
         if (reader.app.shelf != null) reader.app.shelf.seen(row, "");
     }
 
-    /** The post's own publication as its writers list it. One entry that isn't plainly open decides. */
-    private static JSONObject itself(JSONObject post) {
-        long id = Access.id(post, "publication_id");
-        JSONArray writers = post.optJSONArray("publishedBylines");
-        JSONObject found = null;
-        for (int i = 0; id > 0 && writers != null && i < writers.length(); i++) {
-            JSONObject writer = writers.optJSONObject(i);
-            JSONArray places = writer == null ? null : writer.optJSONArray("publicationUsers");
-            for (int j = 0; places != null && j < places.length(); j++) {
-                JSONObject place = places.optJSONObject(j), one = place == null ? null : place.optJSONObject("publication");
-                if (one == null || Access.id(one, "id") != id) continue;
-                if (!Boolean.FALSE.equals(one.opt("invite_only"))) return one;
-                found = one;
-            }
-        }
-        return found;
+    private static String address(JSONObject place) {
+        Publication home = home(place);
+        return home == null ? "" : home.home;
     }
 
     private boolean notes(Part shelf, JSONArray items) {

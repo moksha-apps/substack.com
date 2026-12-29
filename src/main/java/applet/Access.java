@@ -1,6 +1,7 @@
 package applet;
 
 import java.util.Iterator;
+import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -14,17 +15,84 @@ final class Access {
     /** Kept with a record that passed. Records from before this test carry other marks, which no longer count. */
     static final String MARK = "openToAll";
 
-    /** Whether everyone may see a post. Unknown means that the answer left something out, which opens nothing. */
-    enum Word { OPEN, CLOSED, UNKNOWN }
+    /**
+     * Whether everyone may see a post. Unknown means that the answer left something out, and conflict that it
+     * contradicts itself. Only open opens anything.
+     */
+    enum Word { OPEN, CLOSED, CONFLICT, UNKNOWN }
+
+    /** What one answer says about a post. The place is its publication's own record, or null when the answer has none it agrees on. */
+    record Proof(Word word, JSONObject place) { }
+
+    /** A recording's own id, or none and why not. */
+    record Sound(String id, String why) { }
+
+    private static final long LARGEST = (1L << 53) - 1;
+    private static final Pattern UPLOAD = Pattern.compile("[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}");
+    private static final String SOURCE = "https://api.substack.com/api/v1/audio/upload/";
 
     private Access() { }
 
-    static boolean everyone(JSONObject post, JSONObject publication) {
-        return post != null && everyone(post.opt("audience"), id(post, "publication_id"), publication);
+    /**
+     * Weighs every record of the post's own publication in one answer: the one beside the post and those its writers
+     * list. They must all say the same.
+     */
+    static Proof prove(JSONObject post, JSONObject near) {
+        long id = id(post, "publication_id");
+        JSONObject place = near != null && id > 0 && id(near, "id") == id ? near : null;
+        boolean clash = false;
+        JSONArray writers = post.optJSONArray("publishedBylines");
+        for (int i = 0; id > 0 && writers != null && i < writers.length(); i++) {
+            JSONObject writer = writers.optJSONObject(i);
+            JSONArray places = writer == null ? null : writer.optJSONArray("publicationUsers");
+            for (int j = 0; places != null && j < places.length(); j++) {
+                JSONObject user = places.optJSONObject(j), one = user == null ? null : user.optJSONObject("publication");
+                if (one == null || id(one, "id") != id) continue;
+                if (place == null) place = one;
+                else clash |= !agree(place, one);
+            }
+        }
+        Object audience = post.opt("audience");
+        if (clash) return new Proof(word(audience, 0, 0, null) == Word.CLOSED ? Word.CLOSED : Word.CONFLICT, null);
+        return new Proof(place == null ? word(audience, 0, 0, null) : word(audience, id, id, place.opt("invite_only")), place);
     }
 
-    static boolean everyone(Object audience, long place, JSONObject publication) {
-        return publication != null && word(audience, place, id(publication, "id"), publication.opt("invite_only")) == Word.OPEN;
+    /** The word that decides must stand in both. A name or an address may be left out, but not differ. */
+    private static boolean agree(JSONObject one, JSONObject other) {
+        if (!java.util.Objects.equals(one.opt("invite_only"), other.opt("invite_only"))) return false;
+        for (String name : new String[]{"name", "subdomain", "custom_domain"})
+            if (one.has(name) && other.has(name) && !one.opt(name).equals(other.opt(name))) return false;
+        return true;
+    }
+
+    /** The recording of an episode. Its address and every id beside it must name the same one, and none may be a preview. */
+    static Sound sound(JSONObject post) {
+        JSONObject upload = post.optJSONObject("podcastUpload"), fields = post.optJSONObject("podcastFields");
+        for (String name : new String[]{"is_editor_preview", "free_unlock_required", "should_send_free_preview"})
+            if (Boolean.TRUE.equals(post.opt(name))) return new Sound("", "Substack offers only a preview of this episode.");
+        if (stands(post, "podcast_preview_upload_id") || stands(post, "podcastPreviewUpload") || stands(fields, "free_podcast_url")
+            || upload != null && Boolean.TRUE.equals(upload.opt("is_free_preview"))) return new Sound("", "Substack offers only a preview of this episode.");
+        String found = "";
+        if (stands(post, "podcast_url")) {
+            String address = String.valueOf(post.opt("podcast_url"));
+            if (!address.startsWith(SOURCE) || !address.endsWith("/src")) return new Sound("", "Substack keeps this recording at an address the applet doesn't know.");
+            found = address.substring(SOURCE.length(), Math.max(SOURCE.length(), address.length() - 4));
+        }
+        for (Object id : new Object[]{post.opt("podcast_upload_id"), upload == null ? null : upload.opt("id")}) {
+            if (id == null || id == JSONObject.NULL || "".equals(id)) continue;
+            if (!found.isEmpty() && !found.equals(id)) return new Sound("", "Substack names two different recordings for this episode.");
+            found = String.valueOf(id);
+        }
+        if (found.isEmpty()) return new Sound("", "Substack gave no recording for this episode.");
+        if (upload != null && stands(upload, "post_id") && id(upload, "post_id") != id(post, "id"))
+            return new Sound("", "Substack's recording belongs to another episode.");
+        return UPLOAD.matcher(found).matches() ? new Sound(found, "") : new Sound("", "Substack named this recording in a way the applet can't read.");
+    }
+
+    static String source(String sound) { return SOURCE + sound + "/src"; }
+
+    private static boolean stands(JSONObject from, String name) {
+        return from != null && !from.isNull(name) && !"".equals(from.opt(name));
     }
 
     /** The rule itself: who the post is for, where it belongs, which publication answered and whether that one is by invitation. */
@@ -53,15 +121,16 @@ final class Access {
         for (String name : new String[]{"everyone", "openTitle", "openPub", "sound", "withheld"}) one.remove(name);
         if (!one.has("audience") && !one.has("place") && !one.has("recording")) return;
         Word word = word(one.opt("audience"), id(one, "place"), id(one, "seat"), one.opt("invited"));
+        if (one.has("clash") && word != Word.CLOSED) word = Word.CONFLICT;
         if (word == Word.OPEN) {
             one.put("everyone", true);
             // The title and the name count only when this same answer gave them.
             if (one.optBoolean("titled")) one.put("openTitle", true);
             if (one.optBoolean("titled") && one.optBoolean("named")) one.put("openPub", true);
-            if (one.has("recording")) one.put("sound", one.optString("recording"));
-        } else if (word == Word.CLOSED) one.put("withheld", true);
+            if (one.has("recording") && !one.optBoolean("paid")) one.put("sound", one.optString("recording"));
+        } else if (word != Word.UNKNOWN) one.put("withheld", true);
         // A recording that isn't open to everyone goes no further than this.
-        for (String name : new String[]{"seat", "invited", "titled", "named", "recording"}) one.remove(name);
+        for (String name : new String[]{"seat", "invited", "clash", "titled", "named", "recording"}) one.remove(name);
     }
 
     static boolean marked(JSONObject kept) { return Boolean.TRUE.equals(kept.opt(MARK)); }
@@ -69,6 +138,7 @@ final class Access {
     /** A real number, or nothing. Two missing ones never match. */
     static long id(JSONObject from, String name) {
         Object id = from.opt(name);
-        return id instanceof Integer || id instanceof Long ? Math.max(0, ((Number) id).longValue()) : 0;
+        long number = id instanceof Integer || id instanceof Long ? ((Number) id).longValue() : 0;
+        return number > 0 && number <= LARGEST ? number : 0;
     }
 }

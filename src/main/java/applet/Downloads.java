@@ -393,7 +393,7 @@ final class Downloads {
                 if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
                 WRITING.add(part.getPath());
             }
-            URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.sound + "/src");
+            URL url = new URL(Access.source(job.sound));
             for (int hop = 0; ; hop++) {
                 if (lapsed(job)) return "";
                 HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
@@ -406,7 +406,7 @@ final class Downloads {
                 if (status >= 301 && status <= 308 && hop < 3) {
                     url = new URL(url, String.valueOf(connection.getHeaderField("Location")));
                     connection.disconnect();
-                    if (!url.getProtocol().equals("https") || !url.getAuthority().matches("(?:api\\.)?substack\\.com|substackcdn\\.com"))
+                    if (!Wire.media(url))
                         return "This episode is kept somewhere the applet doesn't download from";
                     continue;
                 }

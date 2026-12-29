@@ -24,16 +24,61 @@ final class Wire {
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
-    /** What came back. A bare list arrives under "items". Gone means the address answered and has nothing there. */
-    record Reply(JSONObject data, boolean gone) { }
+    /** What came back. A bare list arrives under "items". The code is zero when nothing answered. */
+    record Reply(JSONObject data, int code) {
+        /** Whether the address answered and has nothing there. */
+        boolean gone() { return code == 404 || code == 410; }
+    }
+
+    /** Where a recording is now, or null and why not. */
+    record Source(String url, String why) { }
 
     private Wire() { }
 
     static void read(String url, Consumer<Reply> done) {
         WORKERS.execute(() -> {
-            Reply reply = fetch(url, 2);
+            Reply reply = fetch(url, 2, false);
             MAIN.post(() -> done.accept(reply));
         });
+    }
+
+    /** Reads what decides whether something may play. Only Substack itself may answer, wherever it sends the question. */
+    static void evidence(String url, Consumer<Reply> done) {
+        WORKERS.execute(() -> {
+            Reply reply = fetch(url, 2, true);
+            MAIN.post(() -> done.accept(reply));
+        });
+    }
+
+    /** Follows a recording to where it is kept, on Substack's own hosts only, so that the player never has to. */
+    static void source(String sound, Consumer<Source> done) {
+        WORKERS.execute(() -> {
+            Source found = follow(sound);
+            MAIN.post(() -> done.accept(found));
+        });
+    }
+
+    private static Source follow(String sound) {
+        try {
+            URL url = new URL(Access.source(sound));
+            for (int hop = 0; ; hop++) {
+                HttpsURLConnection connection = connect(url);
+                try {
+                    connection.setRequestProperty("Range", "bytes=0-1");
+                    int code = connection.getResponseCode();
+                    if (code == 200 || code == 206) return new Source(url.toString(), "");
+                    if (code < 301 || code > 308 || hop >= 3) return new Source(null, "Substack didn't send this recording (" + code + ").");
+                    url = new URL(url, String.valueOf(connection.getHeaderField("Location")));
+                    if (!media(url)) return new Source(null, "This recording is kept somewhere the applet doesn't play from.");
+                } finally { connection.disconnect(); }
+            }
+        } catch (IOException | RuntimeException unavailable) { return new Source(null, "The recording didn't answer. Check the connection."); }
+    }
+
+    /** Whether Substack keeps recordings at an address. */
+    static boolean media(URL url) {
+        return "https".equals(url.getProtocol()) && url.getUserInfo() == null && url.getPort() == -1
+            && url.getHost().matches("(?:api\\.)?substack\\.com|substackcdn\\.com");
     }
 
     /** Finds the public address of a person known only by number. Empty when there is none. */
@@ -86,35 +131,41 @@ final class Wire {
             || url.getHost().equals("substackcdn.com") && url.getPath().matches("/video_upload/[\\w/.-]+/transcription\\.json"));
     }
 
-    private static Reply fetch(String address, int hops) {
+    /** Only Substack's own address can send a question on to a publication's, or take one back. */
+    private static boolean related(URL from, URL to) {
+        return from.getHost().equals(to.getHost()) || from.getHost().endsWith(".substack.com") || to.getHost().endsWith(".substack.com")
+            || to.getHost().equals("www." + from.getHost()) || from.getHost().equals("www." + to.getHost());
+    }
+
+    private static Reply fetch(String address, int hops, boolean own) {
         HttpsURLConnection connection = null;
         try {
             URL url = new URL(address);
-            if (!allowed(url)) return new Reply(null, false);
+            if (!allowed(url) || own && !url.getHost().equals("substack.com")) return new Reply(null, 0);
             connection = connect(url);
             connection.setRequestProperty("Accept", "application/json");
             int code = connection.getResponseCode();
-            // A publication that moved to its own address answers with the same path there.
+            // A publication that moved between its own address and Substack's answers with the same path there.
             if (code >= 301 && code <= 308 && hops > 0) {
                 String next = connection.getHeaderField("Location");
-                if (next == null) return new Reply(null, true);
-                URL moved = new URL(url, next);
-                if (!moved.getPath().equals(url.getPath())) return new Reply(null, true);
-                return fetch(moved.toString(), hops - 1);
+                URL moved = next == null ? null : new URL(url, next);
+                if (moved == null || !moved.getPath().equals(url.getPath())) return new Reply(null, own ? code : 404);
+                if (!related(url, moved)) return new Reply(null, code);
+                return fetch(moved.toString(), hops - 1, own);
             }
-            if (code != 200) return new Reply(null, code == 404 || code == 410 || code >= 301 && code <= 308);
+            if (code != 200) return new Reply(null, !own && code >= 301 && code <= 308 ? 404 : code);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             try (InputStream stream = connection.getInputStream()) {
                 byte[] buffer = new byte[16384];
                 for (int n; (n = stream.read(buffer)) != -1;) {
-                    if (bytes.size() + n > MOST) return new Reply(null, false);
+                    if (bytes.size() + n > MOST) return new Reply(null, code);
                     bytes.write(buffer, 0, n);
                 }
             }
             String words = new String(bytes.toByteArray(), StandardCharsets.UTF_8);
-            return new Reply(words.startsWith("[") ? new JSONObject().put("items", new JSONArray(words)) : new JSONObject(words), false);
+            return new Reply(words.startsWith("[") ? new JSONObject().put("items", new JSONArray(words)) : new JSONObject(words), code);
         } catch (IOException | org.json.JSONException | RuntimeException unavailable) {
-            return new Reply(null, false);
+            return new Reply(null, 0);
         } finally {
             if (connection != null) connection.disconnect();
         }
