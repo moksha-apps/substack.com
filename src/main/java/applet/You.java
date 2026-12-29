@@ -120,12 +120,40 @@ final class You {
 
     // Profiles
 
+    /** The person's own profile as it was when they went to change it on Substack. */
+    private JSONObject before;
+    private String editor;
+    private long left;
+
+    private void edit(JSONObject about) {
+        before = about;
+        editor = app.owner();
+        left = android.os.SystemClock.elapsedRealtime();
+        app.verifiedVisit(null, "Choose Edit profile");
+    }
+
+    /** Says that a change is saved only once Substack shows it. A part it leaves out says nothing. */
+    private void compare(JSONObject about) {
+        if (before == null || editor == null || !editor.equals(app.owner()) || android.os.SystemClock.elapsedRealtime() - left > 1_800_000) { before = null; return; }
+        boolean changed = false;
+        for (String part : new String[]{"name", "bio", "face"}) {
+            String old = before.optString(part), now = about.optString(part);
+            changed |= !old.isEmpty() && !now.isEmpty() && !old.equals(now);
+        }
+        if (!changed) return;
+        before = null;
+        reader.app.main.execute(() -> { if (reader.page != null && reader.own()) reader.notice("Profile saved"); });
+    }
+
     /** The top of a profile page, above its rows. */
     View profile(JSONObject page) {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
         JSONObject about = page.optJSONObject("about");
-        if (about != null && !about.optString("name").isEmpty()) box.addView(card(about));
+        if (about != null && !about.optString("name").isEmpty()) {
+            if (reader.own()) compare(about);
+            box.addView(card(about));
+        }
         if (about == null || !about.optBoolean("blocked")) box.addView(reader.bars.shelves(reader.destination));
         return box;
     }
@@ -176,7 +204,7 @@ final class You {
         actions.setPadding(0, kit.dp(14), 0, 0);
         if (reader.own()) {
             actions.addView(kit.button("Edit profile", null, Kit.Look.OUTLINED, true,
-                () -> app.verifiedVisit(null, "Choose Edit profile")), wide(0));
+                () -> edit(about)), wide(0));
             actions.addView(kit.button("Write", "edit", Kit.Look.FILLED, true, () -> app.writeNote()), wide(10));
         } else {
             actions.addView(reader.cards.followButton("/" + handle, name, about.has("follows") ? (Boolean) about.optBoolean("follows") : null), wide(0));
