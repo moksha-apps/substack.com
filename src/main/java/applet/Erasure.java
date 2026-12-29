@@ -39,15 +39,18 @@ final class Erasure {
     /** Whether this account has to be asked: it has a request from an earlier run, or nobody can tell if it has one. */
     static synchronized boolean pending(SharedPreferences prefs, String owner) { return former(prefs).contains(owner) || doubtful(prefs, owner); }
 
-    /** Whether a record that can't be read, here or put aside, may name this account. It counts until the account answers. */
+    /** Whether a record that can't be read, here or put aside, may name this account. It counts until the account answers for that record. */
     static synchronized boolean doubtful(SharedPreferences prefs, String owner) {
         if (closed(owner)) return false;
         var all = prefs.getAll();
-        if (Boolean.TRUE.equals(all.get(CHECKED + owner))) return false;
         for (String name : new String[]{FORMER, RECORD, BEGUN}) if (all.get(name) != null && !(all.get(name) instanceof Set)) return true;
-        for (String name : all.keySet()) if (name.startsWith("aside-" + FORMER) || name.startsWith("aside-" + RECORD)) return true;
+        Set<?> answered = all.get(CHECKED + owner) instanceof Set<?> names ? names : Set.of();
+        for (String name : all.keySet()) if (aside(name) && !answered.contains(name)) return true;
         return false;
     }
+
+    /** Whether this is a request record that couldn't be read and was put aside. */
+    private static boolean aside(String name) { return name.startsWith("aside-" + FORMER) || name.startsWith("aside-" + RECORD); }
 
     /**
      * Whether an earlier removal already began. One without a mark is judged by the list, which goes first. The list
@@ -65,19 +68,29 @@ final class Erasure {
     static synchronized boolean keep(SharedPreferences prefs, String owner) { return !closed(owner) && without(prefs, owner).commit(); }
 
     /** Opens the records for a change. One that can't be read is put aside under another name first, never dropped. */
-    private static SharedPreferences.Editor edit(SharedPreferences prefs) {
+    private static SharedPreferences.Editor edit(SharedPreferences prefs) { return edit(prefs, new HashSet<>()); }
+
+    /** The same, and it adds the names the unreadable ones got. */
+    private static SharedPreferences.Editor edit(SharedPreferences prefs, Set<String> moved) {
         SharedPreferences.Editor edit = prefs.edit();
         var all = prefs.getAll();
         for (String name : new String[]{FORMER, RECORD, BEGUN}) {
             Object raw = all.get(name);
-            if (raw != null && !(raw instanceof Set)) edit.remove(name).putString("aside-" + name + "-" + System.currentTimeMillis(), String.valueOf(raw));
+            if (raw == null || raw instanceof Set) continue;
+            String aside = "aside-" + name + "-" + System.currentTimeMillis();
+            edit.remove(name).putString(aside, String.valueOf(raw));
+            moved.add(aside);
         }
         return edit;
     }
 
-    /** Takes one account out of every record, in every form. */
+    /** Takes one account out of every record, in every form. It has answered for the unreadable ones that are here now, not for later ones. */
     private static SharedPreferences.Editor without(SharedPreferences prefs, String owner) {
-        SharedPreferences.Editor edit = edit(prefs).putBoolean(CHECKED + owner, true);
+        Set<String> answered = new HashSet<>();
+        SharedPreferences.Editor edit = edit(prefs, answered);
+        for (String name : prefs.getAll().keySet()) if (aside(name)) answered.add(name);
+        answered.removeIf(name -> !aside(name));
+        if (answered.isEmpty()) edit.remove(CHECKED + owner); else edit.putStringSet(CHECKED + owner, answered);
         for (String name : new String[]{FORMER, RECORD, BEGUN}) {
             Set<String> left = new HashSet<>(prefs.getStringSet(name, Set.of()));
             left.removeIf(entry -> owner(entry).equals(owner));

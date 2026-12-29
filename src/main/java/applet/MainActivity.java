@@ -1435,7 +1435,8 @@ public final class MainActivity extends ComponentActivity {
             askedAgain.add(owner);
             if (remove) { erase(owner, true); return; }
             CompletableFuture.supplyAsync(() -> Erasure.keep(prefs(), owner), worker).whenCompleteAsync((kept, failure) -> {
-                if (current(ticket) && (failure != null || !kept)) reader.notice("The phone couldn't write that down. Nothing was removed, and you'll be asked again.");
+                if (failure == null && kept) askedAgain.remove(owner);
+                else if (current(ticket)) reader.notice("The phone couldn't write that down. Nothing was removed, and you'll be asked again.");
             }, main);
         }, main);
     }
