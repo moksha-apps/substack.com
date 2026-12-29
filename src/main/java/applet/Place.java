@@ -646,7 +646,7 @@ final class Place {
             }
         });
         field.setOnEditorActionListener((v, id, event) -> {
-            if (id != EditorInfo.IME_ACTION_SEARCH) return false;
+            if (!Kit.entered(id, event)) return false;
             find();
             reader.app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
             return true;

@@ -239,6 +239,12 @@ final class Kit {
         view.setAlpha(on ? 1 : .45f);
     }
 
+    /** The search key on the screen, or Enter on a real keyboard, which arrives without a name. */
+    static boolean entered(int action, android.view.KeyEvent event) {
+        return action == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH || action == android.view.inputmethod.EditorInfo.IME_NULL
+            && event != null && event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0;
+    }
+
     static void role(View view, Class<?> type) {
         view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {

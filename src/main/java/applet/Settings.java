@@ -145,7 +145,7 @@ final class Settings {
     private void publication() {
         LinearLayout box = kit.column();
         if (!reader.myPath().isEmpty()) box.addView(kit.line("news", "Posts", null, kit.chevron(), () -> leave(() -> app.navigate(reader.myPath() + "/posts"))));
-        if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "On this phone", kit.count(Drafts.count(app, app.owner())), () -> leave(() -> app.showDrafts(1))));
+        if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "On this phone", kit.count(Drafts.count(app, app.owner())), () -> app.showDrafts(1)));
         box.addView(kit.line("globe", "Subscribers, money and design", "On Substack's page", kit.chevron(), there("Choose your publication")));
         page("Your publication", box);
     }

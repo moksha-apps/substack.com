@@ -39,7 +39,7 @@ final class Search {
         kit.plain(query);
         query.setPadding(0, kit.dp(10), 0, kit.dp(10));
         query.setOnEditorActionListener((v, id, event) -> {
-            if (id != EditorInfo.IME_ACTION_SEARCH) return false;
+            if (!Kit.entered(id, event)) return false;
             submit(0);
             return true;
         });
