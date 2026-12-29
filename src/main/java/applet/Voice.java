@@ -1,12 +1,7 @@
 package applet;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
-import android.content.Intent;
-import android.content.IntentFilter;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
@@ -20,8 +15,11 @@ import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Reads the visible words of an article with the phone's own voice. Nothing leaves the phone's speech service. */
-final class Voice {
+/**
+ * Reads the visible words of an article with the phone's own voice. Nothing leaves the phone's speech service. One press
+ * has one time limit for everything up to the first word: the voice getting ready, and the question about an online one.
+ */
+final class Voice implements Sound.Holder, Sound.Output {
     private final Reader reader;
     private final List<String> parts = new ArrayList<>();
     final LinearLayout bar;
@@ -31,25 +29,23 @@ final class Voice {
     private TextToSpeech speech;
     private int at;
     private boolean speaking, closed;
-    private final AudioManager sound;
-    private final AudioFocusRequest focus;
-    private boolean holding;
-    /** The headphones came out, or another app took the sound. Only Play goes on. */
-    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
-        @Override public void onReceive(Context from, Intent intent) { if (speaking) pause(); }
-    };
+    private final Sound sound;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable late = this::late;
+    /** The press it reads for. A pause, another app's sound or the time ends it, and only Play makes a new one. */
+    private volatile Start start;
+    private int presses;
+    /** Goes up with everything the engine is told to say, so what it reports about earlier words is known as that. */
+    private volatile int said;
+    /** The engine was given words and has not confirmed since that it is silent. */
+    private volatile boolean spoke;
+    private Panel question;
     /** This reading may speak: the voice stays on the phone, or the person agreed to an online one. */
     private boolean allowed;
 
     Voice(Reader reader) {
         this.reader = reader;
-        sound = reader.app.getSystemService(AudioManager.class);
-        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setWillPauseWhenDucked(true)
-            .setOnAudioFocusChangeListener(change -> { if (change != AudioManager.AUDIOFOCUS_GAIN && speaking) pause(); }).build();
-        var noisy = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
-        if (android.os.Build.VERSION.SDK_INT >= 33) reader.app.registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
-        else reader.app.registerReceiver(unplugged, noisy);
+        sound = Sound.of(reader.app);
         Kit kit = reader.kit;
         JSONArray rows = reader.rows();
         for (int i = 0; rows != null && i < rows.length(); i++) {
@@ -69,17 +65,24 @@ final class Voice {
         detail = kit.text("Starting the phone's voice…", 12.5f, 400, kit.p.nightMuted);
         words.addView(detail);
         bar.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        back = kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); say(); });
+        back = kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); if (speaking) speak(); else face(); });
         back.setVisibility(View.INVISIBLE);
         bar.addView(back);
-        toggle = kit.icon("pause", "Pause", kit.p.onNight, () -> { if (speaking) pause(); else say(); });
+        toggle = Press.on(kit.icon("pause", "Pause", kit.p.onNight, () -> { }), () -> speaking, () -> String.valueOf(presses), pause -> {
+            if (pause) pause(); else if (press()) speak();
+        });
         toggle.setVisibility(View.INVISIBLE);
         bar.addView(toggle);
         bar.addView(kit.icon("x", "Stop reading", kit.p.nightMuted, reader::stopVoice));
         reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new LinearLayout.LayoutParams(-1, -2));
         Motion.fadeIn(bar);
-        speech = new TextToSpeech(reader.app, status -> bar.post(() -> {
-            if (closed) return;
+    }
+
+    /** Everything from the press on counts against the same time, and Stop works from the first moment. */
+    void begin() {
+        if (!press()) { reader.stopVoice(); return; }
+        speech = new TextToSpeech(reader.app, status -> handler.post(() -> {
+            if (closed || !start.live()) return;
             if (status != TextToSpeech.SUCCESS || speech.setLanguage(Locale.getDefault()) < 0) {
                 reader.stopVoice();
                 reader.notice("This phone has no voice ready. Add one in Android's text-to-speech settings.");
@@ -88,18 +91,19 @@ final class Voice {
             if (stays()) allow(); else ask();
         }));
         speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            @Override public void onStart(String id) { }
+            /** The first word was really spoken. When it comes too late, the time that ran out silences it. */
+            @Override public void onStart(String id) { if (id.equals(String.valueOf(said)) && start.sounded()) handler.post(Voice.this::face); }
             @Override public void onError(String id) {
                 reader.app.runOnUiThread(() -> {
-                    if (closed || !speaking) return;
+                    if (closed || !speaking || !id.equals(String.valueOf(said))) return;
                     pause();
                     reader.notice("The phone's voice stopped");
                 });
             }
             @Override public void onDone(String id) {
                 reader.app.runOnUiThread(() -> {
-                    if (closed || !speaking || !id.equals(String.valueOf(at))) return;
-                    if (++at < parts.size()) say(); else reader.stopVoice();
+                    if (closed || !speaking || !id.equals(String.valueOf(said))) return;
+                    if (++at < parts.size()) speak(); else reader.stopVoice();
                 });
             }
         });
@@ -127,10 +131,10 @@ final class Voice {
 
     private void ask() {
         detail.setText("Waiting for your answer");
-        reader.readerDialog().setTitle("Use an online voice?")
+        question = reader.readerDialog().setTitle("Use an online voice?")
             .setMessage("This phone has no voice that is known to work offline. The words of this post would go to the company that makes the voice. You can add an offline voice in Android's text-to-speech settings.")
             .setNegativeButton("Cancel", (d, i) -> { if (!closed) reader.stopVoice(); })
-            .setPositiveButton("Read online", (d, i) -> { if (!closed) allow(); })
+            .setPositiveButton("Read online", (d, i) -> { if (!closed && start.live()) allow(); })
             .setOnCancelListener(() -> { if (!closed) reader.stopVoice(); }).show();
     }
 
@@ -138,32 +142,75 @@ final class Voice {
         allowed = true;
         back.setVisibility(View.VISIBLE);
         toggle.setVisibility(View.VISIBLE);
-        say();
+        speak();
     }
 
-    private void say() {
+    /** One Listen or Play. It takes the phone's sound at once and has the usual time for the first word. */
+    private boolean press() {
+        String owner = reader.app.owner();
+        start = new Start(owner == null ? "" : owner, reader.app.slot, "", "voice", ++presses);
+        String taken = sound.take(start, this);
+        if (!taken.isEmpty()) { reader.notice(taken); return false; }
+        handler.removeCallbacks(late);
+        handler.postDelayed(late, start.left());
+        return true;
+    }
+
+    private void speak() {
         if (!allowed || closed) return;
         if (at >= parts.size()) { reader.stopVoice(); return; }
-        if (!holding) holding = sound.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        if (!holding) { pause(); reader.notice("Another app is using the sound"); return; }
-        speaking = true;
+        speaking = sound.raise(start, this, () -> !closed && allowed);
+        if (!speaking && start.live()) { pause(); reader.notice("The phone's voice stopped"); return; }
         face();
-        speech.speak(parts.get(at), TextToSpeech.QUEUE_FLUSH, null, String.valueOf(at));
+    }
+
+    /** The words go to the engine, which starts at once. */
+    @Override public boolean open() {
+        String id = String.valueOf(++said);
+        spoke = true;
+        return speech.speak(parts.get(at), TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS;
+    }
+
+    @Override public boolean mute() {
+        if (!spoke) return true;
+        if (speech.stop() != TextToSpeech.SUCCESS) return false;
+        spoke = false;
+        return true;
+    }
+
+    /** The time is up. What wasn't answered or didn't begin by now needs a new press. */
+    private void late() {
+        if (closed || start.heard()) return;
+        if (start.left() > 0) { handler.postDelayed(late, start.left()); return; }
+        give("The phone's voice took too long. Press Listen again.");
+    }
+
+    private void give(String words) {
+        reader.stopVoice();
+        reader.notice(words);
+    }
+
+    @Override public void lost(Start lost, boolean noisy) {
+        if (closed || lost != start) return;
+        if (lost.heard()) pause(); else give(noisy ? "The reading didn't start, because the headphones came out" : "The reading didn't start, because another app used the sound");
+    }
+
+    @Override public void stop() { if (!closed) reader.stopVoice(); }
+
+    /** The window goes away. What wasn't heard yet doesn't start behind it, and there would be no Stop for what is. */
+    void leaving(boolean gone) {
+        if (closed) return;
+        if (start.pending()) reader.stopVoice(); else if (gone && speaking) pause();
     }
 
     void pause() {
         speaking = false;
-        if (speech != null) speech.stop();
-        letGo();
+        handler.removeCallbacks(late);
+        sound.leave(this, Start.Result.PAUSED);
         face();
     }
 
     boolean speaking() { return speaking; }
-
-    private void letGo() {
-        if (holding) sound.abandonAudioFocusRequest(focus);
-        holding = false;
-    }
 
     private void face() {
         Kit kit = reader.kit;
@@ -179,10 +226,11 @@ final class Voice {
     void close() {
         closed = true;
         speaking = false;
-        speech.stop();
-        speech.shutdown();
-        letGo();
-        reader.app.unregisterReceiver(unplugged);
+        handler.removeCallbacks(late);
+        sound.leave(this, Start.Result.CANCELLED);
+        if (question != null) question.dismiss();
+        // This also tells the engine to stop. If it hasn't confirmed that, the sound stays owned, and Stop with it.
+        if (speech != null) speech.shutdown();
         reader.screen.removeView(bar);
     }
 }

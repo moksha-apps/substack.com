@@ -2070,6 +2070,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onPause() {
         playback.leaving(); // Whatever is in front now, an episode that only gets ready doesn't start behind it.
+        reader.leaving(false);
         rememberEditor();
         if (draft != null) draft.flush();
         if (articleDraft != null) articleDraft.flush();
@@ -2089,6 +2090,7 @@ public final class MainActivity extends ComponentActivity {
     /** Home and the recent apps come here before the window goes. */
     @Override protected void onUserLeaveHint() {
         playback.leaving();
+        reader.leaving(false);
         super.onUserLeaveHint();
     }
 
@@ -2101,6 +2103,7 @@ public final class MainActivity extends ComponentActivity {
         }
         playback.hide();
         reader.hush();
+        reader.leaving(true);
         loseProof();
         super.onStop();
     }
