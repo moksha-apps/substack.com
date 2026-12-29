@@ -23,12 +23,16 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
+import android.view.KeyEvent;
 import applet.android.R;
 import org.json.JSONObject;
 
 /**
  * Keeps the phone's {@link Tape} playing after the window closes and shows its controls in the notification
  * and on the lock screen. It decides nothing itself: every tap goes to the tape, and the tape says when it is over.
+ *
+ * Pause and Stop always work from there. Nothing there starts a sound: a command from outside doesn't say who sent it,
+ * or when, or for which episode. Play and the next episode need a press in the applet.
  */
 public final class PlaybackService extends Service {
     private static final String CHANNEL = "playback";
@@ -75,9 +79,9 @@ public final class PlaybackService extends Service {
     @Override public int onStartCommand(Intent intent, int flags, int id) {
         start = id;
         if (intent != null && intent.getAction() != null) {
-            // A button of an earlier episode does nothing to this one, and wakes nothing that is over.
+            // A button of an earlier episode does nothing to this one, except for silence, and wakes nothing that is over.
             if (closing) stopSelf(id);
-            else if (address(intent.getAction()).equals(intent.getData())) act(intent.getAction());
+            else if (calm(intent.getAction()) || address(intent.getAction()).equals(intent.getData())) act(intent.getAction());
             return START_NOT_STICKY;
         }
         if (session == null) {
@@ -105,13 +109,15 @@ public final class PlaybackService extends Service {
         } catch (IllegalStateException | SecurityException refused) { return false; }
     }
 
+    private static boolean calm(String operation) { return operation.equals("pause") || operation.equals("stop"); }
+
     private void act(String operation) {
         if (closing || !tape.on()) return;
         switch (operation) {
-            case "next" -> { if (tape.hasNext()) tape.skip(); }
             case "stop" -> tape.end();
             case "dismiss" -> { if (!tape.wanted()) tape.end(); }
-            default -> tape.command(operation);
+            case "pause", "rewind", "forward" -> tape.command(operation);
+            default -> { /* Nothing starts from here. */ }
         }
     }
 
@@ -122,15 +128,21 @@ public final class PlaybackService extends Service {
 
         /** A command that was on its way when another episode took over was meant for the one before. Pause and stop always count. */
         private void act(String operation) {
-            boolean calm = operation.equals("pause") || operation.equals("stop");
-            if (calm || turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
+            if (calm(operation) || turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
         }
 
-        @Override public void onPlay() { act("resume"); }
+        /** One key for both on many headsets. Here it only pauses, also while the episode still gets ready. */
+        @Override public boolean onMediaButtonEvent(Intent press) {
+            @SuppressWarnings("deprecation") KeyEvent key = press.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
+            if (key == null || key.getKeyCode() != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && key.getKeyCode() != KeyEvent.KEYCODE_HEADSETHOOK)
+                return super.onMediaButtonEvent(press);
+            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0 && tape.wanted()) act("pause");
+            return true;
+        }
+
         @Override public void onPause() { act("pause"); }
         @Override public void onRewind() { act("rewind"); }
         @Override public void onFastForward() { act("forward"); }
-        @Override public void onSkipToNext() { act("next"); }
         @Override public void onStop() { act("stop"); }
         @Override public void onSeekTo(long at) { if (!closing && turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) tape.seek(tape.key(), (int) (at / 1000)); }
         @Override public void onCustomAction(String action, Bundle extras) { act(action); }
@@ -156,7 +168,7 @@ public final class PlaybackService extends Service {
         boolean veiled = state.optBoolean("veiled"), moves = playing() && !state.optBoolean("loading") && !veiled;
         long now = SystemClock.elapsedRealtime();
         String next = tape.key() + tape.turn() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
-            + state.optBoolean("seekable") + veiled + state.optInt("duration") + rate + tape.hasNext();
+            + state.optBoolean("seekable") + veiled + state.optInt("duration") + rate;
         boolean changed = !next.equals(drawn);
         double expected = shownAt + (moves ? (now - shownTime) / 1000d * rate : 0);
         if (!changed && Math.abs(at - expected) < 2) return;
@@ -179,15 +191,17 @@ public final class PlaybackService extends Service {
 
     private PlaybackState playback(JSONObject state, int at, double rate) {
         boolean loading = state.optBoolean("loading"), seekable = state.optBoolean("seekable");
-        long can = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_STOP;
+        long can = PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_STOP;
         if (seekable) can |= PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD;
-        if (tape.hasNext()) can |= PlaybackState.ACTION_SKIP_TO_NEXT;
         PlaybackState.Builder now = new PlaybackState.Builder().setActions(can)
             .setState(loading ? PlaybackState.STATE_BUFFERING : playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
                 state.optBoolean("veiled") ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : at * 1000L, playing() && !loading ? (float) rate : 0);
         // From Android 13 on, the buttons come from here and not from the notification.
-        if (Build.VERSION.SDK_INT >= 33 && seekable) now.addCustomAction("rewind", "Back 15 seconds", R.drawable.play_back)
-            .addCustomAction("forward", "Forward 15 seconds", R.drawable.play_forward);
+        if (Build.VERSION.SDK_INT >= 33) {
+            now.addCustomAction("stop", "Stop", R.drawable.play_stop);
+            if (seekable) now.addCustomAction("rewind", "Back 15 seconds", R.drawable.play_back)
+                .addCustomAction("forward", "Forward 15 seconds", R.drawable.play_forward);
+        }
         return now.build();
     }
 
@@ -206,12 +220,14 @@ public final class PlaybackService extends Service {
         Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
         if (Build.VERSION.SDK_INT >= 31) made.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if (tape.on()) {
-            boolean playing = playing(), seekable = state().optBoolean("seekable");
+            boolean wanted = tape.wanted(), seekable = state().optBoolean("seekable");
             if (seekable) made.addAction(button(R.drawable.play_back, "Back 15 seconds", "rewind", 1));
-            made.addAction(button(playing ? R.drawable.play_pause : R.drawable.play_start, playing ? "Pause" : "Play", playing ? "pause" : "resume", playing ? 2 : 3));
+            if (wanted) made.addAction(button(R.drawable.play_pause, "Pause", "pause", 2));
             if (seekable) made.addAction(button(R.drawable.play_forward, "Forward 15 seconds", "forward", 4));
-            if (tape.hasNext()) made.addAction(button(R.drawable.play_next, "Next episode", "next", 5));
-            if (seekable) style.setShowActionsInCompactView(0, 1, 2); else style.setShowActionsInCompactView(0);
+            made.addAction(button(R.drawable.play_stop, "Stop", "stop", 3));
+            // Pause and Stop come first where there is little room.
+            int first = seekable ? 1 : 0, stop = first + (wanted ? 1 : 0) + (seekable ? 1 : 0);
+            if (wanted) style.setShowActionsInCompactView(first, stop); else style.setShowActionsInCompactView(stop);
         }
         return made.setStyle(style);
     }

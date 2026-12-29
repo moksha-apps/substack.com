@@ -2,9 +2,9 @@ package applet;
 
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
-import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 
 /**
  * The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to, and once
@@ -24,8 +24,11 @@ final class LocalAudio {
     /** Where the sound was told to go on, to notice when it really moves. A negative one means that a jump is under way. */
     private int base;
 
-    /** The source is a file of exactly this many bytes, or the stream. A stream that can't be used stays with the caller. */
-    LocalAudio(File file, long bytes, Stream stream, int from, double speed, Runnable changed) throws IOException {
+    /** The phone's player is gone. It is given back once, also when it fails in the middle of something. */
+    private boolean gone;
+
+    /** The source is an open file of exactly this many bytes, or the stream. A stream that can't be used stays with the caller. */
+    LocalAudio(FileInputStream file, long bytes, Stream stream, int from, double speed, Runnable changed) throws IOException {
         this.from = from;
         this.stream = stream;
         rate = (float) speed;
@@ -53,8 +56,8 @@ final class LocalAudio {
         });
         try {
             if (stream != null) media.setDataSource(stream);
-            else try (FileInputStream in = new FileInputStream(file)) {
-                // The very file that is open now, and not whatever has its name later.
+            else try (FileInputStream in = file) {
+                // The very file that was looked at, and not whatever has its name later.
                 if (in.getChannel().size() != bytes) throw new IOException("another file");
                 media.setDataSource(in.getFD(), 0, bytes);
             }
@@ -75,50 +78,89 @@ final class LocalAudio {
     String streams() { return stream == null ? "" : stream.sound; }
     boolean waiting() { return waiting; }
     /** Whether it really plays, heard or not: the place in the recording moves. */
-    boolean sounding() { return running && !waiting && base >= 0 && media.getCurrentPosition() > base + 100; }
-    int elapsed() { return ready ? media.getCurrentPosition() / 1000 : from; }
-    int duration() { return ready ? Math.max(0, media.getDuration()) / 1000 : 0; }
+    boolean sounding() { return running && !waiting && base >= 0 && place() > base + 100; }
+    int elapsed() { return ready ? place() / 1000 : from; }
+    int duration() {
+        int[] whole = {0};
+        if (ready) tell(() -> whole[0] = media.getDuration());
+        return Math.max(0, whole[0]) / 1000;
+    }
+
+    private int place() {
+        int[] at = {from * 1000};
+        tell(() -> at[0] = media.getCurrentPosition());
+        return at[0];
+    }
+
+    /** Asks something of the phone's player. When it throws, its state is unknown, so it is let go at once and stays silent. */
+    private synchronized void tell(Runnable what) {
+        if (gone) return;
+        try { what.run(); }
+        catch (RuntimeException broken) {
+            failed = true;
+            close();
+        }
+    }
 
     /** Plays without a sound. */
     void start() {
         ended = false;
         running = started = true;
-        if (base >= 0) base = media.getCurrentPosition();
-        media.setVolume(0, 0);
-        // Setting a speed also starts it.
-        media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate));
-        media.start();
+        tell(() -> {
+            if (base >= 0) base = media.getCurrentPosition();
+            media.setVolume(0, 0);
+            // Setting a speed also starts it.
+            media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate));
+            media.start();
+        });
     }
 
-    /** From here on it is heard. */
-    void lift() { if (running) media.setVolume(1, 1); }
+    /**
+     * From here on it is heard, if the last look says so. Nothing else happens between the two. A sound that another app
+     * takes away on its own thread ends the press first and is muted second, so one of the two always sees it.
+     */
+    synchronized boolean lift(BooleanSupplier last) {
+        if (!running || gone || !last.getAsBoolean()) return false;
+        tell(() -> media.setVolume(1, 1));
+        return !failed;
+    }
+
+    /** Silent at once, from any thread. What else belongs to a pause follows. */
+    void mute() { tell(() -> { if (started) media.setVolume(0, 0); }); }
 
     /** Silent from here on. Nothing but a new start and what follows it brings the sound back. */
     void pause() {
         running = false;
         if (!started) return;
-        media.setVolume(0, 0);
-        media.pause();
+        mute();
+        tell(media::pause);
     }
 
     void speed(double value) {
         rate = (float) value;
-        if (running) media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate));
+        if (running) tell(() -> media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate)));
     }
 
     void seek(int seconds) {
-        if (ready) jump(Math.max(0, Math.min(seconds * 1000L, media.getDuration())));
+        if (ready) jump(Math.max(0, Math.min(seconds * 1000L, duration() * 1000L)));
         else from = Math.max(0, seconds);
     }
 
     private void jump(long to) {
         base = -1;
-        media.seekTo(to, MediaPlayer.SEEK_CLOSEST);
+        tell(() -> media.seekTo(to, MediaPlayer.SEEK_CLOSEST));
     }
 
-    void close() {
+    /** Silent first, and then given back whatever else goes wrong. */
+    synchronized void close() {
         ready = running = started = false;
-        if (stream != null) stream.close(); // A read that waits would hold up the release.
-        media.release();
+        if (gone) return;
+        gone = true;
+        try { media.setVolume(0, 0); }
+        catch (IllegalStateException already) { /* It never got ready, or it failed. */ }
+        finally {
+            try { if (stream != null) stream.close(); } // A read that waits would hold up the release.
+            finally { media.release(); }
+        }
     }
 }

@@ -167,11 +167,16 @@ final class Downloads {
 
     /** Takes the record of one recording again after it changed while it played. */
     void reread(String id) {
-        JSONObject row = kept.containsKey(id) ? find(reader.app, owner, id) : null;
-        if (closed || row == null || Access.marked(row) == Access.marked(kept.get(id))) return;
-        kept.put(id, row);
-        reader.downloaded();
-        changed();
+        if (closed || !kept.containsKey(id)) return;
+        worker.execute(() -> {
+            JSONObject row = find(reader.app, owner, id);
+            handler.post(() -> {
+                if (closed || row == null || !kept.containsKey(id) || Access.marked(row) == Access.marked(kept.get(id))) return;
+                kept.put(id, row);
+                reader.downloaded();
+                changed();
+            });
+        });
     }
 
     /** Whether the file is as long as its record says. A shorter or longer one is damaged or belongs to something else. */
@@ -284,7 +289,7 @@ final class Downloads {
     }
 
     /** The record of a download with the very file it names, or why the two can't be told to belong together. */
-    record Match(JSONObject row, File file, String trouble) { }
+    record Match(JSONObject row, File file, String trouble, String print) { }
 
     /**
      * Compares a download with its record before it plays. Null means that there is none, or that its file is missing
@@ -296,9 +301,49 @@ final class Downloads {
             if (row == null) return null;
             File at = file(app, owner, id), spare = new File(at.getPath() + ".old");
             boolean one = !(fits(row, at) && fits(row, spare)), own = id.equals(id(row)) && row.optString("sound").matches("[0-9a-f-]{36}");
-            return one && own ? new Match(row, fits(row, at) ? at : spare, "")
-                : new Match(row, null, own ? "This phone has two files for this episode and can't tell which one is right, so neither is played."
-                    : "The file on this phone doesn't match its record, so it isn't played.");
+            File file = fits(row, at) ? at : spare;
+            // Since the record notes when the recording arrived, another one of the same length shows as well.
+            own &= !row.has("made") || row.optLong("made") == file.lastModified();
+            return one && own ? new Match(row, file, "", print(file))
+                : new Match(row, null, !one ? "This phone has two files for this episode and can't tell which one is right, so neither is played."
+                    : "The file on this phone doesn't match its record, so it isn't played.", "");
+        }
+    }
+
+    /** Opens the very file that was matched, or nothing when another one took its place since. */
+    static java.io.FileInputStream open(android.content.Context app, String owner, String id, Match seen) throws IOException {
+        synchronized (Downloads.class) {
+            Match now = match(app, owner, id);
+            return now == null || !now.row().optString("job").equals(seen.row().optString("job")) || !now.print().equals(seen.print())
+                ? null : new java.io.FileInputStream(now.file());
+        }
+    }
+
+    /** The other recording that Substack gave out for this episode, unless the person has chosen the one on the phone since. */
+    static String rival(JSONObject row) {
+        String other = row.optString("rival");
+        return other.equals(row.optString("chosen")) ? "" : other;
+    }
+
+    /** Notes what Substack gives out now beside the record of the same recording. Nothing is removed. */
+    static void compare(android.content.Context app, String owner, String id, JSONObject about, String sound) {
+        note(app, owner, id, about, row -> { if (sound.equals(row.optString("sound"))) { row.remove("rival"); row.remove("chosen"); } else row.put("rival", sound); });
+    }
+
+    /** The person wants the recording on the phone, although Substack gives out this other one. Both stay. */
+    static void choose(android.content.Context app, String owner, String id, JSONObject about) {
+        note(app, owner, id, about, row -> row.put("chosen", row.optString("rival")));
+    }
+
+    private interface Change { void to(JSONObject row) throws JSONException; }
+
+    private static void note(android.content.Context app, String owner, String id, JSONObject about, Change change) {
+        synchronized (Downloads.class) {
+            JSONObject row = stored(app, owner, id);
+            if (row == null || !row.optString("job").equals(about.optString("job")) || row.optLong("bytes") != about.optLong("bytes")) return;
+            String before = row.toString();
+            try { change.to(row); } catch (JSONException impossible) { throw new AssertionError(impossible); }
+            if (!row.toString().equals(before)) Prefs.of(app, "downloads-" + owner).edit().putString(id, row.toString()).apply();
         }
     }
 
@@ -483,7 +528,8 @@ final class Downloads {
         if (before && !file(job.id).renameTo(spare(job.id))) return false;
         if (!part.renameTo(file(job.id))) { settle(job.id); return false; }
         try {
-            job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key);
+            job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key)
+                .put("made", file(job.id).lastModified());
             if (index.edit().putString(job.id, job.row.toString()).commit() && whole(job.id)) return true;
         } catch (JSONException impossible) { /* Treated as unlisted. */ }
         withdraw(job.id);

@@ -15,7 +15,9 @@ final class Start {
     final String owner, episode, turn;
     final int slot, press;
     private final long until;
-    private boolean heard, over;
+    private boolean heard;
+    /** Another app or a pulled plug can end it on a thread of its own, however busy the window is. */
+    private volatile boolean over;
 
     Start(String owner, int slot, String episode, String turn, int press) {
         this(owner, slot, episode, turn, press, SystemClock.elapsedRealtime() + LIMIT);
@@ -41,8 +43,11 @@ final class Start {
     /** Time for the first sound, which a phone that slept has used up too. */
     long left() { return until - SystemClock.elapsedRealtime(); }
 
-    /** The sound was heard. Late is too late, so this can't revive a start. */
-    void sounded() { if (live()) heard = true; }
+    /** The very last look at the time, right before the sound. Late is too late, so this can't revive a start. */
+    boolean sounded() {
+        if (live()) heard = true;
+        return heard && !over;
+    }
 
     void end() { over = true; }
 
@@ -50,7 +55,12 @@ final class Start {
         return this.owner.equals(owner) && this.slot == slot && this.episode.equals(episode) && this.turn.equals(turn);
     }
 
-    /** What follows an episode that was heard to its end under this same press, or nothing. */
+    /**
+     * What follows an episode that was heard to its end under this same press, or nothing. This is the one start that
+     * nobody pressed for. Play all asked for a list, so the next episode of that very list may begin by itself. It gets
+     * its own forty seconds for that. A pause, a lost sound, the headphones, the sleep timer or leaving ends this start,
+     * and with it the list: see {@link Tape}, where every one of them comes together.
+     */
     Start next(String episode, String turn) {
         if (!live() || !heard) return null;
         end();

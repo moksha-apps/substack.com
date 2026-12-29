@@ -10,7 +10,6 @@ import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
-import java.io.File;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -30,6 +29,11 @@ import org.json.JSONObject;
  * episode, the sound focus and the sleep timer, and needs no page for any of it. Three things stay apart:
  * another episode taking over ({@link #turn}), the list coming to its end ({@link #end}) and the account
  * leaving ({@link #leave}). Nothing sounds without the {@link Start} of a press, here or on Substack's page.
+ *
+ * <p>Only a list that Play all started goes on by itself, and only while nothing came between: each following episode
+ * then gets a start of its own from the one that was heard to its end. Every interruption goes through {@link #still}
+ * and ends the list as well as the sound: a pause here or from outside, another app's sound, the headphones, the sleep
+ * timer and leaving the applet while the next one gets ready. Play then goes on with the one episode in the player.
  */
 final class Tape {
     /** What shows the player while the applet is open. */
@@ -57,6 +61,8 @@ final class Tape {
     static final String UNNAMED = "Next episode";
     /** A stream that stands still this long is given up. */
     private static final int STALLED = 40_000;
+    /** So long a download waits for what Substack says about it before it plays. An answer that comes later still stops it. */
+    private static final int ANSWER = 4_000;
     private static final ExecutorService FILES = Executors.newSingleThreadExecutor(job -> {
         Thread thread = new Thread(job, "episode-files");
         thread.setDaemon(true);
@@ -73,11 +79,17 @@ final class Tape {
     private final AudioManager sound;
     private final AudioFocusRequest focus;
     /** The press has the phone's sound to itself, also while its episode gets ready. */
-    private boolean holding;
+    private volatile boolean holding;
+    /** The phone was asked for its sound and still has that request. */
+    private boolean requested;
+    /** Losing the sound is heard here, so a window that is busy can't hold up the silence. */
+    private final Handler alarm;
     private final Runnable beat = this::beat, late = this::late, doze = this::doze;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context from, Intent intent) {
-            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) command("pause");
+            if (!AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) return;
+            Start lost = cut();
+            handler.post(() -> { if (lost != null && lost == start) command("pause"); });
         }
     };
 
@@ -113,7 +125,7 @@ final class Tape {
     /** Goes up with every Play the person presses, and with nothing else. */
     private int plays;
     /** The last press. A pause, the sleep timer, the headphones, another app's sound or the time ended it. */
-    private Start start;
+    private volatile Start start;
     private String owner;
     private int slot;
     private Positions places;
@@ -135,13 +147,17 @@ final class Tape {
     private JSONObject finish;
     /** The last place of this stay in the player. */
     private int heard;
-    private LocalAudio audio;
+    private volatile LocalAudio audio;
     /** The episode in the player, also while it loads or after it failed. */
     private JSONObject row;
     /** Begun means that this episode was heard in this stay. Unreadable is a download whose file is at fault. */
     private boolean begun, broken, unreadable, asked, listening;
     /** The file on this phone and its record don't belong together, which only the list of downloads can settle. */
     private boolean unmatched;
+    /** Substack gives out another recording for this episode than the file here. The person decides which one plays. */
+    private boolean contested;
+    /** Substack was asked about a download, and until this moment nothing sounds without the answer. */
+    private long unanswered;
     private int request, from;
     /** Tells one stay in the player from every other, also after the applet was closed in between. */
     private String turn = "";
@@ -156,21 +172,29 @@ final class Tape {
     private Tape(Context context) {
         this.context = context;
         sound = context.getSystemService(AudioManager.class);
+        android.os.HandlerThread thread = new android.os.HandlerThread("episode-focus");
+        thread.start();
+        alarm = new Handler(thread.getLooper());
         // Words under a navigation prompt are lost, so the episode waits for it.
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-            .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this::focused, handler).build();
+            .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this::focused, alarm).build();
     }
 
     /** Asks for the phone's sound at the press, so a call that comes before the first word ends the press as well. */
     private boolean grab() {
-        if (!holding) holding = sound.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        if (!holding) {
+            requested = true;
+            holding = true; // A loss that comes right after the answer must find it.
+            if (sound.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) holding = false;
+        }
         return holding;
     }
 
     private void letGo() {
-        if (holding) sound.abandonAudioFocusRequest(focus);
         holding = false;
+        if (requested) sound.abandonAudioFocusRequest(focus);
+        requested = false;
     }
 
     boolean on() { return row != null; }
@@ -183,6 +207,7 @@ final class Tape {
 
     /** Here and nowhere else does a press become a start. The one before it is over. */
     private Start press(String episode, String turn) {
+        silence();
         if (start != null) start.end();
         return follow(new Start(owner, slot, episode, turn, ++plays));
     }
@@ -202,8 +227,15 @@ final class Tape {
 
     private static String fresh() { return java.util.UUID.randomUUID().toString(); }
 
+    /** Silence comes first, whatever ends or follows. Only then do the press and the phone's sound go. */
+    private void silence() {
+        LocalAudio last = audio;
+        if (last != null) last.pause();
+    }
+
     /** Ends the last press, however far it had come. */
     void quit() {
+        silence();
         if (start != null) start.end();
         start = null;
         handler.removeCallbacks(late);
@@ -397,14 +429,18 @@ final class Tape {
     }
 
     /** Another episode takes over. The list and the sleep timer stay as they are. */
-    private void turn(JSONObject episode, int at, Start start, boolean asked) {
+    private void turn(JSONObject episode, int at, Start start, boolean asked) { turn(episode, at, start, asked, true); }
+
+    /** Without the phone's own files the recording comes from Substack, whatever is downloaded. */
+    private void turn(JSONObject episode, int at, Start start, boolean asked, boolean files) {
         String id = Downloads.id(episode);
         hush();
         finish = null;
         row = episode;
         from = at;
         turn = start.turn;
-        begun = broken = unreadable = unmatched = away = owed = over = stored = kept = open = false;
+        begun = broken = unreadable = unmatched = contested = away = owed = over = stored = kept = open = false;
+        unanswered = 0;
         why = "";
         stage = "The phone took too long to look for this episode.";
         page = List.of();
@@ -418,7 +454,7 @@ final class Tape {
         String of = owner;
         int mine = request;
         FILES.execute(() -> {
-            Downloads.Match file = Downloads.match(context, of, id);
+            Downloads.Match file = files ? Downloads.match(context, of, id) : null;
             handler.post(() -> { if (mine == request) found(id, file); });
         });
     }
@@ -446,14 +482,30 @@ final class Tape {
         stored = true;
         kept = apart;
         if (screen != null) screen.turned();
-        establish(id, match.file());
+        if (!apart && !Downloads.rival(file).isEmpty()) contest(); else establish(id, match);
+    }
+
+    /** Two recordings claim this episode. Neither plays until the person says which, and both stay. */
+    private void contest() {
+        contested = true;
+        broke("Substack now gives out another recording of this episode than the one on this phone. Both stay as they are.");
+    }
+
+    /** The person's answer to that, which is a new press. */
+    void settle(boolean download) {
+        if (!contested || owner == null) return;
+        String of = owner, id = Downloads.id(row);
+        JSONObject about = row;
+        if (download) FILES.execute(() -> Downloads.choose(context, of, id, about));
+        turn(row, from, press(id, fresh()), true, download);
     }
 
     /**
-     * Asks whether a download is still open to everyone. Its proved owner hears it either way, and only its name waits.
+     * Asks whether a download is still open to everyone and still the recording that Substack gives out. Its proved
+     * owner hears it either way, and only its name waits. Another recording stops it, at any time, until the person decides.
      * Without a proved owner it plays only if Substack says so now, or said so last when nothing answers.
      */
-    private void establish(String id, File file) {
+    private void establish(String id, Downloads.Match file) {
         boolean before = Access.marked(row), gate = apart;
         String sound = row.optString("sound");
         if (offline()) {
@@ -463,22 +515,28 @@ final class Tape {
         }
         stage = "Substack didn't answer about this episode in time.";
         int mine = request;
+        String of = owner;
+        JSONObject about = row;
+        unanswered = SystemClock.elapsedRealtime() + ANSWER;
         Episode.find(id, found -> {
             if (mine != request) return;
+            unanswered = 0;
+            String given = found.row() == null ? "" : found.row().optString("sound");
             // Substack's name is for the recording it gives out now, so it only fits a file of that same recording.
-            boolean same = found.row() != null && found.row().optString("sound").equals(sound);
+            boolean same = given.equals(sound);
             open = found.reached() ? same : before;
             if (same) {
                 try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, found.row().get(name)); }
                 catch (JSONException impossible) { throw new AssertionError(impossible); }
-                Downloads.confirm(owner, id, found.row());
-            } else if (found.ends(sound)) {
-                // An answer that leaves something out or contradicts itself takes nothing away.
-                row.remove(Access.MARK);
-                Downloads.withdraw(context, owner, id, row);
-            }
-            if (screen != null && found.reached()) screen.turned();
-            if (!gate) report();
+            } else if (found.ends(sound)) row.remove(Access.MARK); // An answer that leaves something out or contradicts itself takes nothing away.
+            FILES.execute(() -> {
+                if (same) Downloads.confirm(of, id, found.row());
+                else if (found.ends(sound)) Downloads.withdraw(context, of, id, about);
+                if (!given.isEmpty()) Downloads.compare(context, of, id, about, given);
+                handler.post(() -> { if (mine == request && screen != null && found.reached()) screen.turned(); });
+            });
+            if (!given.isEmpty() && !same && !apart && !given.equals(row.optString("chosen"))) contest();
+            else if (!gate) beat();
             else if (open || !apart) load(file, null);
             else refuse();
         });
@@ -556,6 +614,9 @@ final class Tape {
     /** The file on this phone doesn't belong to its record. */
     boolean unmatched() { return unmatched; }
 
+    /** Two recordings claim this episode, and the person has to say which one plays. */
+    boolean contested() { return contested; }
+
     /** Puts an episode that only its page can play back in the player, paused until the person presses Play. */
     void park(JSONObject about, List<String> links, int at, String words) {
         if (owner == null || links.isEmpty()) return;
@@ -572,7 +633,7 @@ final class Tape {
         page = List.of();
         turn = fresh();
         from = at;
-        begun = broken = unreadable = unmatched = stored = kept = open = asked = owed = over = false;
+        begun = broken = unreadable = unmatched = contested = stored = kept = open = asked = owed = over = false;
         away = true;
         if (screen != null) screen.turned();
         report();
@@ -606,21 +667,28 @@ final class Tape {
         if (screen == null) command("pause");
     }
 
-    private void load(File file, Stream stream) {
+    private void load(Downloads.Match file, Stream stream) {
         EpisodeProgress.Position at = remembers() ? mine().get(row) : null;
         if (from < 0) from = at == null || at.ended() ? 0 : at.elapsed();
         stage = "The recording didn't get ready in time.";
         int mine = request, place = from;
         double rate = rate();
         long bytes = row.optLong("bytes");
+        String of = owner, id = Downloads.id(row);
         FILES.execute(() -> {
             LocalAudio made = null;
+            boolean another = false;
             // What it says on the way is heard once it is in the player.
-            try { made = new LocalAudio(file, bytes, stream, place, rate, beat); }
-            catch (IOException unreadable) { if (stream != null) stream.close(); /* Said below. */ }
+            try {
+                java.io.FileInputStream open = file == null ? null : Downloads.open(context, of, id, file);
+                another = file != null && open == null;
+                if (!another) made = new LocalAudio(open, bytes, stream, place, rate, beat);
+            } catch (IOException unreadable) { if (stream != null) stream.close(); /* Said below. */ }
             LocalAudio next = made;
+            boolean moved = another;
             handler.post(() -> {
                 if (mine != request) { if (next != null) next.close(); return; }
+                if (moved) { broke("The file on this phone changed while it opened."); return; }
                 if (next == null) { spoiled(); return; }
                 audio = next;
                 beat();
@@ -648,7 +716,7 @@ final class Tape {
         if (audio.ended()) { finished(); return; }
         if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt && start != null) { doze(); return; }
         if (!live()) { if (audio.running()) audio.pause(); }
-        else if (start.pending() && audio.ready() && !audio.running()) {
+        else if (start.pending() && audio.ready() && !audio.running() && !unsaid()) {
             stage = "The recording got ready, but it didn't begin to play.";
             movedTo = -1;
             String doubt = doubtful();
@@ -659,9 +727,10 @@ final class Tape {
         if (audio.running() && start.pending() && audio.sounding()) {
             String doubt = doubtful();
             if (!doubt.isEmpty()) { broke(doubt); return; }
-            sounded();
-            if (start.heard()) audio.lift();
+            // The time, the owner and the turn are the last thing before the sound. What is written down about it comes after.
+            if (audio.lift(this::sounds)) sounded();
         }
+        if (audio.failed()) { spoiled(); return; }
         if (audio.running() && start.heard()) {
             int now = audio.elapsed();
             if (now != movedTo) { movedTo = now; movedAt = SystemClock.elapsedRealtime(); }
@@ -671,6 +740,17 @@ final class Tape {
         report();
         if (audio != null && audio.running()) handler.postDelayed(beat, start.pending() ? 60 : screen == null ? 5000 : 500);
     }
+
+    /** Substack was asked about this download a moment ago. A slow answer only holds it up for so long. */
+    private boolean unsaid() {
+        long left = unanswered - SystemClock.elapsedRealtime();
+        if (unanswered == 0 || left <= 0) return false;
+        handler.postDelayed(beat, left);
+        return true;
+    }
+
+    /** The last look before the sound. */
+    private boolean sounds() { return holding && !locked() && live() && start.sounded(); }
 
     /** Why what is open may not be heard, or nothing. Time that ran out ends the press on its own. */
     private String doubtful() {
@@ -685,8 +765,6 @@ final class Tape {
     }
 
     private void sounded() {
-        start.sounded();
-        if (!start.heard()) return;
         handler.removeCallbacks(late);
         if (begun) return;
         begun = true;
@@ -721,7 +799,22 @@ final class Tape {
 
     /** Any loss is final. The sound coming back says nothing about the person, so only Play goes on. */
     private void focused(int change) {
-        if (!holding || start == null || change == AudioManager.AUDIOFOCUS_GAIN) return;
+        if (!holding || change == AudioManager.AUDIOFOCUS_GAIN) return;
+        Start lost = cut();
+        handler.post(() -> { if (lost != null && lost == start) taken(); });
+    }
+
+    /** Ends the press and the sound on the spot, on whatever thread notices. The rest follows on the main one. */
+    private Start cut() {
+        Start last = start;
+        holding = false;
+        if (last != null) last.end();
+        LocalAudio now = audio;
+        if (now != null) now.mute();
+        return last;
+    }
+
+    private void taken() {
         silenced(start.heard() ? "Paused, because another app used the sound" : "The episode didn't start, because another app used the sound");
     }
 
@@ -731,8 +824,12 @@ final class Tape {
         if (screen != null) screen.say(words);
     }
 
-    /** Ends the press. What was heard waits where it is, and what was only getting ready is let go. */
+    /**
+     * Ends the press, and the list it may have been for. What was heard waits where it is, and what was only getting
+     * ready is let go. Up next stays as it is, for another Play all.
+     */
     private void still() {
+        if (start != null) { ahead.clear(); queued = false; }
         boolean heard = start != null && start.heard();
         quit();
         if (audio == null) request++;
@@ -801,7 +898,7 @@ final class Tape {
         hush();
         ahead.clear();
         listen(false);
-        broken = unreadable = unmatched = away = owed = over = kept = false;
+        broken = unreadable = unmatched = contested = away = owed = over = kept = false;
         boolean was = on();
         row = null;
         state = new JSONObject();
@@ -892,8 +989,8 @@ final class Tape {
         if (!on) context.unregisterReceiver(unplugged);
         else {
             IntentFilter noisy = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
-            if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
-            else context.registerReceiver(unplugged, noisy);
+            if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(unplugged, noisy, null, alarm, Context.RECEIVER_NOT_EXPORTED);
+            else context.registerReceiver(unplugged, noisy, null, alarm);
         }
     }
 
