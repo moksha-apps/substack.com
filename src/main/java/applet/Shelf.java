@@ -175,13 +175,14 @@ final class Shelf {
     static Library.Item item(JSONObject row) {
         String text = row.optString("text");
         Library.Item item = new Library.Item(link(row), row.optString("author"), text.substring(0, Math.min(4000, text.length())), System.currentTimeMillis());
-        if (row.optBoolean("openTitle")) name(item, row);
+        name(item, row);
         return item;
     }
 
-    /** Keeps the title and publication of a post Substack itself calls open to everyone. */
+    /** Keeps a title and publication that came with Substack's own word that the post is open to everyone. */
     static void name(Library.Item item, JSONObject post) {
-        String title = post.optString("headline").strip(), pub = post.optString("pub").strip();
+        if (!post.optBoolean("openTitle")) return;
+        String title = post.optString("headline").strip(), pub = post.optBoolean("openPub") ? post.optString("pub").strip() : "";
         item.title = title.substring(0, Math.min(500, title.length()));
         item.pub = item.title.isEmpty() ? "" : pub.substring(0, Math.min(200, pub.length()));
     }

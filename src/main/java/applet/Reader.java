@@ -1527,7 +1527,7 @@ final class Reader {
         String copy = excerpt.toString().trim();
         Library.Item item = new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)), System.currentTimeMillis());
         JSONObject about = page.optJSONObject("about");
-        if (article && !note && about != null && about.optBoolean("open")) Shelf.name(item, about);
+        if (article && !note && about != null) Shelf.name(item, about);
         return item;
     }
 }

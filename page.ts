@@ -517,7 +517,7 @@ function outdated(fact: Fact, name: string, sent: number) {
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
-const stated = ['open', 'sound', 'paid', 'liked', 'restacked'];
+const stated = ['open', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
 
 /** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
@@ -564,6 +564,9 @@ function learnPost(post: Json, publication: Json | undefined) {
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
     // Only the address of a recording that everyone may hear. A paid one is never passed on.
     open: post.audience ? post.audience === 'everyone' : undefined,
+    // Whether this very answer gave the title and the name of a post it calls open to everyone. Neither is put together from two.
+    openTitle: post.audience === 'everyone' && !!words(post.title, 240) || undefined,
+    openPub: post.audience === 'everyone' && !!words(post.title, 240) && !!publicationFact(publication).pub || undefined,
     sound: post.audience === 'everyone' && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
@@ -675,8 +678,6 @@ function enrich(row: Json) {
   if (!fact) return;
   const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
-  // The title came from Substack's own data about a post that is open to everyone.
-  if (open === true && rest.headline) row.openTitle = true;
   if (body && row.kind === 'note' && !row.poll) row.text = body;
   if (cover && !row.src && row.kind !== 'note') row.src = cover;
   if (face && !row.avatar) row.avatar = face;

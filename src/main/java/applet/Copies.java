@@ -129,7 +129,10 @@ final class Copies {
             JSONArray rows = post.getJSONArray("rows");
             for (int i = 0; i < rows.length() && pictures.size() < PICTURES; i++)
                 for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
-            words = post.put("copied", System.currentTimeMillis()).put("everyone", true).toString().getBytes(StandardCharsets.UTF_8);
+            // The page alone may look free. Without Substack's own word for this post, the copy opens only for its proved owner.
+            JSONObject said = page.optJSONObject("about");
+            boolean everyone = said != null && said.optBoolean("open") && !said.optBoolean("paid");
+            words = post.put("copied", System.currentTimeMillis()).put("everyone", everyone).toString().getBytes(StandardCharsets.UTF_8);
             pictures.remove("");
         } catch (JSONException damaged) { finish(place, job); done.accept(false); return; }
         // Pictures come over the network, so they never hold up the line that writes saved posts.
