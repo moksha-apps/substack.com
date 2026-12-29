@@ -676,7 +676,7 @@ public final class MainActivity extends ComponentActivity {
         if (++proofAttempts <= 4)
             handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), proofAttempts == 1 ? 100 : proofAttempts == 2 ? 400 : 800);
         else {
-            Panel.closeAll();
+            Panel.takeAway(false);
             playback.leave();
             reader.unbuild(); // Nobody answered, so no list is kept for them either.
             reader.message("Check your sign-in", true);
@@ -780,6 +780,7 @@ public final class MainActivity extends ComponentActivity {
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
+        if (episodeFiles != null) episodeFiles.changed(); // An open list of downloads stays, without what needs the proof.
         unask();
         ownProfile = false;
         // A question about one account's files or changes ends with its proof. The next proof asks again.
@@ -903,6 +904,7 @@ public final class MainActivity extends ComponentActivity {
         history.clear();
         away = due = null;
         trip = null;
+        closeDownloads();
         reader.arrive(direction(target), target, path);
         path = target;
         way(true);
@@ -950,6 +952,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void display(String target) {
         reader.hush();
+        closeDownloads(); // The person goes to another page.
         proofAttempts = recoveryAttempts = 0;
         path = target;
         way(!path.equals("/"));
@@ -1524,6 +1527,7 @@ public final class MainActivity extends ComponentActivity {
                             expanding = retryExpansion = false;
                         boolean firstProof = observedScope == null;
                         observedScope = owner;
+                        if (episodeFiles != null && episodeFiles.page != null && !episodeFiles.owner.equals(owner)) Panel.takeAway(false);
                         path = actual;
                         ownProfile = page.optBoolean("ownProfile");
                         // Only a verified replacement retires the previous site's players.
@@ -1554,7 +1558,7 @@ public final class MainActivity extends ComponentActivity {
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                         }
                         if (firstProof) reader.frame();
-                        if (firstProof && shut) heldBack();
+                        if (firstProof && shut) { closeDownloads(); heldBack(); }
                         // What opens files and lists waits until the page has arrived. If the page is lost and found
                         // again before that, only what the last answer asked for runs.
                         else if (firstProof) reader.stage.rest(() -> {
@@ -1562,6 +1566,7 @@ public final class MainActivity extends ComponentActivity {
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             reader.frame(); // The button for the files waited for this.
+                            shelf.downloads.changed();
                             reader.downloads(shelf.downloads); // Marks show from here on, also on a page that was there before.
                             boolean unsaved = owner.equals(failedDraft);
                             if (unsaved) {
@@ -1604,6 +1609,11 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private Downloads episodeFiles;
+
+    private void closeDownloads() { if (episodeFiles != null) episodeFiles.shut(); }
+
+    /** Whether this episode is known to be on this phone, also while its account is checked again. */
+    boolean kept(JSONObject row) { return episodeFiles != null && episodeFiles.has(row); }
 
     /** One set of downloads for each account. A download carries on while the pages behind it change. */
     Downloads downloads(String owner) {
@@ -1947,6 +1957,7 @@ public final class MainActivity extends ComponentActivity {
             reader.verifyOwner(owner);
             playback.attach(owner);
             shelf = new Shelf(this, reader, owner, worker);
+            shelf.downloads.changed();
         }
         return shelf != null;
     }
@@ -1964,6 +1975,7 @@ public final class MainActivity extends ComponentActivity {
         chosen = false;
         carried = null;
         playback.leave();
+        Panel.takeAway(false); // Not every way here empties the page below.
         if (shelf != null) { shelf.close(); shelf = null; }
         if (!reader.showingWelcome()) reader.wipe(); else Snack.clear(this);
         reader.unbuild();
@@ -2392,7 +2404,7 @@ public final class MainActivity extends ComponentActivity {
     void fail(long ticket) {
         if (!current(ticket)) return;
         rememberEditor();
-        loseProof();
+        loseProof(offline() && leaving == null);
         // Without a connection the last account is still the one here. Otherwise nothing proves it any more.
         if (leaving != null) { unsure(); return; }
         if (!offline() || !openKept()) unprove();

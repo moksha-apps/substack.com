@@ -473,7 +473,7 @@ final class Reader {
         if (proven() || Access.marked(row)) return true;
         Tape tape = app.playback.tape;
         boolean playing = tape.playing(Downloads.id(row));
-        return playing ? tape.open() : app.shelf == null || !app.shelf.downloads.has(row);
+        return playing ? tape.open() : !app.kept(row);
     }
 
     private void loadMarks(String owner) {
@@ -1216,7 +1216,7 @@ final class Reader {
         hush();
         screen.letGo();
         leave();
-        if (asks) Panel.closePrivate(); else Panel.closeAll();
+        Panel.takeAway(asks);
         places.clear();
         Snack.clear(app);
         stage.wipe(shapes);

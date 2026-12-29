@@ -49,10 +49,25 @@ final class Panel {
         for (Panel panel : new ArrayList<>(open)) panel.finish();
     }
 
-    /** The same while the account is asked for once more. A plain menu shows nothing of it, so it may wait for the answer. */
-    static void closePrivate() {
-        for (Panel panel : new ArrayList<>(open)) if (!panel.spec.plain) panel.finish();
+    /** The same while the account is asked for once more. A plain panel shows nothing of it, so it may wait for the answer. */
+    static void closePrivate() { takeAway(true); }
+
+    /** When a panel last went without the person's doing. */
+    private static long taken;
+
+    /** Closes panels that nobody asked to close. */
+    static void takeAway(boolean onlyPrivate) {
+        boolean gone = false;
+        for (Panel panel : new ArrayList<>(open)) {
+            if (onlyPrivate && panel.spec.plain) continue;
+            gone |= panel.isShowing();
+            panel.finish();
+        }
+        if (gone) taken = android.os.SystemClock.uptimeMillis();
     }
+
+    /** Whether a finger that comes down now was still meant for a panel that has just been taken away. */
+    static boolean meantForIt(MotionEvent event) { return taken > 0 && event.getEventTime() - taken < 600; }
 
     private final Builder spec;
     private final Kit kit;
@@ -340,6 +355,8 @@ final class Panel {
     /** Whether anyone could have seen it. */
     boolean wasSeen() { return seen; }
     boolean plain() { return spec.plain; }
+    /** From here on nobody redraws it, so it goes with the proof. */
+    void settled() { spec.plain = false; }
     void setOnDismissListener(Runnable action) { dismissed = action; }
     void setOnCancelListener(Runnable action) { spec.cancelled = action; }
     /** A write in progress must not lose its own window. */
@@ -550,7 +567,7 @@ final class Panel {
     /** A line of a menu that closes waits for nothing any more. */
     private void forget() { if (spec.app instanceof MainActivity main) main.drop(spec.waits); }
 
-    private void finish() {
+    void finish() {
         if (!showing) return;
         forget();
         spring.stop();
@@ -643,8 +660,8 @@ final class Panel {
         @Override public boolean dispatchTouchEvent(MotionEvent event) {
             int what = event.getActionMasked();
             if (what == MotionEvent.ACTION_DOWN) {
-                stopping = !seen && Grasp.silent(this, event.getX(), event.getY());
-                deaf = !seen && !stopping;
+                stopping = (!seen || meantForIt(event)) && Grasp.silent(this, event.getX(), event.getY());
+                deaf = (!seen || meantForIt(event)) && !stopping;
                 boolean aside = spec.kind != Kind.PAGE && body.getHeight() > 0 && outside(event.getX(), event.getY());
                 boolean twice = aside && !stopping && repeats(event);
                 deaf |= twice;

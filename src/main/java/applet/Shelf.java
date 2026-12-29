@@ -29,8 +29,6 @@ final class Shelf {
     private boolean recovering;
     private final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
     final Downloads downloads;
-    /** The open list of downloads, which shows this account's history and so closes with it. */
-    Panel listening;
     final Copies copies;
     private int write;
     /** The website copy that is running, or the last one that stopped early. */
@@ -110,9 +108,6 @@ final class Shelf {
         handler.removeCallbacksAndMessages(null);
         waiting.clear();
         pages.close();
-        downloads.watcher = null;
-        if (listening != null) listening.dismiss();
-        listening = null;
         book = null;
     }
 

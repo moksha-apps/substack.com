@@ -64,6 +64,8 @@ final class Downloads {
     private final Executor worker;
     /** Redraws whatever shows the list. */
     Runnable watcher;
+    /** The open list. While the account is checked again it stays, without names and history that need a proof. */
+    Panel page;
 
     /**
      * What Substack said since the applet started about recordings whose record doesn't say that they are open to
@@ -496,12 +498,18 @@ final class Downloads {
 
     void close() {
         closed = true;
-        watcher = null;
+        shut();
         for (Job job : waiting()) cancel(job);
         handler.removeCallbacksAndMessages(null);
     }
 
-    private void changed() { if (watcher != null) watcher.run(); }
+    /** Closes the open list at once. */
+    void shut() {
+        if (page != null) page.finish();
+    }
+
+    /** The list, or what may be shown of it, isn't what it was. */
+    void changed() { if (watcher != null) watcher.run(); }
 
     private void next() {
         if (running != null || closed || jobs.isEmpty()) return;

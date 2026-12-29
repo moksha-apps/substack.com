@@ -23,19 +23,20 @@ final class Listening {
         app = reader.app;
         kit = reader.kit;
         store = app.shelf.downloads;
+        store.shut();
     }
 
     void downloads() {
         LinearLayout box = kit.column();
         Panel[] page = {null};
-        page[0] = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header("Downloads", () -> page[0].dismiss())).setView(kit.scroll(box)).create();
+        page[0] = reader.readerDialog().kind(Panel.Kind.PAGE).plain().header(kit.header("Downloads", () -> page[0].dismiss())).setView(kit.scroll(box)).create();
 
         String[] shown = {null};
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {
-            StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.playback.tape.unclaimed());
+            StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.shelf == null).append(app.playback.tape.unclaimed());
             for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id);
-            for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row));
+            for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row)).append(reader.named(row));
             // Progress changes the numbers only, so a row under a finger stays where it is.
             if (sign.toString().equals(shown[0])) {
                 amounts.forEach((job, label) -> label.setText(amount(job)));
@@ -45,14 +46,23 @@ final class Listening {
             amounts.clear();
             fill(box, amounts);
         };
-        page[0].setOnDismissListener(() -> { if (store.watcher == draw) store.watcher = null; });
+        page[0].setOnDismissListener(() -> {
+            if (store.watcher == draw) store.watcher = null;
+            if (store.page == page[0]) store.page = null;
+            page[0].settled(); // It may still slide away with names on it.
+        });
         store.watcher = draw;
-        app.shelf.listening = page[0];
+        store.page = page[0];
         draw.run();
         page[0].show();
     }
 
+    /** The line above the episodes. Without its button it stays as tall, so no row moves under a finger. */
+    private View head;
+
     private void fill(LinearLayout box, Map<Downloads.Job, TextView> amounts) {
+        int tall = head == null || reader.proven() ? 0 : head.getHeight();
+        head = null;
         box.removeAllViews();
         int waiting = reader.proven() ? app.playback.tape.unclaimed() : 0;
         if (waiting > 0) box.addView(kit.banner("clock", (waiting == 1 ? "1 episode" : waiting + " episodes")
@@ -76,10 +86,12 @@ final class Listening {
         LinearLayout top = kit.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(kit.dp(16), kit.dp(10), kit.dp(8), kit.dp(4));
-        top.addView(kit.note((kept.size() == 1 ? "1 episode" : kept.size() + " episodes") + " · " + Formatter.formatFileSize(app, store.bytes())),
+        top.addView(kit.note((kept.size() == 1 ? "1 episode" : kept.size() + " episodes") + " · " + Formatter.formatFileSize(app, store.bytes())
+            + (app.shelf == null ? " · Checking your account…" : "")),
             new LinearLayout.LayoutParams(0, -2, 1));
         if (!played.isEmpty()) top.addView(kit.button("Remove played", null, Kit.Look.PLAIN, true, () -> ask(played)));
-        box.addView(top);
+        top.setMinimumHeight(tall);
+        box.addView(head = top);
         for (JSONObject row : kept) {
             EpisodeProgress.Position at = reader.position(row);
             boolean named = reader.named(row);
@@ -89,9 +101,17 @@ final class Listening {
             View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(44));
             if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(44), kit.dp(44)));
             box.addView(kit.line(art, title(row), detail, ends(row),
-                kit.p.ink, () -> { Panel.closeAll(); reader.play(row); }));
+                kit.p.ink, () -> play(row)));
         }
     }
+
+    private void play(JSONObject row) {
+        if (app.shelf == null) { reader.notice(CHECKING); return; }
+        Panel.closeAll();
+        reader.play(row);
+    }
+
+    private static final String CHECKING = "Checking your account. Press Play again in a moment.";
 
     private View ends(JSONObject row) {
         LinearLayout ends = kit.row();
