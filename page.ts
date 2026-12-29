@@ -206,6 +206,22 @@ function articleRows(body: Element, rows: object[]) {
   }
 }
 
+const paidEpisodesPath = '/inbox/podcasts/paid';
+
+/**
+ * Substack's list of paid episodes and its heading. The view that was left can stay in the document, with its own tabs
+ * and episodes. So the list is the largest part around the chosen Paid tab that holds no second set of tabs.
+ */
+function paidEpisodes(doc: Document) {
+  const named = <T extends HTMLElement>(items: Iterable<T>) => [...items].filter(item => item.textContent?.trim() === 'Paid');
+  const chosen = named(doc.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]'));
+  if (chosen.length !== 1 || !chosen[0].getClientRects().length) return undefined;
+  let root = chosen[0];
+  while (root.parentElement && named(root.parentElement.querySelectorAll<HTMLElement>('[role="tab"]')).length === 1) root = root.parentElement;
+  const headings = named(root.querySelectorAll('h2'));
+  return headings.length === 1 && headings[0].getClientRects().length ? {root, heading: headings[0]} : undefined;
+}
+
 const notePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)\/note\/c-\d+$/;
 const profilePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)$/;
 
@@ -1144,7 +1160,9 @@ function extract(doc: Document, profile: string, visible: number) {
     directoryResults(doc, filter, data.rows, limit);
   } else if (posts || path.startsWith('/inbox')) {
     const seen = new Set<string>();
-    if (path.startsWith('/inbox/podcasts')) {
+    // Only what is surely the paid list counts there. Shows may belong to the view that was left.
+    const paid = path === paidEpisodesPath ? paidEpisodes(doc) : undefined;
+    if (path.startsWith('/inbox/podcasts') && path !== paidEpisodesPath) {
       const links = (main ?? doc).querySelectorAll<HTMLAnchorElement>('a[href*="/inbox/podcasts/"]');
       for (const link of links) {
         const target = link.pathname;
@@ -1164,12 +1182,13 @@ function extract(doc: Document, profile: string, visible: number) {
     }
     // One list can hold both kinds of link, and a card can change from one to the other. They are read together in the
     // order of the list, so the first card of a post counts and a hidden one takes no place.
-    const column = doc.querySelector('.reader2-page-body') ?? main ?? doc;
+    const column = path === paidEpisodesPath ? paid?.root : doc.querySelector('.reader2-page-body') ?? main ?? doc;
     const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
     const addressed = path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts');
-    for (const link of column.querySelectorAll<HTMLAnchorElement>(
-        'a[href*="/post/"]' + (addressed ? ',a.reader2-inbox-post[href]' : ''))) {
+    for (const link of column?.querySelectorAll<HTMLAnchorElement>(
+        'a[href*="/post/"]' + (addressed ? ',a.reader2-inbox-post[href]' : '')) ?? []) {
       if (data.rows.length >= limit) break;
+      if (paid && !(paid.heading.compareDocumentPosition(link) & 4)) continue;
       if (link.closest('aside,nav,[hidden],[aria-hidden=true]')) continue;
       const number = link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
       let card: HTMLElement = link, key = number || '', kind = audio ? 'episode' : 'post', target = '/home/post/p-' + number, source, disputed = false;
@@ -1196,17 +1215,21 @@ function extract(doc: Document, profile: string, visible: number) {
       data.rows.push({kind, text: text.slice(0, 500), seconds: audio ? episodeSeconds(text) : 0,
         ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), ...(disputed ? {disputed} : {}), target});
     }
-    if (!data.rows.length && !shows.length) {
+    if (column && !data.rows.length && !shows.length) {
       const messages: Record<string,string> = {
         '/inbox/paid': 'You’re all caught up.',
         '/inbox/saved': 'You’re all caught up.',
         '/inbox/podcasts/latest': 'New episodes from shows you subscribe to show up here.',
+        [paidEpisodesPath]: 'No paid episodes',
         '/inbox/podcasts/saved': 'Nothing saved yet',
       };
       const empty = messages[path];
       // The sentence has to stand by itself in the list. The same words inside a card, or below cards that could not be
       // read, don't say that the list is empty.
-      if (empty && (column as HTMLElement).innerText?.split('\n').some(line => line.trim() === empty) &&
+      const said = paid ? [...paid.root.querySelectorAll('div')].some(line => !line.childElementCount &&
+        line.textContent?.trim() === empty && line.getClientRects().length && !line.closest('a,aside,nav,[hidden],[aria-hidden=true]'))
+        : (column as HTMLElement).innerText?.split('\n').some(line => line.trim() === empty);
+      if (empty && said &&
           ![...column.querySelectorAll<HTMLElement>('a[href*="/post/"],a[href*="/p/"]')].some(link =>
             link.getClientRects().length && !link.closest('aside,nav,[hidden],[aria-hidden=true]'))) data.empty = empty;
     }

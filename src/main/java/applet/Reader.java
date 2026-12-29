@@ -1381,6 +1381,7 @@ final class Reader {
         if (offline && !held(status)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (nothing) {
             if (destination.equals("/inbox/podcasts/saved")) return new String[]{"Nothing saved yet", "Save an episode on Substack to come back to it here.", "podcasts"};
+            if (destination.equals("/inbox/podcasts/paid")) return new String[]{"No paid episodes", "Substack has none for this account now.", "podcasts"};
             if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
             if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are in Saved, on this phone.", "saved"};
@@ -1409,6 +1410,8 @@ final class Reader {
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
         if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
+        if (destination.equals("/inbox/podcasts/paid"))
+            return new String[]{"Paid episodes couldn't be read", "Try again, or look at the list on Substack. Episodes you downloaded still play.", ""};
         if (podcasts()) return new String[]{"Podcasts didn't load", "Episodes you downloaded still play.", ""};
         if (status.startsWith("Waiting") || status.startsWith("Still") || status.startsWith("Couldn"))
             return new String[]{"Substack didn't answer", "Try again, or open the original page.", ""};

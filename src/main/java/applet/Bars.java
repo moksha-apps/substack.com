@@ -21,7 +21,7 @@ final class Bars {
     private static final String[] ICONS = {"home", "inbox", "podcast", "chat", "bell"};
     private static final String[] ROUTES = {"/", "/inbox", "/inbox/podcasts", "/chat", "/activity"};
     static final String[] INBOX = {"/inbox", "/inbox/media", "/inbox/paid", "/inbox/saved", "/inbox/history"};
-    static final String[] PODCASTS = {"/inbox/podcasts", "/inbox/podcasts/latest", "/inbox/podcasts/saved", "/inbox/podcasts/history"};
+    static final String[] PODCASTS = {"/inbox/podcasts", "/inbox/podcasts/latest", "/inbox/podcasts/paid", "/inbox/podcasts/saved", "/inbox/podcasts/history"};
     private static final String[] CHAT = {"All", "Direct", "Subscriber", "Unread"};
     private static final String[] ACTIVITY = {"All", "Replies", "Restacks"};
     private static final String[] SHELVES = {"", "/posts", "/replies", "/likes", "/reads"};
@@ -390,7 +390,7 @@ final class Bars {
             at = Arrays.asList(INBOX).indexOf(route);
             choose = i -> go(INBOX[i]);
         } else if (Arrays.asList(PODCASTS).contains(route)) {
-            names = new String[]{"For you", "Latest", "Saved", "History"};
+            names = new String[]{"For you", "Latest", "Paid", "Saved", "History"};
             at = Arrays.asList(PODCASTS).indexOf(route);
             choose = i -> go(PODCASTS[i]);
         } else if (Topics.of(route) != null) {
