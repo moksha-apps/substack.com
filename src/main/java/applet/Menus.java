@@ -181,11 +181,15 @@ final class Menus {
 
     void chat(JSONObject row) {
         String title = row.optString("title"), target = row.optString("target");
+        // Two chats can share a name, so the visit opens this one. Without its address the person has to find it.
+        boolean exact = MainActivity.chatThread(target);
+        String find = exact ? "Open this chat’s menu and choose " : "Find " + title + ", open its menu and choose ";
+        String visit = exact ? target : "/chat";
         show(sheet(title)
             .item("chat", "Open", () -> reader.openAccountRow(row))
             .item("edit", reader.talk.hasDraft(target) ? "Continue your message" : "Write a message", () -> app.writeReply(target))
-            .item("belloff", "Mute", () -> app.verifiedVisit(null, "Open " + title + " and choose Mute in its menu"))
-            .item("logout", "Leave", null, null, true, () -> app.verifiedVisit(null, "Open " + title + " and choose Leave in its menu")));
+            .item("belloff", "Mute", () -> app.verifiedVisit(visit, find + "Mute"))
+            .item("logout", "Leave", null, null, true, () -> app.verifiedVisit(visit, find + "Leave")));
     }
 
     void newMessage() { app.verifiedVisit(null, "Choose New message, then the person to write to"); }

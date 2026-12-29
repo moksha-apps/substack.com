@@ -595,6 +595,11 @@ function learnPerson(person: Json, byline: boolean) {
   handles.set(handle, id);
   if (handles.size > 600) handles.delete(handles.keys().next().value!);
   if (byline) { remember(people, id, {id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320)}); return; }
+  // A profile's own record that leaves out what the reader does with this person means nobody knows it any more.
+  const known = people.get(id), whole = ['isFollowing', 'followerCount', 'subscriberCountString', 'primaryPublication'].some(name => name in person);
+  if (known && whole && readAt >= Number(known.at ?? 0))
+    for (const [name, said] of [['follows', person.isFollowing], ['subscribed', person.isSubscribed], ['followsYou', person.followsViewer], ['messages', person.can_dm]])
+      if (typeof said !== 'boolean' && !outdated(known, name, readAt)) delete known[name];
   remember(people, id, {
     id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320), bio: words(person.bio, 700),
     followers: count(person.followerCount), subscribers: words(person.subscriberCountString, 60),

@@ -273,7 +273,7 @@ final class Talk {
         body.setPadding(0, kit.dp(6), kit.dp(12), kit.dp(live || row.has("likes") ? 4 : 12));
         body.setTextIsSelectable(true);
         box.addView(body);
-        // Likes and restacks press the site's own button, so the comment has to be on the open page.
+        // Likes and restacks open the comment on Substack.
         if (live && row.has("target")) box.addView(reader.cards.actions(row, true));
         else if (row.has("target")) {
             LinearLayout line = kit.row();
@@ -296,16 +296,17 @@ final class Talk {
     }
 
     private void menu(JSONObject row, boolean live) {
-        String id = row.optString("id"), number = id.substring(id.indexOf('-') + 1), author = row.optString("author", "this person");
-        String link = row.has("target") ? "https://substack.com" + row.optString("target") : reader.currentLink() + "/comment/" + number;
+        String id = row.optString("id"), author = row.optString("author", "this person");
+        String link = row.has("target") ? "https://substack.com" + row.optString("target") : reader.currentLink();
         boolean mine = !reader.myPath().isEmpty() && reader.myPath().equalsIgnoreCase(row.optString("profile"));
-        String target = row.has("target") ? row.optString("target") : null, find = target == null ? "Find this comment, open its menu and choose " : "Open the menu and choose ";
+        String target = row.has("target") ? row.optString("target") : null, find = target == null ? "This comment has no link of its own. Find it on this page, open its menu and choose " : "Open the menu and choose ";
         Panel.Builder sheet = reader.readerDialog().setTitle(mine ? "Your comment" : "Comment from " + author);
         if (mine) sheet.item("edit", "Edit", () -> app.verifiedVisit(target, find + "Edit"));
         else if (live) sheet.item("reply", hasDraft(id) ? "Continue reply" : "Reply", () -> app.writeReply(id));
         else if (target != null) sheet.item("reply", "Reply", () -> reader.cards.open(row, null));
         sheet.item("copy", "Copy text", () -> reader.menus.copy(row.optString("text"), "Text copied"))
-            .item("link", "Copy link", () -> reader.menus.copy(link, "Link copied"));
+            .item("link", target == null ? "Copy the page’s link" : "Copy link", target == null ? "This comment has none of its own" : null, null, false,
+                () -> reader.menus.copy(link, "Link copied"));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, find + "Delete"));
         else {
             if (live && target != null) sheet.item("repeat", "Restack", () -> reader.menus.restack(row));

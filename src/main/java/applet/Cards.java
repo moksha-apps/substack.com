@@ -403,7 +403,7 @@ final class Cards {
         String kind = row.optString("category"), title = row.optString("title");
         boolean person = "profile".equals(kind);
         Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
-        View end = row.has("person") && row.has("follows") ? followButton(row)
+        View end = row.has("person") ? followButton(row)
             : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
@@ -589,10 +589,17 @@ final class Cards {
      * Whether this person is followed, as Substack said it. The page's own buttons don't carry the person's number,
      * so following happens on Substack's profile, where the person sees whom they follow.
      */
-    View followButton(JSONObject row) { return followButton(row.optString("target"), row.optString("title"), row.optBoolean("follows")); }
+    View followButton(JSONObject row) { return followButton(row.optString("target"), row.optString("title"), row.has("follows") ? (Boolean) row.optBoolean("follows") : null); }
 
-    View followButton(String target, String name, boolean on) {
+    /** Without an answer from Substack the button names neither state and only opens the profile. */
+    View followButton(String target, String name, Boolean on) {
         Kit kit = reader.kit;
+        if (on == null) {
+            TextView profile = kit.button("See profile", null, Kit.Look.OUTLINED, true, () -> app.verifiedVisit(target, "See or change whether you follow this person here"));
+            profile.setContentDescription("See " + name + " on Substack");
+            kit.slim(profile, kit.touch(kit.outline(kit.p.paper, kit.p.edge, 3), 3));
+            return profile;
+        }
         TextView button = kit.button(on ? "Following" : "Follow", null, on ? Kit.Look.OUTLINED : Kit.Look.FILLED, true,
             () -> app.verifiedVisit(target, on ? "Choose Following on this profile to stop" : "Choose Follow on this profile, then close"));
         button.setContentDescription((on ? "Following " : "Follow ") + name + ". Opens Substack");
