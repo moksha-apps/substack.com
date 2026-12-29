@@ -291,7 +291,8 @@ public final class MainActivity extends ComponentActivity {
         if (saved != null && saved.getInt("slot") == slot) {
             String before = saved.getString("route");
             var routes = saved.getStringArrayList("history");
-            if (returnable(before)) {
+            // A visit that was cut short can't say who is signed in now, so only Home is safe to ask for.
+            if (returnable(before) && !prefs.contains("visiting-" + slot)) {
                 path = before;
                 if (routes != null) for (String route : routes) if (returnable(route)) history.addLast(route);
             }
@@ -319,6 +320,40 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private String startupVisit, handle;
+
+    /**
+     * Where the reader was before a visit, and whose page that was. Someone else can sign in during any visit, so
+     * the reader comes back at Home and goes on from here only when the same account answers there.
+     */
+    private record Trip(String owner, String path, java.util.List<String> history, Bundle place) { }
+    private Trip trip;
+
+    private Trip leaveFor(boolean signingIn) {
+        Trip next = null;
+        if (observedScope != null && !signingIn && !sensitive(path)) {
+            Bundle place = new Bundle();
+            reader.savePosition(place);
+            next = new Trip(observedScope, path, new java.util.ArrayList<>(history), place);
+        }
+        prefs().edit().putBoolean("visiting-" + slot, true).apply();
+        history.clear();
+        path = "/";
+        back.setEnabled(false);
+        return next;
+    }
+
+    /** The account that left has answered at Home. */
+    private boolean resume(String owner) {
+        Trip last = trip;
+        trip = null;
+        if (last == null || !last.owner.equals(owner) || last.path.equals("/") || !path.equals("/")) return false;
+        history.addAll(last.history);
+        reader.destination(last.path);
+        reader.restorePosition(last.place, isDetail(last.path) && !history.isEmpty() ? history.peekLast() : last.path);
+        display(last.path);
+        return true;
+    }
+
     /** Substack is laid out for a phone, for a visit. Everything the reader reads needs the desktop page. */
     private boolean phone;
     /** The page that follows a visit is the only one that can say what came of it. */
@@ -394,12 +429,6 @@ public final class MainActivity extends ComponentActivity {
             invalidate();
             if (!website) {
                 returned = true;
-                if (signing) { // Whoever signed in starts at Home, and is proved there.
-                    history.clear();
-                    reader.places.clear();
-                    path = "/";
-                    back.setEnabled(false);
-                }
                 // The page can't be replaced from inside its own signal.
                 if (phone) main.execute(this::reload); else reload();
             } else playback.website();
@@ -566,6 +595,7 @@ public final class MainActivity extends ComponentActivity {
     void openConfirmed(String target) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
         history.clear();
+        trip = null;
         reader.arrive(direction(target), target, path);
         path = target;
         back.setEnabled(true);
@@ -575,6 +605,7 @@ public final class MainActivity extends ComponentActivity {
 
     void navigate(String target) {
         if (sensitive(target)) { reader.openSection(target); return; }
+        trip = null;
         if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1])
@@ -671,7 +702,7 @@ public final class MainActivity extends ComponentActivity {
     /** Shows the last copy of a page at once, after the same account answers. The live page then replaces it. */
     private void recall(long ticket) {
         JSONObject copy = lastOwner == null ? null : reader.keptPage(path);
-        if (copy == null) return;
+        if (copy == null || trip != null) return;
         String owner = lastOwner;
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket)) return;
@@ -699,8 +730,10 @@ public final class MainActivity extends ComponentActivity {
             signing = out = chosen = false;
             outSince = 0;
             outcome = null;
+            prefs().edit().remove("visiting-" + slot).apply();
             stayed(scope.get());
             if (lastOwner != null && !lastOwner.equals(scope.get())) {
+                trip = null;
                 playback.leave();
                 forgetPicks();
                 reader.wipe();
@@ -713,6 +746,7 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             lastOwner = scope.get();
+            if (resume(lastOwner)) return;
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             session.flushProfile();
             observe(ticket, scope.get());
@@ -1293,6 +1327,7 @@ public final class MainActivity extends ComponentActivity {
         lastOwner = failedDraft = checkedAtLaunch = null;
         savedVisit = null;
         limits.clear();
+        trip = null;
         forgetPicks();
         reader.forget();
         worker.execute(() -> dropShares(shared(), 0));
@@ -1564,6 +1599,7 @@ public final class MainActivity extends ComponentActivity {
         playback.stop();
         dirty = true;
         String wanted = target == null ? path : target;
+        trip = leaveFor(signing);
         relayout(true, () -> visit(wanted, detail, leave, shown));
     }
 
@@ -1571,7 +1607,6 @@ public final class MainActivity extends ComponentActivity {
     private static final String SIGNED_IN = "/?from=sign-in";
 
     private void visit(String target, String detail, Leaving leave, Runnable shown) {
-        if (!started) return; // The window left meanwhile. The reader comes back instead.
         boolean entering = "/sign-in".equals(target);
         long ticket = generation;
         session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(SIGNED_IN) : target).whenCompleteAsync((ok, failure) -> {
@@ -1727,6 +1762,10 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onStop() {
         started = returned = false;
         startupVisit = null;
+        if (phone && !website) { // A visit that never came to the screen isn't picked up later.
+            mounted = null;
+            signing = false;
+        }
         playback.hide();
         invalidate();
         super.onStop();
