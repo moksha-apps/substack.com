@@ -72,7 +72,8 @@ final class Downloads {
                 File[] spares = folder.listFiles((at, name) -> name.endsWith(".audio.old"));
                 if (spares != null) for (File spare : spares) settle(spare.getName().substring(0, spare.getName().length() - 10));
                 for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
-                    if (file(entry.getKey()).length() > 0) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
+                    JSONObject row = new JSONObject((String) entry.getValue());
+                    if (fits(row, file(entry.getKey()))) found.put(entry.getKey(), row);
                 } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
                 File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
                 if (parts != null) for (File part : parts) if (!WRITING.contains(part.getPath())) part.delete();
@@ -117,10 +118,13 @@ final class Downloads {
         }
     }
 
-    /** Recordings here that the list doesn't name. They stay until the person deletes them, as the list may be what is missing. */
+    /** Whether the file is as long as its record says. A shorter or longer one is damaged or belongs to something else. */
+    private static boolean fits(JSONObject row, File at) { return row.optLong("bytes") > 0 && row.optLong("bytes") == at.length(); }
+
+    /** Recordings here that the list doesn't name, or names with another size. They stay until the person deletes them, as the list may be what is missing. */
     private boolean unlisted(File at) {
         String name = at.getName();
-        return name.endsWith(".audio") && !index.contains(name.substring(0, name.length() - 6));
+        return name.endsWith(".audio") && find(reader.app, owner, name.substring(0, name.length() - 6)) == null;
     }
 
     /** Tells one file from another that took its name. */
@@ -170,8 +174,7 @@ final class Downloads {
 
     /** Whether the recording is there, its record can be read and names exactly this many bytes. An empty file is no recording. */
     private boolean whole(String id) {
-        JSONObject listed = find(reader.app, owner, id);
-        return listed != null && listed.optLong("bytes") > 0 && listed.optLong("bytes") == file(id).length();
+        return find(reader.app, owner, id) != null;
     }
 
     /** Ends a replacement. The earlier recording goes only once the new one is whole. Otherwise it takes its place back. */
@@ -203,10 +206,11 @@ final class Downloads {
 
     /** One finished download, looked up on the phone itself so it can be played while no page is open. */
     static JSONObject find(android.content.Context app, String owner, String id) {
-        if (id.isEmpty() || file(app, owner, id).length() == 0) return null;
+        if (id.isEmpty()) return null;
         try {
             String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
-            return saved == null ? null : new JSONObject(saved);
+            JSONObject row = saved == null ? null : new JSONObject(saved);
+            return row != null && fits(row, file(app, owner, id)) ? row : null;
         } catch (JSONException | ClassCastException damaged) { return null; }
     }
 
@@ -346,7 +350,7 @@ final class Downloads {
      */
     private boolean list(File part, Job job) {
         JSONObject listed = find(reader.app, owner, job.id);
-        if (listed != null && whole(job.id)) { job.row = listed; return true; }
+        if (listed != null) { job.row = listed; return true; }
         if (job.received <= 0 || part.length() != job.received || !settle(job.id)) return false;
         boolean before = file(job.id).exists();
         // A record without its file must not name the new one.
@@ -397,6 +401,7 @@ final class Downloads {
                     if (job.stopped) return "";
                     if (length > 0 && job.received != length) return "The download stopped early";
                     if (job.received == 0) return "Substack sent an empty recording";
+                    if (!audio(part)) return "Substack sent something that isn't a recording";
                 } finally { connection.disconnect(); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
@@ -412,6 +417,20 @@ final class Downloads {
                 WRITING.remove(part.getPath());
             }
         }
+    }
+
+    /** Whether the phone's own reader finds sound in it. Until then an earlier recording stays where it is. */
+    private static boolean audio(File at) {
+        var reader = new android.media.MediaExtractor();
+        try {
+            reader.setDataSource(at.getPath());
+            for (int i = 0; i < reader.getTrackCount(); i++) {
+                String type = reader.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME);
+                if (type != null && type.startsWith("audio/")) return true;
+            }
+            return false;
+        } catch (IOException | RuntimeException unreadable) { return false; }
+        finally { reader.release(); }
     }
 
     private void copy(HttpsURLConnection connection, File part, Job job) throws IOException {
