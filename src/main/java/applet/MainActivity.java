@@ -320,7 +320,26 @@ public final class MainActivity extends ComponentActivity {
             }, main);
     }
 
-    private String startupVisit;
+    private String startupVisit, handle;
+    /** Substack is laid out for a phone, for a visit. Everything the reader reads needs the desktop page. */
+    private boolean phone;
+    /** The page that follows a visit is the only one that can say what came of it. */
+    private boolean returned;
+    /** Waits for the page that is being laid out again. */
+    private Runnable mounted;
+    /** Which browser session counts. One that was closed here on purpose has nothing more to say. */
+    private Object link;
+
+    /** The layout belongs to the browser session, so another one needs a new session on the same profile. */
+    private void relayout(boolean phone, Runnable then) {
+        invalidate();
+        disconnectPage();
+        playback.pageReplaced();
+        this.phone = phone;
+        mounted = then;
+        reader.message("Opening Substack…", false);
+        connect(handle);
+    }
 
     void startVisit(String route) {
         if (!started || disconnected || switching || website) return;
@@ -332,10 +351,12 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void connect(String profile) {
+        handle = profile;
+        Object mine = link = new Object();
         new Session.Builder(Bindings.CONFIG, Bindings.MODULE).profile(profile)
-            .open(this, worker, fault -> main.execute(this::disconnect))
+            .open(this, worker, fault -> main.execute(() -> { if (link == mine) disconnect(); }))
             .whenCompleteAsync((client, error) -> {
-                if (isDestroyed() || disconnected || switching) {
+                if (isDestroyed() || disconnected || switching || link != mine) {
                     if (client != null) client.close();
                 } else if (error != null) disconnect();
                 else {
@@ -343,11 +364,14 @@ public final class MainActivity extends ComponentActivity {
                     root.removeAllViews();
                     signals = client.onSignal(this::signal);
                     client.mount("main", root, reader.screen, reader.paper,
-                        new SiteOptions(false, new DesktopPage()), fault -> fail(generation));
+                        new SiteOptions(false, phone ? null : new DesktopPage()), fault -> fail(generation));
                     playback.connected();
                     String visit = startupVisit;
                     startupVisit = null;
+                    Runnable next = mounted;
+                    mounted = null;
                     if (visit != null && started) site(visit);
+                    else if (next != null) next.run();
                     else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
                         prove(generation,SystemClock.elapsedRealtime() + 14000);
                     else read(false);
@@ -371,11 +395,18 @@ public final class MainActivity extends ComponentActivity {
             if (website) playback.stop(); // Someone else could sign in there.
             invalidate();
             if (!website) {
-                reload();
-                // Only the page that follows the visit can say what came of it.
-                if (leaving != null) leaving.ticket = generation;
+                returned = true;
+                if (signing) { // Whoever signed in starts at Home, and is proved there.
+                    history.clear();
+                    reader.places.clear();
+                    path = "/";
+                    back.setEnabled(false);
+                }
+                // The page can't be replaced from inside its own signal.
+                if (phone) main.execute(this::reload); else reload();
             } else playback.website();
         } else if (signal instanceof SessionSignal.Account account) {
+            if (phone) return; // Nothing is read there, so no proof is kept.
             // The page on its way out was drawn under a proof that has just ended.
             if (!account.getVerified()) reader.settle();
             if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null || reader.previewing()) {
@@ -589,10 +620,17 @@ public final class MainActivity extends ComponentActivity {
             path = "/";
             back.setEnabled(false);
         }
+        if (phone) {
+            dirty = true;
+            relayout(false, null);
+            return;
+        }
         String samePageEpoch = dirty ? null : epoch;
         invalidate(true);
         epoch = samePageEpoch;
         long ticket = generation;
+        if (returned && leaving != null) leaving.ticket = ticket;
+        returned = false;
         reader.destination(path);
         // Without a connection nothing else can arrive, so a post kept on this phone opens at once.
         // The same goes for one opened from Saved while nobody is signed in.
@@ -600,7 +638,7 @@ public final class MainActivity extends ComponentActivity {
         keptRoute = null;
         if ((offline() || out || kept) && isDetail(path) && openKept() && reader.openCopy()) return;
         if (out && path.equals("/")) drawOut();
-        else if (path.equals("/") && lastOwner == null) reader.welcome();
+        else if (path.equals("/") && lastOwner == null && !signing) reader.welcome(); // Home follows a sign-in directly.
         else {
             reader.message("Opening Substack…", false);
         }
@@ -1464,7 +1502,7 @@ public final class MainActivity extends ComponentActivity {
                 .whenCompleteAsync((found, failure) -> {
                     if (!current(ticket) || !owner.equals(observedScope)) return;
                     if (failure != null || !Boolean.TRUE.equals(found)) { reload(); return; }
-                    site(null);
+                    site(null, "Choose " + title);
                 }, main);
         }, main);
     }
@@ -1507,7 +1545,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void site(String target) {
-        site(target, "Close to return to your reader");
+        site(target, "/sign-in".equals(target) ? "Sign in here. Home opens by itself afterwards." : "Tap the bar at the bottom to return");
     }
 
     void site(String target, String detail) { site(target, detail, null, null); }
@@ -1516,21 +1554,30 @@ public final class MainActivity extends ComponentActivity {
         if (session == null || website) return;
         leaving = leave;
         signing = "/sign-in".equals(target);
+        returned = false;
         playback.stop();
-        invalidate();
-        long ticket = generation;
-        reader.message("Opening Substack…", false);
         dirty = true;
-        CompletableFuture<Boolean> ready = target == null ? CompletableFuture.completedFuture(true)
-            : session.loadPath("main", target);
-        ready.whenCompleteAsync((ok, failure) -> {
+        String wanted = target == null ? path : target;
+        relayout(true, () -> visit(wanted, detail, leave, shown));
+    }
+
+    /** Where Substack goes once someone has signed in. Nothing else leads there, so it ends the visit. */
+    private static final String SIGNED_IN = "/?from=sign-in";
+
+    private void visit(String target, String detail, Leaving leave, Runnable shown) {
+        if (!started) return; // The window left meanwhile. The reader comes back instead.
+        boolean entering = "/sign-in".equals(target);
+        long ticket = generation;
+        session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(SIGNED_IN) : target).whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
             if (leave != null) leave.until = SystemClock.elapsedRealtime() + 600_000;
-            visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent));
+            visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent, entering ? SIGNED_IN : ""));
             visit.whenCompleteAsync((opened, error) -> {
                 boolean open = error == null && opened;
                 if (open && leave != null) leave.opened = true;
+                // The sheet writes this too, but the phone's own buttons can cover that line.
+                if (open) android.widget.Toast.makeText(this, detail, android.widget.Toast.LENGTH_LONG).show();
                 if (open && shown != null) shown.run();
                 if (!open && leave != null && leaving == leave) {
                     if (current(ticket)) { invalidate(); unsure(); return; }
@@ -1592,16 +1639,28 @@ public final class MainActivity extends ComponentActivity {
         rememberEditor();
         disconnected = true;
         playback.leave();
-        close();
-        if (reader.screen.getParent() instanceof android.view.ViewGroup parent) parent.removeView(reader.screen);
-        root.removeAllViews();
-        root.addView(reader.screen);
+        invalidate();
+        if (episodeFiles != null) episodeFiles.close();
+        disconnectPage();
         reader.reconnect();
     }
 
     private void close() {
         invalidate();
         if (episodeFiles != null) episodeFiles.close();
+        closePage();
+    }
+
+    /** Ends the browser session and keeps the reader on the screen. */
+    private void disconnectPage() {
+        closePage();
+        if (reader.screen.getParent() instanceof android.view.ViewGroup parent) parent.removeView(reader.screen);
+        root.removeAllViews();
+        root.addView(reader.screen);
+    }
+
+    private void closePage() {
+        link = null;
         try { if (signals != null) signals.close(); } catch (IOException ignored) { }
         signals = null;
         if (session != null) session.close();
@@ -1662,7 +1721,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onStop() {
-        started = false;
+        started = returned = false;
         startupVisit = null;
         playback.hide();
         invalidate();
