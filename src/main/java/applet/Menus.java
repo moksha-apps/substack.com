@@ -432,7 +432,7 @@ final class Menus {
         Panel.Builder sheet = sheet("This post");
         if (app.shelf != null && app.shelf.mine()) {
             boolean saved = app.shelf.has(link);
-            sheet.item("bookmark", saved ? "Remove from saved" : "Save", () -> { if (saved) app.shelf.remove(java.util.Set.of(link)); else reader.saveStory(false); })
+            sheet.item("bookmark", saved ? "Remove from saved" : "Save", () -> { if (saved && app.shelf != null) app.shelf.offerRemoval(link); else reader.saveStory(false); })
                 .item("folder", saved ? "Change categories" : "Save to a category", () -> reader.saveStory(true));
         }
         sheet.item("link", "Copy link", () -> copy(link, "Link copied"))

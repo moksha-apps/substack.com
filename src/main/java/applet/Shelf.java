@@ -544,6 +544,9 @@ final class Shelf {
     /** The text kept with a save whose original is gone. */
     void copy(String link) { if (ready() && has(link)) pages.copy(book.items.get(link), true); }
 
+    /** From a post itself. It asks what Saved asks. */
+    void offerRemoval(String link) { if (editable() && has(link)) pages.remove(book.items.get(link), () -> { }); }
+
     void remove(Collection<String> links) {
         if (!editable()) return;
         List<Library.Item> gone = new ArrayList<>();

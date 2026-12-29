@@ -542,7 +542,7 @@ final class Saved {
             text.setPadding(kit.dp(16), kit.dp(6), kit.dp(16), kit.dp(gone ? 20 : 40));
             box.addView(text);
             if (gone && !closed) for (View choice : new View[]{kit.button("Keep the copy", Kit.Look.OUTLINED, page.panel::cancel),
-                    kit.button("Remove", Kit.Look.DANGER, () -> { page.panel.cancel(); shelf.remove(Set.of(item.link)); })}) {
+                    kit.button("Remove", Kit.Look.DANGER, () -> remove(item, page.panel::cancel))}) {
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(10));
                 box.addView(choice, at);
@@ -551,15 +551,18 @@ final class Saved {
         }, null);
     }
 
-    private void remove(Library.Item item) {
+    private void remove(Library.Item item) { remove(item, () -> { }); }
+
+    /** The one way to take a single post out of Saved. A note or a category is the person's own work, so that is asked first. */
+    void remove(Library.Item item, Runnable first) {
         if (!shelf.writable()) return;
         int tags = item.tags.size();
-        if (tags < 2 && item.note.isEmpty()) { shelf.remove(Set.of(item.link)); return; }
+        if (tags == 0 && item.note.isEmpty()) { first.run(); shelf.remove(Set.of(item.link)); return; }
         String where = tags == 0 ? "" : tags == 1 ? "in 1 category" : "in " + tags + " categories";
         String words = item.note.isEmpty() ? "It's " + where + ". It leaves " + (tags == 1 ? "it" : "all of them") + " too."
             : where.isEmpty() ? "It has a note. The note goes too." : "It's " + where + " and has a note. Both go too.";
         sheet(reader.readerDialog().setTitle("Remove from saved?").setMessage(words).danger()
-            .setNegativeButton("Keep", null).setPositiveButton("Remove", (d, i) -> shelf.remove(Set.of(item.link))));
+            .setNegativeButton("Keep", null).setPositiveButton("Remove", (d, i) -> { first.run(); shelf.remove(Set.of(item.link)); }));
     }
 
     private void removeMany(Set<String> links, Runnable then) {
