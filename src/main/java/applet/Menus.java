@@ -174,7 +174,7 @@ final class Menus {
             sheet.item("copy", "Copy link", () -> copy("https://substack.com" + target, "Link copied"));
         }
         if (pub != null) {
-            sheet.item("news", "Open publication", () -> reader.places.open(pub, name, row.optString("logo", row.optString("src")), null));
+            sheet.item("news", "Open publication", () -> reader.places.open(pub, name, row));
             sheet.item("mail", "Subscribe", () -> app.outside(pub.home + "subscribe"));
             sheet.item("copy", "Copy link", () -> copy(pub.home, "Link copied"));
         }
@@ -290,7 +290,7 @@ final class Menus {
     // Publications
 
     void publication(Publication pub, JSONObject about) {
-        reader.places.open(pub, about == null ? "" : about.optString("pub"), about == null ? "" : about.optString("logo"), null);
+        reader.places.open(pub, about == null ? "" : about.optString("pub"), about == null ? "" : about.optString("logo"));
     }
 
     // Tabs

@@ -51,6 +51,8 @@ final class Place {
     private JSONObject about, home;
     private String name, logo;
     private Boolean subscribed;
+    /** "free", "paid" or "founding" when Substack said which, otherwise empty. */
+    private final String plan;
     private boolean gone, failed, searching;
     private int tab, order, year;
     private Panel panel;
@@ -61,10 +63,11 @@ final class Place {
     /** The page this one was left for. Back from there comes back here. */
     private String away;
 
-    Place(Reader reader, Publication pub, String name, String logo, Boolean subscribed) {
+    Place(Reader reader, Publication pub, String name, String logo, Boolean subscribed, String plan) {
         this.reader = reader;
         this.pub = pub;
         this.subscribed = subscribed;
+        this.plan = plan;
         kit = reader.kit;
         this.name = name == null || name.isBlank() ? pub.host : name;
         this.logo = logo == null ? "" : logo;
@@ -473,9 +476,11 @@ final class Place {
         LinearLayout keys = kit.row();
         keys.setPadding(0, kit.dp(14), 0, 0);
         boolean on = Boolean.TRUE.equals(subscribed), plans = "enabled".equals(text(about, "payments_state"));
-        keys.addView(on ? kit.button("Subscribed", "check", Kit.Look.OUTLINED, false, this::manage)
+        boolean pays = on && (plan.equals("paid") || plan.equals("founding"));
+        String standing = !pays ? "Subscribed" : plan.equals("paid") ? "Paid subscriber" : "Founding member";
+        keys.addView(on ? kit.button(standing, "check", Kit.Look.OUTLINED, false, this::manage)
             : kit.button("Subscribe", Kit.Look.FILLED, this::subscribe), new LinearLayout.LayoutParams(0, -2, 1));
-        if (on && plans) {
+        if (pays || on && plans) {
             boolean stacked = reader.app.getResources().getConfiguration().fontScale > 1.3f;
             LinearLayout.LayoutParams at = stacked ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
             if (stacked) {
@@ -483,7 +488,9 @@ final class Place {
                 keys.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
                 at.topMargin = kit.dp(8);
             } else at.setMarginStart(kit.dp(10));
-            keys.addView(kit.button("Go paid", Kit.Look.FILLED, this::plans), at);
+            // Someone whose plan is unknown may already pay, so they are only shown the plans.
+            keys.addView(pays ? kit.button("Open chat", Kit.Look.FILLED, () -> site("chat"))
+                : kit.button(plan.equals("free") ? "Go paid" : "See plans", Kit.Look.FILLED, this::plans), at);
         }
         box.addView(keys);
         return box;
@@ -568,7 +575,7 @@ final class Place {
             titled = true;
             String title = text(other, "name"), mark = picture(text(other, "logo_url"), 128);
             box.addView(kit.line(reader.cards.face(mark, title, 44, false), title, text(other, "hero_text"), kit.chevron(), kit.p.ink,
-                () -> reader.places.open(place, title, mark, null)));
+                () -> reader.places.open(place, title, mark)));
             box.addView(kit.hairline());
         }
         return box;
@@ -722,7 +729,7 @@ final class Place {
     }
 
     private void plans() {
-        sheet("Go paid").setMessage("Plans and payment open on Substack's own page. The applet never handles your card.")
+        sheet(plan.equals("free") ? "Go paid" : "Paid plans").setMessage("Plans and payment open on Substack's own page. The applet never handles your card.")
             .setPositiveButton("See plans", (d, i) -> site("subscribe")).setNegativeButton("Not now", null).show();
     }
 

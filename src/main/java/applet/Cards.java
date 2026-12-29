@@ -426,7 +426,7 @@ final class Cards {
         if ("profile".equals(row.optString("category"))) app.navigate(android.net.Uri.parse(target).getPath());
         else if (MainActivity.isPodcastList(target)) app.navigate(target);
         else if (Publication.root(target) != null)
-            reader.places.open(Publication.root(target), row.optString("title"), row.optString("logo", row.optString("src")), null);
+            reader.places.open(Publication.root(target), row.optString("title"), row);
         else app.link(target);
     }
 
@@ -437,7 +437,7 @@ final class Cards {
             kit.icon("dots", "Options for " + parts[0], kit.p.muted, () -> reader.rowMenu(row)), kit.p.ink, () -> {
                 Publication pub = Publication.root(row.optString("target"));
                 if (pub == null) app.link(row.optString("target"));
-                else reader.places.open(pub, parts[0], row.optString("logo", row.optString("src")), null);
+                else reader.places.open(pub, parts[0], row);
             });
     }
 

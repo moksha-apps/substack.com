@@ -559,7 +559,7 @@ public final class MainActivity extends ComponentActivity {
             if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(route))) navigate(route);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else if (uri.getHost().endsWith(".substack.com") && !uri.getHost().equals("support.substack.com") && Publication.root(url) != null)
-            reader.places.open(Publication.root(url), "", "", null);
+            reader.places.open(Publication.root(url), "", "");
         else if (uri.getPath() != null && uri.getPath().matches("/p/[a-zA-Z0-9_.-]+")) post(url, uri);
         else outside(url);
     }

@@ -10,13 +10,21 @@ final class Places {
 
     Places(Reader reader) { this.reader = reader; }
 
-    void open(Publication pub, String name, String logo, Boolean subscribed) {
+    /** Opens the publication a row names. A row of the reader's own list says what they get from it. */
+    void open(Publication pub, String name, JSONObject row) {
+        boolean theirs = reader.subscriptions();
+        open(pub, name, row.optString("logo", row.optString("src")), theirs ? true : null, theirs ? row.optString("plan") : "");
+    }
+
+    void open(Publication pub, String name, String logo) { open(pub, name, logo, null, ""); }
+
+    private void open(Publication pub, String name, String logo, Boolean subscribed, String plan) {
         JSONObject about = reader.page == null ? null : reader.page.optJSONObject("about");
         if (about != null && subscribed == null && about.has("subscribed")) {
             Publication here = Publication.from(about.optString("home") + (about.optString("home").endsWith("/") ? "" : "/"));
             if (here != null && here.host.equals(pub.host)) subscribed = about.optBoolean("subscribed");
         }
-        Place place = new Place(reader, pub, name, logo, subscribed);
+        Place place = new Place(reader, pub, name, logo, subscribed, plan);
         if (open.size() == 8) open.removeFirst();
         open.addLast(place);
         place.show();

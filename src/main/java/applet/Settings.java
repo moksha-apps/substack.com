@@ -158,7 +158,7 @@ final class Settings {
         JSONObject mine = reader.myPublication();
         Publication home = mine == null ? null : Publication.from(mine.optString("home"));
         if (home != null) box.addView(kit.line("globe", mine.optString("pub").isEmpty() ? home.host : mine.optString("pub"), subscribers(mine), kit.chevron(),
-            () -> { if (reader.myPublication() != null) reader.places.open(home, mine.optString("pub"), mine.optString("logo"), null); }));
+            () -> { if (reader.myPublication() != null) reader.places.open(home, mine.optString("pub"), mine.optString("logo")); }));
         if (!reader.myPath().isEmpty()) box.addView(kit.line("news", "Posts", null, kit.chevron(), () -> leave(() -> app.visit(reader.myPath() + "/posts", true))));
         if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "On this phone", kit.count(Drafts.count(app, app.owner())), () -> app.showDrafts(1)));
         box.addView(kit.line("gear", "Subscribers, money and design", "On Substack's page", kit.chevron(), there("Choose your publication")));
