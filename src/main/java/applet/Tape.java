@@ -141,6 +141,13 @@ final class Tape implements Sound.Holder {
     /** The download that was looked at, and its fingerprint when nothing says that these are the bytes that arrived. */
     private Downloads.Match seen;
     private String unproved = "";
+    /** The person said to play that very file before its fingerprint was known. It holds for that one press. */
+    private record Agreed(Start start, Downloads.Match file) {
+        boolean covers(Start one, Downloads.Match other) {
+            return one != null && one == start && file.print().equals(other.print()) && file.row().optString("job").equals(other.row().optString("job"));
+        }
+    }
+    private Agreed agreed;
     /** The person has to say whether that file plays. */
     private boolean doubted;
     private int request, from;
@@ -507,9 +514,12 @@ final class Tape implements Sound.Holder {
         Downloads.Match file = seen;
         if (download) FILES.execute(() -> {
             if (two) Downloads.choose(context, of, id, about);
-            Downloads.vouch(context, of, id, file, digest);
+            if (!digest.isEmpty()) Downloads.vouch(context, of, id, file, digest);
         });
-        turn(row, from, press(id, fresh()), true, download);
+        Start next = press(id, fresh());
+        // The file is read once, when it opens, and only as long as this press waits for it.
+        agreed = download && digest.isEmpty() && file != null ? new Agreed(next, file) : null;
+        turn(row, from, next, true, download);
     }
 
     /**
@@ -693,6 +703,7 @@ final class Tape implements Sound.Holder {
         double rate = rate();
         long bytes = row.optLong("bytes");
         String of = owner, id = Downloads.id(row);
+        boolean agrees = file != null && agreed != null && agreed.covers(one, file);
         FILES.execute(() -> {
             LocalAudio made = null;
             boolean another = false;
@@ -701,6 +712,10 @@ final class Tape implements Sound.Holder {
             try {
                 if (file != null) open = Downloads.open(context, of, id, file, () -> one != null && one.live());
                 another = file != null && open == null;
+                if (open != null && agrees && open.word() == Downloads.Word.UNPROVED && one.live()) {
+                    Downloads.vouch(context, of, id, file, open.digest());
+                    open = new Downloads.Opened(open.file(), open.digest(), Downloads.Word.KNOWN);
+                }
                 if (open != null && open.word() != Downloads.Word.KNOWN) open.close();
                 else if (!another) made = new LocalAudio(open == null ? null : open.file(), bytes, stream, place, rate, beat);
             } catch (IOException unreadable) { if (stream != null) stream.close(); /* Said below. */ }

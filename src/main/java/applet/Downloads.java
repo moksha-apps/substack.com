@@ -352,20 +352,10 @@ final class Downloads {
         } finally { if (!whole) file.close(); }
     }
 
-    /** The person said to play exactly these bytes. Without a fingerprint it is taken from the file they were asked about. */
+    /** The person said to play exactly these bytes. */
     static void vouch(android.content.Context app, String owner, String id, Match seen, String digest) {
         if (!seen.row().optString("digest").isEmpty()) return;
-        String mark = digest;
-        if (mark.isEmpty()) {
-            try {
-                Opened now = open(app, owner, id, seen, () -> true);
-                if (now == null) return;
-                now.close();
-                mark = now.digest();
-            } catch (IOException unreadable) { return; } // Playing it says so.
-        }
-        String said = mark;
-        note(app, owner, id, seen.row(), row -> row.put("vouched", said));
+        note(app, owner, id, seen.row(), row -> row.put("vouched", digest));
     }
 
     private static java.security.MessageDigest sha() {
