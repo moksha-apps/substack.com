@@ -761,7 +761,10 @@ final class Reader {
     }
 
     void preview(JSONObject data) {
+        String part = part(data.optString("path")), said = health.get(part);
         show(data);
+        // An earlier copy says nothing about how the site reads now.
+        if (said == null) health.remove(part); else health.put(part, said);
         preview = true;
         refreshing(true);
     }

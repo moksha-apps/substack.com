@@ -1363,6 +1363,10 @@ startAgent(definePageModule({
         return {status: 'unknown'};
       return {status: 'unrecognized'};
     },
+    canWrite(_args: Record<string, never>, doc: Document) {
+      return doc.location.origin === 'https://substack.com' && doc.location.pathname === '/' && !!owner(doc) &&
+        doc.querySelectorAll(createSelector).length === 1;
+    },
     // Says that nobody is signed in only when Substack's own session data says so outright.
     // A Sign in button proves nothing: it can be drawn before the account is, or stand in a sheet.
     accountState(_args: Record<string, never>, doc: Document) {

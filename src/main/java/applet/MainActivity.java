@@ -675,6 +675,23 @@ public final class MainActivity extends ComponentActivity {
         read(true);
     }
 
+    /** Loads a page without leaving the one that is open: Back and the pages behind it stay as they were. */
+    void peek(String target) { display(target); }
+
+    /** Whether Home shows the one control that starts a note. Nothing is pressed. */
+    void canWrite(java.util.function.Consumer<Boolean> report) {
+        long ticket = generation;
+        boolean[] answered = {false};
+        java.util.function.Consumer<Boolean> once = found -> {
+            if (answered[0]) return;
+            answered[0] = true;
+            report.accept(found);
+        };
+        handler.postDelayed(() -> once.accept(false), 8000);
+        session.control("main", "canWrite", "{}", JSON, "true"::equals)
+            .whenCompleteAsync((found, failure) -> once.accept(current(ticket) && failure == null && Boolean.TRUE.equals(found)), main);
+    }
+
     void back() { back.handleOnBackPressed(); }
     void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 

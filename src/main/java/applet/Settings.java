@@ -284,7 +284,7 @@ final class Settings {
         LinearLayout box = kit.column();
         box.addView(kit.line((String) null, "Version", null, kit.mono(version == null || version.isBlank() ? "Development build" : version, kit.p.muted), null));
         box.addView(kit.line((String) null, "How this applet works", null, kit.chevron(), this::how));
-        box.addView(kit.line((String) null, "Check for site changes", null, kit.chevron(), this::check));
+        box.addView(kit.line((String) null, "Check for site changes", null, kit.chevron(), () -> new SiteCheck(reader, app).open()));
         box.addView(kit.line((String) null, "Terms and privacy", "On Substack's page", kit.chevron(), () -> leave(() -> app.site("/tos"))));
         box.addView(kit.line((String) null, "Licences", null, kit.chevron(), this::licences));
         page("About", box);
@@ -310,29 +310,5 @@ final class Settings {
         box.addView(kit.line((String) null, "IBM Plex Mono", "SIL Open Font License 1.1", kit.chevron(), () -> leave(() -> app.link("https://openfontlicense.org/"))));
         box.addView(kit.line((String) null, "AndroidX and Kotlin", "Apache License 2.0", kit.chevron(), () -> leave(() -> app.link("https://www.apache.org/licenses/LICENSE-2.0"))));
         page("Licences", box);
-    }
-
-    /** What the applet could read of each part, from the last time that part was open. */
-    private void check() {
-        LinearLayout box = kit.column();
-        String[] parts = {"Home", "Inbox", "Podcasts", "Chat"}, routes = {"/", "/inbox", "/inbox/podcasts", "/chat"};
-        for (int i = 0; i < parts.length; i++) {
-            String route = routes[i], state = reader.health.get(parts[i]);
-            box.addView(kit.line((String) null, parts[i], state == null ? "Not opened yet. Tap to open it." : state,
-                state != null && state.equals("Working") ? kit.glyph("check", kit.p.accent, 20) : kit.chevron(), () -> leave(() -> reader.openSection(route))));
-        }
-        box.addView(kit.line((String) null, "Writing", "Checked each time you post a note", null, null));
-        TextView result = kit.note("");
-        result.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        LinearLayout foot = kit.column();
-        foot.setPadding(kit.dp(16), kit.dp(18), kit.dp(16), kit.dp(16));
-        foot.addView(kit.button("Check the open page", "refresh", Kit.Look.OUTLINED, false, () -> {
-            result.setText("Checking…");
-            app.checkSite(result::setText);
-        }));
-        result.setPadding(0, kit.dp(12), 0, 0);
-        foot.addView(result);
-        box.addView(foot);
-        page("Site check", box);
     }
 }
