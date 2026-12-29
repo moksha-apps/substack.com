@@ -567,7 +567,6 @@ final class Kit {
     /** Empty and failed pages share one quiet drawing, a title, a sentence and up to two ways on. */
     LinearLayout empty(boolean failed, String title, String detail, View... actions) {
         LinearLayout page = column();
-        page.setGravity(Gravity.CENTER_HORIZONTAL);
         page.setPadding(dp(28), dp(44), dp(28), dp(60));
         ImageView art = new ImageView(context);
         art.setImageDrawable(new Vista(p, failed));
@@ -575,21 +574,21 @@ final class Kit {
         page.addView(art, dp(120), dp(120));
         TextView head = text(title, 23, 700, p.heading);
         head.setLetterSpacing(-.02f);
-        head.setGravity(Gravity.CENTER);
         head.setPadding(0, dp(18), 0, 0);
         ViewCompat.setAccessibilityHeading(head, true);
         page.addView(head);
         if (detail != null) {
             TextView words = text(detail, 15, 400, p.muted);
-            words.setGravity(Gravity.CENTER);
             words.setLineSpacing(0, 1.3f);
             words.setPadding(0, dp(10), 0, dp(12));
             page.addView(words);
         }
-        for (View action : actions) if (action != null) {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+        Wrap ways = new Wrap(context, dp(10));
+        for (View action : actions) if (action != null) ways.addView(action);
+        if (ways.getChildCount() > 0) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
             params.topMargin = dp(10);
-            page.addView(action, params);
+            page.addView(ways, params);
         }
         return page;
     }

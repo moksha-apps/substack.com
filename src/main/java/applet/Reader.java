@@ -1676,13 +1676,15 @@ final class Reader {
         if (article && !note) view.addFooterView(story.ending(), null, false);
         more = kit.button(continuation(page), null, Kit.Look.PLAIN, false, this::tapMore);
         LinearLayout foot = kit.column();
-        foot.setPadding(dp(16), dp(10), dp(16), dp(Topics.feed(path) ? 84 : 26));
+        foot.setPadding(0, dp(10), 0, dp(Topics.feed(path) ? 84 : 26));
         if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "That's everyone" + since(), "Older notes are on each person's page.",
             kit.button("Go to For you", null, Kit.Look.OUTLINED, true, () -> app.navigate("/"))));
         blank = new android.widget.FrameLayout(app);
         foot.addView(blank, -1, -2);
         fillBlank();
-        foot.addView(more, -1, -2);
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
+        wide.setMargins(dp(16), 0, dp(16), 0);
+        foot.addView(more, wide);
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;
