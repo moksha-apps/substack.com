@@ -116,7 +116,8 @@ final class You {
 
     void firstUse(String owner) {
         String key = "welcome-" + owner;
-        if (reader.prefs.getBoolean(key, false) || reader.contents != null && reader.contents.isShowing()) return;
+        // It never covers a sheet the person opened while the account was checked. It comes at the next start instead.
+        if (reader.prefs.getBoolean(key, false) || Panel.any() || reader.contents != null && reader.contents.isShowing()) return;
         // It counts as seen once the person answers it. When it closes by itself, it comes again.
         Runnable seen = () -> reader.prefs.edit().putBoolean(key, true).apply();
         reader.contents = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Make Substack yours")
