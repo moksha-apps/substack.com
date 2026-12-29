@@ -71,6 +71,8 @@ final class Reader {
     boolean newest;
     private String lastMessage;
     private boolean lastRetry;
+    /** The page answered, and there is nothing on it. Its words differ from list to list, so they can't tell. */
+    private boolean nothing;
 
     ListView list;
     BaseAdapter adapter;
@@ -202,7 +204,7 @@ final class Reader {
             stage.prepare(Stage.Move.NONE, null);
             show(same);
         } else if (showingWelcome()) welcome();
-        else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
+        else if (lastMessage != null) message(lastMessage, lastRetry, confirmed, nothing);
         else if (unmuted) loud(); else reconnect();
     }
 
@@ -1252,7 +1254,7 @@ final class Reader {
             if (reply.data() == null && !reply.gone()) asked = "";
             if (!reply.gone() || !target.equals(destination) || page != null) return;
             gone = target;
-            if (lastRetry) message(lastMessage, true, confirmed);
+            if (lastRetry) message(lastMessage, true, confirmed, nothing);
         });
     }
 
@@ -1269,12 +1271,15 @@ final class Reader {
         return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.", saved);
     }
 
-    void message(String status, boolean retry, boolean verified) {
+    void message(String status, boolean retry, boolean verified) { message(status, retry, verified, false); }
+
+    private void message(String status, boolean retry, boolean verified, boolean empty) {
         if ("Welcome".equals(status)) { welcome(); return; }
         clear();
         lastMessage = status;
         lastRetry = retry;
         confirmed = verified;
+        nothing = empty;
         bars.draw();
         if (!retry) {
             String now = System.identityHashCode(kit) + destination;
@@ -1333,7 +1338,7 @@ final class Reader {
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
         if (offline && !held(status)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
-        if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
+        if (nothing) {
             if (destination.equals("/inbox/podcasts/saved")) return new String[]{"Nothing saved yet", "Save an episode on Substack to come back to it here.", "podcasts"};
             if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
             if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
@@ -1540,7 +1545,7 @@ final class Reader {
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
             // Substack says there is nothing here now, so the earlier page may not come back either.
             if (!empty.isEmpty()) { kept.remove(data.optString("path")); unbuild(data.optString("path")); }
-            message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
+            message(empty.isEmpty() ? "No readable items yet" : empty, true, true, true);
             return;
         }
         String path = data.optString("path");
