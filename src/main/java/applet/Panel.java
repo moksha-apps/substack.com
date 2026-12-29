@@ -412,8 +412,7 @@ final class Panel {
         layer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (focus != null) focus.clearFocus();
         layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        int at = host.indexOfChild(layer);
-        if (at > 0 && at == host.getChildCount() - 1) uncover(host.getChildAt(at - 1));
+        restore(host);
         float shade = layer.progress;
         takeOver();
         switch (spec.kind) {
@@ -469,10 +468,22 @@ final class Panel {
         open.remove(this);
         host.removeView(layer);
         if (spec.tint != null) icons(spec.app, kit, false);
-        int top = host.getChildCount() - 1;
-        if (top >= 0) uncover(host.getChildAt(top));
+        restore(host);
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
+    }
+
+    /**
+     * Gives keys and screen readers back to what is in front now: the highest panel that stays, or else the page. A
+     * panel on its way out and a short message above don't count, wherever they lie.
+     */
+    private static void restore(ViewGroup host) {
+        for (int i = host.getChildCount() - 1; i >= 0; i--) {
+            View one = host.getChildAt(i);
+            if (one instanceof Layer layer && layer.left()) continue;
+            uncover(one);
+            if (one instanceof Layer) return;
+        }
     }
 
     private static void uncover(View under) {
