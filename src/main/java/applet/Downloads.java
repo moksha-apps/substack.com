@@ -35,8 +35,8 @@ final class Downloads {
         private volatile String sound;
         volatile long received, total;
         volatile boolean stopped;
-        /** An unlisted recording was moved aside for this one. */
-        private volatile boolean replaced;
+        /** The recording is whole, listed and there to stay. Decided with the files and not on the screen. */
+        private volatile boolean accepted;
         /** Added by the setting and not by a tap, so the setting and the connection are looked at before every request. */
         final boolean automatic;
         private volatile HttpsURLConnection connection;
@@ -72,7 +72,7 @@ final class Downloads {
                 File[] spares = folder.listFiles((at, name) -> name.endsWith(".audio.old"));
                 if (spares != null) for (File spare : spares) settle(spare.getName().substring(0, spare.getName().length() - 10));
                 for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
-                    if (file(entry.getKey()).isFile()) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
+                    if (file(entry.getKey()).length() > 0) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
                 } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
                 File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
                 if (parts != null) for (File part : parts) if (!WRITING.contains(part.getPath())) part.delete();
@@ -138,10 +138,10 @@ final class Downloads {
     /** Where an unlisted recording waits while another one takes its name. */
     private File spare(String id) { return new File(folder, id + ".audio.old"); }
 
-    /** Whether the recording is there, its record can be read and names exactly this many bytes. */
+    /** Whether the recording is there, its record can be read and names exactly this many bytes. An empty file is no recording. */
     private boolean whole(String id) {
         JSONObject listed = find(reader.app, owner, id);
-        return listed != null && listed.has("bytes") && listed.optLong("bytes") == file(id).length();
+        return listed != null && listed.optLong("bytes") > 0 && listed.optLong("bytes") == file(id).length();
     }
 
     /** Ends a replacement. The earlier recording goes only once the new one is whole. Otherwise it takes its place back. */
@@ -161,12 +161,10 @@ final class Downloads {
         else if (out) settle(id); // Otherwise both files stay, and the next start decides between them.
     }
 
-    /** The download was not stopped, so its recording stays and the earlier one can go. */
-    private boolean accept(String id) {
-        synchronized (Downloads.class) {
-            settle(id);
-            return find(reader.app, owner, id) != null;
-        }
+    /** Whether what is listed is the recording this download put there or found there, and all of it. */
+    private boolean arrived(Job job) {
+        JSONObject listed = find(reader.app, owner, job.id);
+        return listed != null && listed.optString("job").equals(job.row.optString("job")) && whole(job.id);
     }
 
     static File file(android.content.Context app, String owner, String id) {
@@ -175,7 +173,7 @@ final class Downloads {
 
     /** One finished download, looked up on the phone itself so it can be played while no page is open. */
     static JSONObject find(android.content.Context app, String owner, String id) {
-        if (id.isEmpty() || !file(app, owner, id).isFile()) return null;
+        if (id.isEmpty() || file(app, owner, id).length() == 0) return null;
         try {
             String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
             return saved == null ? null : new JSONObject(saved);
@@ -288,27 +286,27 @@ final class Downloads {
     private void finish(Job job, String problem) {
         if (running == job) running = null;
         if (jobs.get(job.id) == job) jobs.remove(job.id);
-        if (job.stopped || closed) discard(job);
-        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
-        else if (!accept(job.id)) reader.notice(UNKEPT, "Try again", () -> start(job.row, false));
-        else {
+        if (job.accepted) {
+            // It can be stopped a moment after it was finished. It is here then, so the list says so.
             kept.put(job.id, job.row);
-            reader.notice("Downloaded", "View", reader::downloads);
-        }
+            if (!job.stopped) reader.notice("Downloaded", "View", reader::downloads);
+        } else if (job.stopped) { /* Nothing of it is left. */ }
+        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
+        else reader.notice(UNKEPT, "Try again", () -> start(job.row, false));
         reader.downloaded();
         next();
         changed();
     }
 
-    /** Takes back what a stopped download listed. The same episode from another download stays. */
-    private void discard(Job job) {
-        synchronized (Downloads.class) {
-            JSONObject listed = find(reader.app, owner, job.id);
-            if (listed == null || !job.key.equals(listed.optString("job"))) return;
-            // A list opened since then found the new recording whole and let the earlier one go, so this is the only one.
-            if (job.replaced && !spare(job.id).isFile()) return;
-            withdraw(job.id);
-        }
+    /**
+     * Ends the download next to the files, so a closed screen can neither keep a stopped one nor lose a finished one.
+     * It runs under the lock that also covers {@link #list}. The same episode from another download is left alone.
+     */
+    private boolean conclude(Job job) {
+        if (!job.stopped && arrived(job) && settle(job.id)) return job.accepted = true;
+        JSONObject listed = find(reader.app, owner, job.id);
+        if (listed != null && job.key.equals(listed.optString("job"))) withdraw(job.id);
+        return false;
     }
 
     /**
@@ -318,13 +316,12 @@ final class Downloads {
      */
     private boolean list(File part, Job job) {
         JSONObject listed = find(reader.app, owner, job.id);
-        if (listed != null) { job.row = listed; return true; }
-        if (part.length() != job.received || !settle(job.id)) return false;
+        if (listed != null && whole(job.id)) { job.row = listed; return true; }
+        if (job.received <= 0 || part.length() != job.received || !settle(job.id)) return false;
         boolean before = file(job.id).exists();
         // A record without its file must not name the new one.
         if (!before && index.contains(job.id) && !index.edit().remove(job.id).commit()) return false;
         if (before && !file(job.id).renameTo(spare(job.id))) return false;
-        job.replaced = before;
         if (!part.renameTo(file(job.id))) { settle(job.id); return false; }
         try {
             job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key);
@@ -369,10 +366,11 @@ final class Downloads {
                     copy(connection, part, job);
                     if (job.stopped) return "";
                     if (length > 0 && job.received != length) return "The download stopped early";
+                    if (job.received == 0) return "Substack sent an empty recording";
                 } finally { connection.disconnect(); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
-                    return list(part, job) ? "" : UNKEPT;
+                    return list(part, job) && conclude(job) ? "" : UNKEPT;
                 }
             }
         } catch (IOException | RuntimeException failure) {
@@ -386,10 +384,13 @@ final class Downloads {
         }
     }
 
-    private static void copy(HttpsURLConnection connection, File part, Job job) throws IOException {
+    private void copy(HttpsURLConnection connection, File part, Job job) throws IOException {
         try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
             byte[] buffer = new byte[65536];
+            long asked = 0;
             for (int n; !job.stopped && (n = in.read(buffer)) != -1;) {
+                // The phone can leave Wi-Fi halfway. An automatic download ends there.
+                if (job.received - asked >= 1 << 20) { asked = job.received; if (lapsed(job)) return; }
                 if (job.received + n > LARGEST) throw new IOException();
                 out.write(buffer, 0, n);
                 job.received += n;
