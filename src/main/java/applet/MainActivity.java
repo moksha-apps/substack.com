@@ -640,6 +640,7 @@ public final class MainActivity extends ComponentActivity {
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
+        again = null;
         ownProfile = false;
         composeOnHome = quoted = null;
         // A question about one account's files or changes ends with its proof. The next proof asks again.
@@ -837,15 +838,23 @@ public final class MainActivity extends ComponentActivity {
     void back() { back.handleOnBackPressed(); }
     void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
 
+    /** Chat or Activity, asked for again while nobody was proved, and who had agreed to open it. Any other page ends it. */
+    private record Again(String owner, String target) {}
+    private Again again;
+
     /**
-     * Try again, under a page that didn't open. Chat and Activity were already agreed to for this account,
-     * so the press opens them without asking a second time. Any other account is still asked.
+     * Try again, under a page that didn't open. Loading Chat or Activity marks things as read, and nobody is proved
+     * under a page that failed. So Home loads first and says who is signed in. One press leads to one try.
      */
     void again() {
         if (!sensitive(path)) { reload(); return; }
-        if (lastOwner == null || !prefs().getBoolean("opens-" + lastOwner + path, false)) { reader.openSection(path); return; }
-        proofAttempts = recoveryAttempts = 0;
-        read(true, true);
+        if (observedScope != null) { reader.openSection(path); return; }
+        if (offline()) { reader.notice("You're still offline"); return; }
+        if (!expected()) { navigate("/"); return; }
+        Again next = new Again(lastOwner, path);
+        navigate("/");
+        again = next;
+        reader.notice("Checking your account first");
     }
 
     private void read(boolean load) { read(load, false); }
@@ -938,11 +947,17 @@ public final class MainActivity extends ComponentActivity {
                 history.clear();
                 away = due = null;
                 lastOwner = scope.get();
+                Again next = again;
                 display("/");
+                again = next; // Someone else answered, so they are asked.
                 return;
             }
             lastOwner = carried = scope.get();
             if (resume(lastOwner)) return;
+            if (again != null && again.owner.equals(lastOwner) && prefs().getBoolean("opens-" + lastOwner + again.target, false)) {
+                openConfirmed(again.target);
+                return;
+            }
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             // The last copy of this page shows now that the same account has answered. The live page then replaces it.
             JSONObject copy = trip == null && !reader.hasRows() ? reader.keptPage(path) : null;
@@ -1123,6 +1138,9 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                             if (!unsaved) offerReopen(owner);
+                            Again next = again;
+                            again = null;
+                            if (next != null) reader.menus.askSection(next.target);
                             askAgain();
                             oldChange();
                             copySaves();

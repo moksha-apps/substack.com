@@ -941,7 +941,9 @@ final class Reader {
             if (destination.equals(gone)) { stage.show(kit.scroll(missing())); return; }
             lookFor(destination);
         }
-        TextView again = kit.button("Try again", "refresh", Kit.Look.FILLED, false, app::again);
+        // Without an account there is nobody to open Chat or Activity for.
+        boolean home = !offline && MainActivity.sensitive(destination) && !app.expected();
+        TextView again = kit.button(home ? "Go to Home" : "Try again", home ? "home" : "refresh", Kit.Look.FILLED, false, app::again);
         TextView site = kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.site(null));
         noteHealth(status);
         String[] words = words(status, offline);

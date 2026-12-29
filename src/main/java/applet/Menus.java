@@ -38,10 +38,14 @@ final class Menus {
     /** Chat and Activity can mark things as read, so they ask once for each account. */
     void openSection(String route) {
         if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
-        String owner = app.owner(), original = reader.destination;
+        String owner = app.owner();
         if (owner == null) { reader.notice("Still checking your account"); return; }
-        String key = "opens-" + owner + route;
-        if (reader.prefs.getBoolean(key, false)) { app.openConfirmed(route); return; }
+        if (reader.prefs.getBoolean("opens-" + owner + route, false)) app.openConfirmed(route); else askSection(route);
+    }
+
+    void askSection(String route) {
+        String owner = app.owner(), original = reader.destination, key = "opens-" + owner + route;
+        if (owner == null) return;
         show(reader.readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
             .setMessage("Substack marks things as read when this page loads. You won't be asked again.")
             .setNegativeButton("Cancel", null).setPositiveButton("Open", (d, i) -> {
