@@ -254,6 +254,8 @@ public final class MainActivity extends ComponentActivity {
     private boolean commentsBusy, waitingForComments;
     Playback playback;
     private String observedScope;
+    /** Counts the first answers that proved the account here. */
+    private long proofs;
     private boolean ownProfile;
     private String composeOnHome;
     static final Codec<String> JSON = new Codec<>() {
@@ -696,8 +698,37 @@ public final class MainActivity extends ComponentActivity {
         reader.wipe(asks);
     }
 
+    /**
+     * Substack shows another page than the one that was asked for. Nobody is proved here until the right one answers,
+     * so what belongs to the account closes and hides, and what still waited to open for it never does. The page stays
+     * subscribed. When the right one answers, also by coming back, it counts as a first answer and opens it all again.
+     * A note that was asked for stays asked for, and a check of comments that is under way ends by itself.
+     */
+    private void disown() {
+        if (observedScope == null && !reader.hasRows()) return; // Nobody was accepted here yet.
+        rememberEditor();
+        reader.expire(); // First, as closing the editors below makes the keyboard hand over what it has.
+        carried = null;
+        release();
+        reader.wipe(true);
+    }
+
     /** Ends every request for the page that was open. */
     private void retire() {
+        release();
+        commentsBusy = waitingForComments = false;
+        composeOnHome = quoted = null;
+        generation++;
+        outSince = 0;
+        epoch = null;
+        if (subscription != null) subscription.close();
+        subscription = null;
+        if (visit != null) visit.cancel(false);
+        visit = null;
+    }
+
+    /** Closes what the proved account had open here: its files, its editors and its questions. */
+    private void release() {
         reader.screen.letGo();
         expanding = retryExpansion = false;
         if (!website) playback.prompted();
@@ -707,24 +738,15 @@ public final class MainActivity extends ComponentActivity {
         articleDraft = null;
         if (draft != null) draft.close();
         draft = null;
-        commentsBusy = waitingForComments = false;
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
         unask();
         ownProfile = false;
-        composeOnHome = quoted = null;
         // A question about one account's files or changes ends with its proof. The next proof asks again.
         if (askingAgain != null) askingAgain.dismiss();
         if (warning != null) warning.dismiss();
         askingAgain = warning = null;
-        generation++;
-        outSince = 0;
-        epoch = null;
-        if (subscription != null) subscription.close();
-        subscription = null;
-        if (visit != null) visit.cancel(false);
-        visit = null;
     }
 
     boolean current(long ticket) {
@@ -1058,7 +1080,7 @@ public final class MainActivity extends ComponentActivity {
         return samePage(path.replaceFirst("[?#].*$", ""), site.route);
     }
 
-    /** This document showed another address than the one asked for, and the player lost its proof with that. */
+    /** This document showed another address than the one asked for, and the right one hasn't answered since. */
     private boolean strayed;
 
     /** The last document that a page move brought. */
@@ -1184,7 +1206,7 @@ public final class MainActivity extends ComponentActivity {
             // The last copy of this page shows now that the same account has answered. The live page then replaces it.
             JSONObject copy = trip == null && !reader.hasRows() ? reader.keptPage(path) : null;
             if (copy != null) reader.stage.rest(() -> {
-                if (current(ticket) && reader.waitingForFirstPage()) reader.preview(copy);
+                if (current(ticket) && !strayed && reader.waitingForFirstPage()) reader.preview(copy);
             });
             session.flushProfile();
             observe(ticket, scope.get());
@@ -1263,7 +1285,7 @@ public final class MainActivity extends ComponentActivity {
      * The document showed another address, perhaps only for a moment. Silence and the end of what waits don't depend on
      * what the page says next, nor on whether this list is still the one that is asked for.
      */
-    private void notice(String strays) {
+    private void notice(String strays, long ticket) {
         if (strays.isEmpty() || strays.equals(knownStrays)) return;
         knownStrays = strays;
         noticed++;
@@ -1273,6 +1295,11 @@ public final class MainActivity extends ComponentActivity {
         playback.lapse();
         strayed = true;
         expire();
+        boolean shown = reader.hasRows();
+        disown();
+        if (!shown) return;
+        reader.message("Opening Substack…", false);
+        overdue(ticket, feedRevision);
     }
 
     /** Stands for an answer that says what the last one said. */
@@ -1303,7 +1330,6 @@ public final class MainActivity extends ComponentActivity {
         /** After a visit elsewhere the same page counts as news too, because it has to prove itself again. */
         synchronized JSONObject read(String raw, String strays) throws org.json.JSONException {
             if (raw.equals(last) && strays.equals(this.strays)) return SAME;
-            this.strays = strays;
             if (copies != null) for (int i = 0; i < copies.length(); i++) known.putIfAbsent(String.valueOf(copies.opt(i)), copies.optJSONObject(i));
             copies = null;
             JSONObject page = Access.judge(new JSONObject(raw));
@@ -1320,6 +1346,7 @@ public final class MainActivity extends ComponentActivity {
             }
             known = now;
             last = raw;
+            this.strays = strays;
             JSONObject earlier = copy;
             copy = null;
             return earlier != null && earlier.toString().equals(page.toString()) ? earlier : page;
@@ -1336,7 +1363,7 @@ public final class MainActivity extends ComponentActivity {
         session.observe(source, 0, 16, main, rows -> {
             if (!current(ticket) || rows.getItems().isEmpty()) return;
             String strays = strays(rows, ticket);
-            notice(strays);
+            notice(strays, ticket);
             if (revision != feedRevision) return;
             long before = noticed;
             CompletableFuture.supplyAsync(() -> {
@@ -1366,10 +1393,10 @@ public final class MainActivity extends ComponentActivity {
                     if (observedScope != null || page.optBoolean("moved") || !actual.isEmpty()) playback.leaving();
                     playback.lapse();
                     strayed = true;
-                    ownProfile = false;
+                    expire();
+                    disown();
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
-                    expire();
                     recoverRoute(ticket);
                     return;
                 }
@@ -1404,8 +1431,8 @@ public final class MainActivity extends ComponentActivity {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
-                        if (strayed && !firstProof && shelf != null) playback.attach(owner); // The page came back by itself.
                         strayed = false;
+                        long proof = firstProof ? ++proofs : proofs;
                         if (firstProof) {
                             if (shelf != null) shelf.close();
                             remember(owner);
@@ -1414,9 +1441,10 @@ public final class MainActivity extends ComponentActivity {
                         }
                         if (firstProof) reader.frame();
                         if (firstProof && shut) heldBack();
-                        // What opens files and lists waits until the page has arrived.
+                        // What opens files and lists waits until the page has arrived. If the page is lost and found
+                        // again before that, only what the last answer asked for runs.
                         else if (firstProof) reader.stage.rest(() -> {
-                            if (!current(ticket) || !owner.equals(observedScope)) return;
+                            if (!current(ticket) || proof != proofs || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             reader.frame(); // The button for the files waited for this.
@@ -1452,6 +1480,11 @@ public final class MainActivity extends ComponentActivity {
             else if (error != null) fail(ticket);
             else subscription = sub;
         }, main);
+        overdue(ticket, revision);
+    }
+
+    /** After eight seconds without the page, the person hears that and gets a way on. */
+    private void overdue(long ticket, long revision) {
         handler.postDelayed(() -> {
             if (revision == feedRevision && current(ticket) && reader.preview) {
                 reader.refreshing(false);
