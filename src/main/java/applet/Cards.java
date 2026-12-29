@@ -55,7 +55,7 @@ final class Cards {
 
     /** A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it. */
     private Shown sign(JSONObject row, int index) {
-        return new Shown(row, heading(row, index), reader.kit, reader.isRead(Shelf.link(row)), reader.heard(row), reader.hideCounts(),
+        return new Shown(row, heading(row, index), reader.kit, reader.readBefore(Shelf.link(row)), reader.heard(row), reader.hideCounts(),
             "directory".equals(row.optString("kind")) && reader.places.yours(Publication.from(row.optString("target"))) != null);
     }
 
@@ -285,7 +285,7 @@ final class Cards {
         boolean episode = "episode".equals(row.optString("kind"));
         boolean compact = episode || reader.destination.startsWith("/inbox/podcasts") || MainActivity.isProfile(reader.destination);
         String link = Shelf.link(row);
-        boolean read = reader.inbox() && reader.isRead(link);
+        boolean read = reader.inbox() && reader.readBefore(link);
         LinearLayout line = kit.row();
         line.setPadding(kit.dp(16), kit.dp(13), kit.dp(4), kit.dp(12));
         String[] parts = row.optString("text").split("\\n+", 2);
@@ -303,7 +303,7 @@ final class Cards {
             TextView name = kit.roomy(kit.text(author, 13, 500, kit.p.soft), 1);
             name.setPadding(kit.dp(8), 0, kit.dp(6), 0);
             top.addView(name, new LinearLayout.LayoutParams(-2, -2));
-            if (reader.inbox() && !read && row.optBoolean("unread", true) && !reader.destination.equals("/inbox/history") && !reader.destination.equals("/inbox/saved")) {
+            if (reader.marksNew() && !read && row.optBoolean("unread", true)) {
                 View dot = new View(app);
                 dot.setBackground(kit.shape(0xffe8762c, 4));
                 dot.setContentDescription("New");

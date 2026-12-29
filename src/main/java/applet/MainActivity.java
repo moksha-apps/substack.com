@@ -774,7 +774,9 @@ public final class MainActivity extends ComponentActivity {
             if (settled[0]) return;
             settled[0] = true;
             if (!current(ticket)) return;
-            if (route == null) outside(url); else navigate(route);
+            if (route == null) { outside(url); return; }
+            reader.address(route, "https://" + uri.getHost() + uri.getEncodedPath());
+            navigate(route);
         };
         handler.postDelayed(() -> open.accept(null), 2500);
         Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), reply -> {

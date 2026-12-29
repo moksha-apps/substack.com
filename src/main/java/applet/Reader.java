@@ -302,6 +302,8 @@ final class Reader {
         anchors.clear();
         kept.clear();
         orders.clear();
+        opened.clear();
+        addresses.clear();
         unbuild();
         origins.clear();
         card = null;
@@ -344,7 +346,44 @@ final class Reader {
     }
 
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
+    /** The marks of the account whose rows are on screen. Its earlier copy shows them as well, so no post looks new until the proof. */
+    boolean readBefore(String link) { return readHere != null && readHere.contains(link); }
     boolean isRead(String link) { return proven() && readHere != null && readHere.contains(link); }
+
+    /** Whether this inbox shows which posts are new. Saved and already read posts aren't. */
+    boolean marksNew() { return inbox() && !destination.equals("/inbox/history") && !destination.equals("/inbox/saved"); }
+
+    /** Posts read by opening them. In a list of unread posts they stay where they are until the person asks for another list. */
+    private final java.util.Set<String> opened = new java.util.HashSet<>();
+    /** The publication's address of a post that was opened by it. */
+    private final java.util.Map<String, String> addresses = new java.util.HashMap<>();
+
+    void address(String route, String url) { addresses.put(route, url); }
+
+    /** Every link the inbox may name this post by. */
+    static java.util.Set<String> links(JSONObject row) {
+        java.util.Set<String> links = new java.util.LinkedHashSet<>(List.of(Shelf.link(row)));
+        if (Library.allowed(row.optString("source"))) links.add(row.optString("source"));
+        return links;
+    }
+
+    /** An opened post is no longer new. Only this phone knows. Nothing goes to Substack. */
+    private void readNow(String path) {
+        if (note || readHere == null || markStore == null || !proven() || Erasure.closed(anchorOwner)) return;
+        List<String> links = new ArrayList<>();
+        for (String link : new String[]{"https://substack.com" + path.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"),
+                page.optString("source"), addresses.getOrDefault(path, "")})
+            if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
+        if (links.isEmpty()) return;
+        readHere.change(links, true);
+        opened.addAll(links);
+        markStore.edit().putString("read", readHere.snapshot()).apply();
+    }
+
+    /** Another order or list was asked for, so opened posts count as read in it. */
+    void settleRead() { opened.clear(); }
+
+    private boolean unreadHere(String link) { return !readHere.contains(link) || opened.contains(link); }
 
     /** Marks and listening history show and change only while Substack confirms whose they are. */
     boolean proven() { return anchorOwner != null && anchorOwner.equals(app.owner()); }
@@ -466,7 +505,7 @@ final class Reader {
                 String link = Shelf.link(row);
                 if (inInbox && archived.contains(link) != category.equals("Archived here")) continue;
                 if (home && hidden.contains(link) != category.equals("Hidden here")) continue;
-                if ((category.equals("Unread here") || onlyUnread) && readHere.contains(link)) continue;
+                if ((category.equals("Unread here") || onlyUnread) && !unreadHere(link)) continue;
                 if (onlyPaid && !row.optBoolean("paid") || !onlyFrom.isEmpty() && !onlyFrom.equals(source(row))) continue;
             }
             if (!query.isEmpty()) {
@@ -487,7 +526,7 @@ final class Reader {
             String time = destination.equals("/inbox/history") ? "readAt" : "stamp";
             matches.sort((a, b) -> Long.compare(b.optLong(time), a.optLong(time)));
         }
-        if (destination.equals("/activity") || inInbox && prefs.getBoolean("unreadFirst", false))
+        if (destination.equals("/activity") || marksNew() && prefs.getBoolean("unreadFirst", false))
             matches.sort((a, b) -> Boolean.compare(fresh(b), fresh(a)));
         if (MainActivity.isPodcastList(destination)) {
             if (prefs.getBoolean("hidePlayed", false)) matches.removeIf(this::played);
@@ -532,7 +571,8 @@ final class Reader {
         return at != null && !at.ended();
     }
 
-    private boolean fresh(JSONObject row) { return row.optBoolean("unread") && !(inbox() && isRead(Shelf.link(row))); }
+    /** Substack's inbox doesn't say which posts are new, so there it's every post that wasn't read here. */
+    private boolean fresh(JSONObject row) { return row.optBoolean("unread", inbox()) && (!inbox() || unreadHere(Shelf.link(row))); }
 
     /** Shows the loaded items again after a filter changed, from the top. */
     void refreshFilter() {
@@ -563,6 +603,7 @@ final class Reader {
     void pick(String choice) {
         if (choice.equals(category)) { toTop(); return; }
         rememberAnchor();
+        opened.clear();
         category = choice;
         refreshFilter();
         if (list != null) Motion.fadeIn(list);
@@ -689,6 +730,10 @@ final class Reader {
     void toTop() {
         if (pendingHome != null) { showNew(); return; }
         settleOrder();
+        if (!opened.isEmpty() && inbox() && !preview) {
+            opened.clear();
+            freshen();
+        }
         if (list != null) scrollTo(0, 0);
     }
 
@@ -1410,6 +1455,7 @@ final class Reader {
         }
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
+        if (!MainActivity.isDetail(path) && !path.equals(listPath)) opened.clear();
         if (steady(path) && data != page) {
             // What was read last belongs on top, so a new visit takes the history as it is.
             if (path.equals("/inbox/history") && (!same || preview)) orders.remove(path);
@@ -1888,6 +1934,7 @@ final class Reader {
     }
 
     private void begin(String path) {
+        if (!previewing()) readNow(path);
         Aloud one = aloud;
         if (one == null || previewing()) return; // A kept copy proves nobody. The wait goes on until the account answers.
         if (!one.target.equals(path)) { hush(); return; }

@@ -101,7 +101,7 @@ final class Menus {
         if (reader.inbox() && own && mine) {
             boolean read = reader.isRead(link);
             sheet.item(read ? "mail" : "check", read ? "Mark as unread" : "Mark as read",
-                () -> reader.updateMarks(reader.readHere, one, !read, read ? "Marked as unread" : "Marked as read"));
+                () -> reader.updateMarks(reader.readHere, Reader.links(row), !read, read ? "Marked as unread" : "Marked as read"));
         }
         if (episode) {
             if (app.shelf != null && mine) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true));
@@ -419,6 +419,7 @@ final class Menus {
     private void order(boolean unreadFirst) {
         Panel.closeAll();
         reader.prefs.edit().putBoolean("unreadFirst", unreadFirst).apply();
+        reader.settleRead();
         reader.refreshFilter();
     }
 

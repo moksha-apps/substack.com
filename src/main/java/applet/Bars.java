@@ -283,7 +283,7 @@ final class Bars {
         box.removeAllViews();
         box.addView(kit.chips(
             kit.chip(reader.onlyFrom.isEmpty() ? "Any publication" : reader.onlyFrom, !reader.onlyFrom.isEmpty(), true, () -> reader.menus.publications(again)),
-            kit.chip("Unread", reader.onlyUnread, false, () -> { reader.onlyUnread = !reader.onlyUnread; again.run(); }),
+            kit.chip("Unread", reader.onlyUnread, false, () -> { reader.onlyUnread = !reader.onlyUnread; reader.settleRead(); again.run(); }),
             kit.chip("Paid", reader.onlyPaid, false, () -> { reader.onlyPaid = !reader.onlyPaid; again.run(); })));
     }
 
