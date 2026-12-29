@@ -310,8 +310,8 @@ final class Library {
         if (local) {
             prompt = in.readBoolean();
             checkAtLaunch = in.readBoolean();
-            defaultTag = setting(words(in));
-            importTag = setting(words(in));
+            defaultTag = setting(words(in), lost);
+            importTag = setting(words(in), lost);
             for (expected = count(in, LIMIT); expected > 0; expected--) {
                 String link = words(in), title = words(in);
                 if (link == null || !allowed(link) || queue.contains(link)) { skip(); continue; }
@@ -340,10 +340,14 @@ final class Library {
         if (more != -1) throw new Lost();
     }
 
-    /** A setting can only name a category that is there. Letters that can't be read are damage and are counted. */
-    private String setting(String tag) throws IOException {
-        if (tag == null) skip();
-        return tag != null && colors.containsKey(tag) ? tag : "";
+    /**
+     * A setting can only name a category that is there. Letters that can't be read, and a name that no category ever
+     * had, are damage and are counted. One that went with its category was counted there.
+     */
+    private String setting(String tag, Set<String> lost) throws IOException {
+        if (tag != null && (tag.isEmpty() || colors.containsKey(tag))) return tag;
+        if (tag == null || !lost.contains(tag)) skip();
+        return "";
     }
 
     private static String html(String s) {
