@@ -1398,7 +1398,11 @@ public final class MainActivity extends ComponentActivity {
     /** The account last proved in this slot. */
     private void remember(String owner) {
         if (owner.equals(keeper()) && !prefs().contains("suspended-" + slot)) return;
-        prefs().edit().putString("keeper-" + slot, owner).remove("suspended-" + slot).apply();
+        SharedPreferences prefs = prefs();
+        SharedPreferences.Editor edit = prefs.edit().putString("keeper-" + slot, owner).remove("suspended-" + slot);
+        // It named whoever was here before. That name stays readable for a repair.
+        Accounts.aside(edit, prefs.getAll(), "keeper-" + slot, String.class);
+        edit.apply();
     }
 
     /** The person opened Saved themselves while no account was proved. A visit to the site or an answer from it ends that. */

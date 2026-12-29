@@ -26,9 +26,8 @@ final class Accounts {
         if (Prefs.unreadable(app, "reader")) return 0;
         Object chosen = all.get("slot");
         if (chosen == null) {
-            // Only a phone that never had an account starts with the first one by itself.
-            for (int slot = 1; slot <= COUNT; slot++) if (sign(all, slot) != Sign.NEW) return 0;
-            return 1;
+            // Any other setting shows the applet was used here. Only an empty store starts with the first one by itself.
+            return all.isEmpty() ? 1 : 0;
         }
         if (!(chosen instanceof Integer slot) || !valid(slot)) return 0;
         Sign sign = sign(all, slot);
@@ -54,11 +53,18 @@ final class Accounts {
         Map<String, ?> all = prefs.getAll();
         if (!Prefs.preserve(app, "reader")) return false;
         SharedPreferences.Editor edit = prefs.edit().putInt("slot", slot);
+        aside(edit, all, "slot", Integer.class);
         Sign sign = sign(all, slot);
         if (sign == Sign.DAMAGED) edit.putString("aside-profile-" + slot + "-" + System.currentTimeMillis(), String.valueOf(all.get("profile-" + slot)));
         // A new sign-in proves nobody, so what an earlier account kept here stays closed until Substack answers.
         if (sign != Sign.READY) edit.putString("profile-" + slot, fresh()).putBoolean("suspended-" + slot, true);
         return edit.commit();
+    }
+
+    /** Copies a value of another type under a name of its own, in the write that replaces it. */
+    static void aside(SharedPreferences.Editor edit, Map<String, ?> all, String key, Class<?> usual) {
+        Object value = all.get(key);
+        if (value != null && !usual.isInstance(value)) edit.putString("aside-" + key + "-" + System.currentTimeMillis(), String.valueOf(value));
     }
 
     /** A neutral screen. It names no account and opens nothing by itself. */
