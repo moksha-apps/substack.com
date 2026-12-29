@@ -1101,16 +1101,19 @@ public final class MainActivity extends ComponentActivity {
 
     void writeNote() { writeNote(null); }
 
-    void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null); }
+    void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null, null); }
 
-    private void verifiedVisit(String target, String hint, Leaving leave) {
+    /** Tells once Substack is on the screen. A visit that is refused, fails or is given up tells nothing. */
+    void verifiedVisit(String target, String hint, Runnable opened) { verifiedVisit(target, hint, null, opened); }
+
+    private void verifiedVisit(String target, String hint, Leaving leave, Runnable shown) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope,error) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            site(target, hint, leave);
+            site(target, hint, leave, shown);
         },main);
     }
 
@@ -1178,7 +1181,7 @@ public final class MainActivity extends ComponentActivity {
 
     void signOut(boolean erase) {
         if (observedScope == null) return;
-        verifiedVisit("/", "Open your profile menu and choose Sign out", new Leaving(observedScope, erase));
+        verifiedVisit("/", "Open your profile menu and choose Sign out", new Leaving(observedScope, erase), null);
     }
 
     /** The visit ended without an answer, so everything stays. */
@@ -1426,9 +1429,9 @@ public final class MainActivity extends ComponentActivity {
         site(target, "Close to return to your reader");
     }
 
-    void site(String target, String detail) { site(target, detail, null); }
+    void site(String target, String detail) { site(target, detail, null, null); }
 
-    private void site(String target, String detail, Leaving leave) {
+    private void site(String target, String detail, Leaving leave, Runnable shown) {
         if (session == null || website) return;
         leaving = leave;
         signing = "/sign-in".equals(target);
@@ -1447,6 +1450,7 @@ public final class MainActivity extends ComponentActivity {
             visit.whenCompleteAsync((opened, error) -> {
                 boolean open = error == null && opened;
                 if (open && leave != null) leave.opened = true;
+                if (open && shown != null) shown.run();
                 if (!open && leave != null && leaving == leave) {
                     if (current(ticket)) { invalidate(); unsure(); return; }
                     leaving = null;

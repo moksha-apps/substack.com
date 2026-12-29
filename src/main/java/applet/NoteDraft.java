@@ -30,6 +30,7 @@ final class NoteDraft {
     private Runnable flush;
     private final Runnable failed;
     private int revision;
+    private final String scope;
 
     NoteDraft(MainActivity app, Reader reader, String scope, Executor main, Executor worker, Runnable failed, BooleanSupplier live) {
         this.app = app;
@@ -38,6 +39,7 @@ final class NoteDraft {
         this.main = main;
         this.worker = worker;
         this.live = live;
+        this.scope = scope;
         prefs = storage(app, scope);
     }
 
@@ -77,7 +79,24 @@ final class NoteDraft {
 
     /** Nothing is open about where the working copy went. */
     private static SharedPreferences.Editor settled(SharedPreferences prefs) {
-        return prefs.edit().remove("transferred").remove("pending").remove("reviewed").remove("looked");
+        return prefs.edit().remove("transferred").remove("pending").remove("reviewed").remove("looked")
+            .remove("attempt").remove("copied").remove("seen");
+    }
+
+    /**
+     * What a visit can answer for: this one time the words were copied, and the words as they are now. Empty when
+     * the note was never copied. A look at Substack counts only for the same mark.
+     */
+    private static String mark(SharedPreferences prefs) {
+        String attempt = prefs.getString("attempt", "");
+        return attempt.isEmpty() ? "" : attempt + ":" + prefs.getString("body", "");
+    }
+
+    /** Written when Substack is really on the screen. The note may have changed or gone since the visit was asked for. */
+    private void seen(String mark) {
+        worker.execute(() -> {
+            if (!app.shut(scope) && sent(prefs) && mark.equals(mark(prefs))) prefs.edit().putString("seen", mark).commit();
+        });
     }
 
     /** Puts the working copy with the other drafts, so another note can begin. */
@@ -404,19 +423,31 @@ final class NoteDraft {
             String body = input.getText().toString();
             if (body.isBlank()) { reader.notice("Write something first."); return; }
             if (!active() || sent) return;
-            kept(() -> write(() -> prefs.edit().putBoolean("transferred", true).putBoolean("looked", true).commit(), () -> {
+            String attempt = java.util.UUID.randomUUID().toString();
+            kept(() -> write(() -> prefs.edit().putBoolean("transferred", true).putString("attempt", attempt)
+                .putString("copied", body).remove("seen").commit(), () -> {
                 reader.menus.copy(body, null);
                 page.dismiss();
-                app.verifiedVisit("/", "Choose Create, then Note, and paste your words");
+                visit("Choose Create, then Note, and paste your words");
             }));
+        }
+
+        /** Only a visit that opened lets the person answer afterwards. */
+        private void visit(String hint) {
+            String mark = mark(prefs);
+            app.verifiedVisit("/", hint, () -> seen(mark));
         }
 
         /** Only looking at Substack can settle this, so the answers come after a visit. */
         private void check() {
-            boolean looked = prefs.getBoolean("looked", false);
+            if (dirty || saving) { kept(this::check); return; }
+            boolean looked = !mark(prefs).isEmpty() && mark(prefs).equals(prefs.getString("seen", ""));
+            String copied = prefs.getString("copied", "").strip(), now = input.getText().toString().strip();
+            String changed = copied.isEmpty() || copied.equals(now) ? ""
+                : "\n\nYou changed the note here since. The words you copied begin: “" + (copied.length() > 120 ? copied.substring(0, 120) + "…" : copied) + "”";
             var ask = reader.readerDialog().setTitle("Is this note on Substack?")
-                .setMessage(looked ? "Whatever you answer, the words stay on this phone until you delete them."
-                    : "Open Substack and look for these words in your notes and drafts. Then come back here and answer. The words stay on this phone.");
+                .setMessage((looked ? "Whatever you answer, the words stay on this phone until you delete them."
+                    : "Open Substack and look for these words in your notes and drafts. Then come back here and answer. The words stay on this phone.") + changed);
             if (!looked) ask.setNegativeButton("Cancel", null).setPositiveButton("Open Substack", (d, which) -> look());
             else ask.item("check", "It’s there", "Keep this copy in Drafts", null, false, () -> settle(() -> putAside(prefs, false), () -> {
                     page.dismiss();
@@ -432,9 +463,11 @@ final class NoteDraft {
         }
 
         private void look() {
-            kept(() -> write(() -> prefs.edit().putBoolean("looked", true).commit(), () -> {
+            // A note from an earlier version was never given a number.
+            kept(() -> write(() -> !prefs.getString("attempt", "").isEmpty()
+                    || prefs.edit().putString("attempt", java.util.UUID.randomUUID().toString()).commit(), () -> {
                 page.dismiss();
-                app.verifiedVisit("/", "Look for your note, then come back and answer");
+                visit("Look for your note, then come back and answer");
             }));
         }
 
