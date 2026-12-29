@@ -286,6 +286,7 @@ final class Cards {
         boolean compact = episode || reader.destination.startsWith("/inbox/podcasts") || MainActivity.isProfile(reader.destination);
         String link = Shelf.link(row);
         boolean read = reader.inbox() && reader.readBefore(link);
+        boolean fresh = reader.marksNew() && !read && row.optBoolean("unread", true);
         LinearLayout line = kit.row();
         line.setPadding(kit.dp(16), kit.dp(13), kit.dp(4), kit.dp(12));
         String[] parts = row.optString("text").split("\\n+", 2);
@@ -303,11 +304,9 @@ final class Cards {
             TextView name = kit.roomy(kit.text(author, 13, 500, kit.p.soft), 1);
             name.setPadding(kit.dp(8), 0, kit.dp(6), 0);
             top.addView(name, new LinearLayout.LayoutParams(-2, -2));
-            if (reader.marksNew() && !read && row.optBoolean("unread", true)) {
-                View dot = new View(app);
-                dot.setBackground(kit.shape(0xffe8762c, 4));
-                dot.setContentDescription("New");
-                top.addView(dot, kit.dp(7), kit.dp(7));
+            if (fresh) {
+                top.addView(dot(), kit.dp(7), kit.dp(7));
+                fresh = false;
             }
             LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
             at.bottomMargin = kit.dp(5);
@@ -327,7 +326,14 @@ final class Cards {
             below.setPadding(0, kit.dp(3), 0, 0);
             words.addView(Kit.clamp(below, 2));
         }
-        words.addView(meta(row, episode, author));
+        LinearLayout facts = meta(row, episode, author);
+        // An episode and a post without a name have no line above the title, so the mark goes below it.
+        if (fresh) {
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(kit.dp(7), kit.dp(7));
+            at.setMarginEnd(kit.dp(8));
+            facts.addView(dot(), 0, at);
+        }
+        words.addView(facts);
         heard(words, row);
         if (!episode && row.has("likes") && !reader.inbox()) words.addView(actions(row, false));
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
@@ -343,7 +349,14 @@ final class Cards {
         return line;
     }
 
-    private View meta(JSONObject row, boolean episode, String author) {
+    private View dot() {
+        View dot = new View(app);
+        dot.setBackground(reader.kit.shape(0xffe8762c, 4));
+        dot.setContentDescription("New");
+        return dot;
+    }
+
+    private LinearLayout meta(JSONObject row, boolean episode, String author) {
         Kit kit = reader.kit;
         LinearLayout meta = kit.row();
         meta.setGravity(Gravity.CENTER_VERTICAL);
