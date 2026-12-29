@@ -29,8 +29,8 @@ final class Stream extends MediaDataSource {
 
     /** The recording this is, as Substack names it. */
     final String sound;
-    /** The one address it may come from. */
-    private final String kept;
+    /** The post it belongs to. The address it comes from has to name both. */
+    private final String post;
     private final TreeMap<Integer, byte[]> parts = new TreeMap<>();
     private long size = -1;
     /** What the server calls these exact bytes, or null when it gives no name that can be relied on. */
@@ -49,8 +49,7 @@ final class Stream extends MediaDataSource {
     /** Opens the recording and looks at it. Nothing plays yet. This waits for the network. */
     Stream(String post, String sound) throws IOException {
         this.sound = sound;
-        kept = Access.kept(post, sound);
-        if (kept.isEmpty()) throw new Refused(Access.ELSEWHERE);
+        this.post = post;
         try { follow(0); }
         catch (IOException | RuntimeException failure) { hang(); throw failure; }
         Thread filler = new Thread(this::fill, "episode-stream");
@@ -58,15 +57,19 @@ final class Stream extends MediaDataSource {
         filler.start();
     }
 
-    /** Substack's own address for the recording has to lead to the one place where it is kept, and only then is that asked. */
+    /**
+     * Substack's own address for the recording has to lead to the one place where it is kept, and only then is that asked.
+     * The way there is open for a day, so each new connection asks for it again and nothing remembers it.
+     */
     private void follow(long from) throws IOException {
         HttpsURLConnection first = ask(Access.source(sound), from);
         int code = first.getResponseCode();
         String next = first.getHeaderField("Location");
         hang();
         if (code < 300 || code > 308) throw new Refused("Substack didn't send this recording (" + code + ").");
-        if (!Access.leads(code, next, kept)) throw new Refused(Access.ELSEWHERE);
-        HttpsURLConnection answer = ask(kept, from);
+        next = Access.leads(code, next, post, sound, System.currentTimeMillis());
+        if (next.isEmpty()) throw new Refused(Access.ELSEWHERE);
+        HttpsURLConnection answer = ask(next, from);
         code = answer.getResponseCode();
         if (code == 412) throw new Refused(CHANGED);
         if (code != 200 && code != 206) throw new Refused("Substack didn't send this recording (" + code + ").");
@@ -160,7 +163,7 @@ final class Stream extends MediaDataSource {
         }
     }
 
-    /** Goes on from another place in the same recording. When that doesn't answer, Substack is asked for the way once more. */
+    /** Goes on from another place in the same recording, or from the same one after a break. */
     private void open(long from) throws IOException {
         if (version == null) {
             if (in == null) throw new Refused("The connection broke. Substack doesn't say which version this recording is, so Play starts it again.");
@@ -168,10 +171,7 @@ final class Stream extends MediaDataSource {
             skip(from);
             return;
         }
-        HttpsURLConnection answer = ask(kept, from);
-        int code = answer.getResponseCode();
-        if (code == 412) throw new Refused(CHANGED);
-        if (code == 200 || code == 206) take(answer, code, from); else follow(from);
+        follow(from);
     }
 
     /** Reads ahead of the player, and keeps a little of what is behind it. */
@@ -206,7 +206,8 @@ final class Stream extends MediaDataSource {
                 synchronized (this) {
                     if (closed) break;
                     if (failure instanceof Refused || ++tried > TRIES) {
-                        trouble = failure instanceof IOException one ? one : new IOException(failure);
+                        // Any other failure can have the address in its words.
+                        trouble = failure instanceof Refused one ? one : new IOException("cut");
                         notifyAll();
                         break;
                     }

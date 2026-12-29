@@ -598,8 +598,9 @@ final class Downloads {
                 if (halves != null) for (File half : halves) if (!WRITING.contains(half.getPath())) half.delete();
                 WRITING.add(part.getPath());
             }
-            String kept = Access.kept(job.id, job.sound);
-            for (boolean led = false; ; led = true) {
+            // The way to the file is a secret for one request, so it stays in this method.
+            for (String kept = ""; ;) {
+                boolean led = !kept.isEmpty();
                 if (lapsed(job)) return "";
                 HttpsURLConnection connection = (HttpsURLConnection) new URL(led ? kept : Access.source(job.sound)).openConnection();
                 job.connection = connection;
@@ -611,7 +612,8 @@ final class Downloads {
                 if (!led) {
                     String next = connection.getHeaderField("Location");
                     connection.disconnect();
-                    if (Access.leads(status, next, kept)) continue;
+                    kept = Access.leads(status, next, job.id, job.sound, System.currentTimeMillis());
+                    if (!kept.isEmpty()) continue;
                     return status >= 300 && status <= 308 ? "This episode is kept somewhere the applet doesn't download from" : "Substack didn't send this episode";
                 }
                 try {

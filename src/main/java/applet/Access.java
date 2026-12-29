@@ -98,18 +98,31 @@ final class Access {
 
     static String source(String sound) { return SOURCE + sound + "/src"; }
 
-    /**
-     * Where Substack keeps that recording of that post, and the only place it is taken from. The address names both, so
-     * one that differs in anything stands for something else. Empty when either name is no name.
-     */
-    static String kept(String post, String sound) {
-        return post.matches("[1-9][0-9]{0,23}") && UPLOAD.matcher(sound).matches()
-            ? "https://substackcdn.com/video_upload/post/" + post + "/" + sound + "/transcoded.mp3" : "";
-    }
+    private static final String KEPT = "https://substackcdn.com/video_upload/post/";
+    /** What a signed address may say, each once. The values are looked at in {@link #leads}. */
+    private static final java.util.Map<String, Pattern> SIGNED = java.util.Map.of("post_id", Pattern.compile("[1-9][0-9]{0,23}"),
+        "relation", Pattern.compile("podcast"), "Expires", Pattern.compile("[1-9][0-9]{9}"),
+        "Key-Pair-Id", Pattern.compile("[A-Z0-9]{8,64}"), "Signature", Pattern.compile("[A-Za-z0-9_~-]{64,1024}"));
 
-    /** Whether an answer leads from a recording's own address to that place. */
-    static boolean leads(int code, String next, String kept) {
-        return (code >= 301 && code <= 303 || code == 307 || code == 308) && !kept.isEmpty() && kept.equals(next);
+    /**
+     * The one address to ask for a recording, exactly as Substack's answer gives it, or nothing. Its path names both the
+     * post and the recording. Behind it stand five fields that open it for about a day: the same post, that it is the
+     * episode itself and no preview, the end of that time, a key and a signature. One that differs in anything stands for
+     * something else. Whoever has it can hear the recording, so it is for that single request and is never written down.
+     */
+    static String leads(int code, String next, String post, String sound, long now) {
+        if (code < 301 || code > 308 || code > 303 && code < 307 || next == null) return "";
+        if (!post.matches("[1-9][0-9]{0,23}") || !UPLOAD.matcher(sound).matches()) return "";
+        String place = KEPT + post + "/" + sound + "/transcoded.mp3?";
+        if (!next.startsWith(place)) return "";
+        java.util.Map<String, String> said = new java.util.HashMap<>();
+        for (String field : next.substring(place.length()).split("&", -1)) {
+            int at = field.indexOf('=');
+            Pattern form = at < 0 ? null : SIGNED.get(field.substring(0, at));
+            String value = field.substring(at + 1);
+            if (form == null || !form.matcher(value).matches() || said.put(field.substring(0, at), value) != null) return "";
+        }
+        return said.size() == SIGNED.size() && post.equals(said.get("post_id")) && Long.parseLong(said.get("Expires")) > now / 1000 ? next : "";
     }
 
     static final String ELSEWHERE = "Substack keeps this recording at an address the applet doesn't know.";
