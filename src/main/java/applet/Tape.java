@@ -52,11 +52,10 @@ final class Tape implements Sound.Holder {
         void say(String words);
     }
 
+    private static final String READY = "The recording didn't get ready in time.";
     static final String UNNAMED = "Next episode";
     /** A stream that stands still this long is given up. */
     private static final int STALLED = 40_000;
-    /** So long a download waits for what Substack says about it before it plays. An answer that comes later still stops it. */
-    private static final int ANSWER = 4_000;
     private static final ExecutorService FILES = Executors.newSingleThreadExecutor(job -> {
         Thread thread = new Thread(job, "episode-files");
         thread.setDaemon(true);
@@ -137,8 +136,13 @@ final class Tape implements Sound.Holder {
     private boolean unmatched;
     /** Substack gives out another recording for this episode than the file here. The person decides which one plays. */
     private boolean contested;
-    /** Substack was asked about a download, and until this moment nothing sounds without the answer. */
-    private long unanswered;
+    /** Substack was asked about a download, and nothing sounds without the answer. */
+    private boolean unsaid;
+    /** The download that was looked at, and its fingerprint when nothing says that these are the bytes that arrived. */
+    private Downloads.Match seen;
+    private String unproved = "";
+    /** The person has to say whether that file plays. */
+    private boolean doubted;
     private int request, from;
     /** Tells one stay in the player from every other, also after the applet was closed in between. */
     private String turn = "";
@@ -407,8 +411,9 @@ final class Tape implements Sound.Holder {
         row = episode;
         from = at;
         turn = start.turn;
-        begun = broken = unreadable = unmatched = contested = away = owed = over = stored = kept = open = false;
-        unanswered = 0;
+        begun = broken = unreadable = unmatched = contested = doubted = unsaid = away = owed = over = stored = kept = open = false;
+        unproved = "";
+        seen = null;
         why = "";
         stage = "The phone took too long to look for this episode.";
         page = List.of();
@@ -446,6 +451,7 @@ final class Tape implements Sound.Holder {
         try { file.put("target", row.optString("target")); }
         catch (JSONException impossible) { throw new AssertionError(impossible); }
         row = file;
+        seen = match;
         stored = true;
         kept = apart;
         if (screen != null) screen.turned();
@@ -458,12 +464,26 @@ final class Tape implements Sound.Holder {
         broke("Substack now gives out another recording of this episode than the one on this phone. Both stay as they are.");
     }
 
-    /** The person's answer to that, which is a new press. */
+    /** Nothing tells whether this file is what once arrived, so the person is asked, once for exactly these bytes. */
+    private void doubt(String digest) {
+        unproved = digest;
+        if (unsaid) return; // Substack's answer may leave another question.
+        if (apart) { refuse(); return; }
+        doubted = true;
+        broke("An earlier version of this applet downloaded this episode and didn't note what arrived. The applet can't tell whether the file is still the same.");
+    }
+
+    /** The person's answer to either question, which is a new press. */
     void settle(boolean download) {
-        if (!contested || owner == null) return;
-        String of = owner, id = Downloads.id(row);
+        if (!contested && !doubted || owner == null) return;
+        String of = owner, id = Downloads.id(row), digest = unproved;
+        boolean two = contested;
         JSONObject about = row;
-        if (download) FILES.execute(() -> Downloads.choose(context, of, id, about));
+        Downloads.Match file = seen;
+        if (download) FILES.execute(() -> {
+            if (two) Downloads.choose(context, of, id, about);
+            Downloads.vouch(context, of, id, file, digest);
+        });
         turn(row, from, press(id, fresh()), true, download);
     }
 
@@ -481,13 +501,14 @@ final class Tape implements Sound.Holder {
             return;
         }
         stage = "Substack didn't answer about this episode in time.";
+        unsaid = true;
         int mine = request;
         String of = owner;
         JSONObject about = row;
-        unanswered = SystemClock.elapsedRealtime() + ANSWER;
         Episode.find(id, found -> {
             if (mine != request) return;
-            unanswered = 0;
+            unsaid = false;
+            stage = READY;
             String given = found.row() == null ? "" : found.row().optString("sound");
             // Substack's name is for the recording it gives out now, so it only fits a file of that same recording.
             boolean same = given.equals(sound);
@@ -503,6 +524,7 @@ final class Tape implements Sound.Holder {
                 handler.post(() -> { if (mine == request && screen != null && found.reached()) screen.turned(); });
             });
             if (!given.isEmpty() && !same && !apart && !given.equals(row.optString("chosen"))) contest();
+            else if (!unproved.isEmpty()) doubt(unproved);
             else if (!gate) beat();
             else if (open || !apart) load(file, null);
             else refuse();
@@ -584,6 +606,9 @@ final class Tape implements Sound.Holder {
     /** Two recordings claim this episode, and the person has to say which one plays. */
     boolean contested() { return contested; }
 
+    /** Only the person can say whether the file on this phone plays. */
+    boolean doubted() { return doubted; }
+
     /** Puts an episode that only its page can play back in the player, paused until the person presses Play. */
     void park(JSONObject about, List<String> links, int at, String words) {
         if (owner == null || links.isEmpty()) return;
@@ -600,7 +625,7 @@ final class Tape implements Sound.Holder {
         page = List.of();
         turn = fresh();
         from = at;
-        begun = broken = unreadable = unmatched = contested = stored = kept = open = asked = owed = over = false;
+        begun = broken = unreadable = unmatched = contested = doubted = unsaid = stored = kept = open = asked = owed = over = false;
         away = true;
         if (screen != null) screen.turned();
         report();
@@ -637,25 +662,35 @@ final class Tape implements Sound.Holder {
     private void load(Downloads.Match file, Stream stream) {
         EpisodeProgress.Position at = remembers() ? mine().get(row) : null;
         if (from < 0) from = at == null || at.ended() ? 0 : at.elapsed();
-        stage = "The recording didn't get ready in time.";
+        if (!unsaid) stage = READY;
         int mine = request, place = from;
+        Start one = start;
         double rate = rate();
         long bytes = row.optLong("bytes");
         String of = owner, id = Downloads.id(row);
         FILES.execute(() -> {
             LocalAudio made = null;
             boolean another = false;
+            Downloads.Opened open = null;
             // What it says on the way is heard once it is in the player.
             try {
-                java.io.FileInputStream open = file == null ? null : Downloads.open(context, of, id, file);
+                if (file != null) open = Downloads.open(context, of, id, file, () -> one != null && one.live());
                 another = file != null && open == null;
-                if (!another) made = new LocalAudio(open, bytes, stream, place, rate, beat);
+                if (open != null && open.word() != Downloads.Word.KNOWN) open.close();
+                else if (!another) made = new LocalAudio(open == null ? null : open.file(), bytes, stream, place, rate, beat);
             } catch (IOException unreadable) { if (stream != null) stream.close(); /* Said below. */ }
             LocalAudio next = made;
             boolean moved = another;
+            Downloads.Opened found = open;
             handler.post(() -> {
                 if (mine != request) { if (next != null) next.close(); return; }
-                if (moved) { broke("The file on this phone changed while it opened."); return; }
+                if (moved) { broke(one != null && one.live() ? "The file on this phone changed while it opened." : stage); return; }
+                if (found != null && found.word() == Downloads.Word.UNPROVED) { doubt(found.digest()); return; }
+                if (found != null && found.word() == Downloads.Word.WRONG) {
+                    unreadable = true;
+                    broke("The file on this phone isn't what was downloaded any more, so it isn't played.");
+                    return;
+                }
                 if (next == null) { spoiled(); return; }
                 audio = next;
                 beat();
@@ -683,7 +718,7 @@ final class Tape implements Sound.Holder {
         if (audio.ended()) { finished(); return; }
         if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt && start != null) { doze(); return; }
         if (!live()) { if (audio.running()) audio.pause(); }
-        else if (start.pending() && audio.ready() && !audio.running() && !unsaid()) {
+        else if (start.pending() && audio.ready() && !audio.running() && !unsaid) {
             stage = "The recording got ready, but it didn't begin to play.";
             movedTo = -1;
             String doubt = doubtful();
@@ -706,14 +741,6 @@ final class Tape implements Sound.Holder {
         }
         report();
         if (audio != null && audio.running()) handler.postDelayed(beat, start.pending() ? 60 : screen == null ? 5000 : 500);
-    }
-
-    /** Substack was asked about this download a moment ago. A slow answer only holds it up for so long. */
-    private boolean unsaid() {
-        long left = unanswered - SystemClock.elapsedRealtime();
-        if (unanswered == 0 || left <= 0) return false;
-        handler.postDelayed(beat, left);
-        return true;
     }
 
     /** The last look before the sound. Without a window it needs controls outside that can stop it. */
@@ -853,7 +880,7 @@ final class Tape implements Sound.Holder {
     void drop() {
         hush();
         ahead.clear();
-        broken = unreadable = unmatched = contested = away = owed = over = kept = false;
+        broken = unreadable = unmatched = contested = doubted = unsaid = away = owed = over = kept = false;
         boolean was = on();
         row = null;
         state = new JSONObject();

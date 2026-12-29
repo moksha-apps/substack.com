@@ -34,6 +34,8 @@ final class Downloads {
         /** What was asked for, until Substack's current record of the episode takes its place. */
         JSONObject row;
         private volatile String sound;
+        /** The fingerprint of what arrived. */
+        private volatile String digest = "";
         volatile long received, total;
         volatile boolean stopped;
         /** The recording is whole, listed and there to stay. Decided with the files and not on the screen. */
@@ -310,13 +312,71 @@ final class Downloads {
         }
     }
 
-    /** Opens the very file that was matched, or nothing when another one took its place since. */
-    static java.io.FileInputStream open(android.content.Context app, String owner, String id, Match seen) throws IOException {
+    /** An open file with the fingerprint of its bytes. What plays is read from this very file, whatever has its name later. */
+    record Opened(java.io.FileInputStream file, String digest, Word word) {
+        void close() { try { file.close(); } catch (IOException gone) { /* Nothing was written to it. */ } }
+    }
+
+    /**
+     * What is known about the bytes of a file. Known ones are those that arrived from Substack, or that the person
+     * vouched for. A download from before fingerprints were kept is unproved, and other ones than those that arrived are wrong.
+     */
+    enum Word { KNOWN, UNPROVED, WRONG }
+
+    /**
+     * Opens the very file that was matched and reads all of it. Nothing when another one took its place since, or when
+     * nobody waits for it any more.
+     */
+    static Opened open(android.content.Context app, String owner, String id, Match seen, java.util.function.BooleanSupplier wanted) throws IOException {
+        java.io.FileInputStream file;
+        JSONObject row;
         synchronized (Downloads.class) {
             Match now = match(app, owner, id);
-            return now == null || !now.row().optString("job").equals(seen.row().optString("job")) || !now.print().equals(seen.print())
-                ? null : new java.io.FileInputStream(now.file());
+            if (now == null || now.file() == null || !now.row().optString("job").equals(seen.row().optString("job")) || !now.print().equals(seen.print())) return null;
+            row = now.row();
+            file = new java.io.FileInputStream(now.file());
         }
+        boolean whole = false;
+        try {
+            java.security.MessageDigest all = sha();
+            byte[] buffer = new byte[1 << 18];
+            for (int n; (n = file.read(buffer)) != -1;) {
+                if (!wanted.getAsBoolean()) return null;
+                all.update(buffer, 0, n);
+            }
+            file.getChannel().position(0);
+            whole = true;
+            String digest = hex(all), arrived = row.optString("digest");
+            return new Opened(file, digest, !arrived.isEmpty() ? digest.equals(arrived) ? Word.KNOWN : Word.WRONG
+                : digest.equals(row.optString("vouched")) ? Word.KNOWN : Word.UNPROVED);
+        } finally { if (!whole) file.close(); }
+    }
+
+    /** The person said to play exactly these bytes. Without a fingerprint it is taken from the file they were asked about. */
+    static void vouch(android.content.Context app, String owner, String id, Match seen, String digest) {
+        if (!seen.row().optString("digest").isEmpty()) return;
+        String mark = digest;
+        if (mark.isEmpty()) {
+            try {
+                Opened now = open(app, owner, id, seen, () -> true);
+                if (now == null) return;
+                now.close();
+                mark = now.digest();
+            } catch (IOException unreadable) { return; } // Playing it says so.
+        }
+        String said = mark;
+        note(app, owner, id, seen.row(), row -> row.put("vouched", said));
+    }
+
+    private static java.security.MessageDigest sha() {
+        try { return java.security.MessageDigest.getInstance("SHA-256"); }
+        catch (java.security.NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    private static String hex(java.security.MessageDigest all) {
+        StringBuilder out = new StringBuilder();
+        for (byte one : all.digest()) out.append(Character.forDigit(one >> 4 & 15, 16)).append(Character.forDigit(one & 15, 16));
+        return out.toString();
     }
 
     /** The other recording that Substack gave out for this episode, unless the person has chosen the one on the phone since. */
@@ -528,7 +588,7 @@ final class Downloads {
         if (before && !file(job.id).renameTo(spare(job.id))) return false;
         if (!part.renameTo(file(job.id))) { settle(job.id); return false; }
         try {
-            job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key)
+            job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("digest", job.digest).put("job", job.key)
                 .put("made", file(job.id).lastModified());
             if (index.edit().putString(job.id, job.row.toString()).commit() && whole(job.id)) return true;
         } catch (JSONException impossible) { /* Treated as unlisted. */ }
@@ -607,6 +667,7 @@ final class Downloads {
     }
 
     private void copy(HttpsURLConnection connection, File part, Job job) throws IOException {
+        java.security.MessageDigest seen = sha();
         try (InputStream in = connection.getInputStream(); FileOutputStream out = new FileOutputStream(part)) {
             byte[] buffer = new byte[65536];
             long asked = 0;
@@ -615,9 +676,11 @@ final class Downloads {
                 if (job.received - asked >= 1 << 20) { asked = job.received; if (lapsed(job)) return; }
                 if (job.received + n > LARGEST) throw new IOException();
                 out.write(buffer, 0, n);
+                seen.update(buffer, 0, n);
                 job.received += n;
             }
             out.getFD().sync();
+            job.digest = hex(seen);
         }
     }
 }

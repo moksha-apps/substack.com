@@ -971,7 +971,7 @@ final class Playback implements Tape.Screen {
     @Override public void broke(boolean unreadable) {
         if (trouble != null) trouble.dismiss();
         JSONObject row = tape.row();
-        if (tape.contested()) { contested(); return; }
+        if (tape.contested() || tape.doubted()) { ask(tape.contested()); return; }
         boolean stuck = unreadable && !reader.proven();
         Panel.Builder words = reader.readerDialog().setTitle("This episode won't play")
             .setMessage(tape.why() + (stuck ? " You can remove it once Substack confirms your account." : unreadable ? " Remove it and download it again." : ""))
@@ -987,13 +987,13 @@ final class Playback implements Tape.Screen {
         trouble = words.show();
     }
 
-    /** The file and Substack disagree about the recording. Either answer is a new Play, and neither removes anything. */
-    private void contested() {
+    /** The file and Substack disagree about the recording, or nothing vouches for the file. Either answer is a new Play, and neither removes anything. */
+    private void ask(boolean two) {
         JSONObject row = tape.row();
         Runnable mine = bound(() -> tape.settle(true)), theirs = bound(() -> tape.settle(false));
-        trouble = reader.readerDialog().setTitle("Which recording?").setMessage(tape.why())
-            .setPositiveButton("Play the downloaded one", (d, i) -> mine.run())
-            .setNeutralButton("Play Substack's current one", (d, i) -> theirs.run())
+        trouble = reader.readerDialog().setTitle(two ? "Which recording?" : "Play this file?").setMessage(tape.why())
+            .setPositiveButton(two ? "Play the downloaded one" : "Play this file", (d, i) -> mine.run())
+            .setNeutralButton(two ? "Play Substack's current one" : "Play it from Substack", (d, i) -> theirs.run())
             .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); }).show();
     }
 }
