@@ -1004,6 +1004,8 @@ final class Reader {
         FrameLayout blank;
         LinearLayout episodes;
         ShowRow picks;
+        FrameLayout picksTop, picksEnd;
+        boolean picksStay;
         View requests;
         String category;
         boolean newest;
@@ -1054,6 +1056,9 @@ final class Reader {
         one.blank = blank;
         one.episodes = episodesLine;
         one.picks = picks;
+        one.picksTop = picksTop;
+        one.picksEnd = picksEnd;
+        one.picksStay = picksStay;
         one.requests = requests;
         one.category = category;
         one.newest = newest;
@@ -1096,6 +1101,9 @@ final class Reader {
         blank = one.blank;
         episodesLine = one.episodes;
         picks = one.picks;
+        picksTop = one.picksTop;
+        picksEnd = one.picksEnd;
+        picksStay = one.picksStay;
         requests = one.requests;
         lastMessage = null;
         article = note = false;
@@ -1177,6 +1185,8 @@ final class Reader {
         list = null;
         episodesLine = null;
         picks = null;
+        picksTop = picksEnd = null;
+        picksStay = false;
         adapter = null;
         more = null;
         blank = null;
@@ -1732,7 +1742,9 @@ final class Reader {
         boolean restore = !scrolling && list.getChildCount() > 0;
         if (restore) rememberAnchor();
         page = data;
+        boolean none = visibleRows == null || visibleRows.length() == 0;
         filterRows();
+        if (none && picks != null) picksStay = begun > 0;
         bars.draw();
         if (restore) resolveAnchor(path);
         fillEpisodes();
@@ -1792,6 +1804,8 @@ final class Reader {
     /** Whether other rows can take the place of the drawn ones with nothing on screen, or above it, moving. */
     private boolean fits(Listed next) {
         int last = lastSeen();
+        // The row of shows stands above all rows only while no episode is begun.
+        if (picks != null && !picksStay && localQuery.isEmpty() && (begun == 0) != (next.begun == 0)) return false;
         if (next.begun != begun && last >= Math.min(next.begun, begun)) return false; // A heading would come, go or move.
         return last < 0 || last < next.rows.length() && keys(next.rows).subList(0, last + 1).equals(keys(visibleRows).subList(0, last + 1));
     }
@@ -1881,6 +1895,7 @@ final class Reader {
 
     private void takePending() {
         if (pendingHome != null) { page = pendingHome; pendingHome = null; }
+        picksStay = false;
         hidePill();
     }
 
@@ -1911,6 +1926,7 @@ final class Reader {
         View head = head(path);
         if (head != null) view.addHeaderView(head, null, false);
         if (article && !note) view.addFooterView(story.ending(), null, false);
+        if (picksEnd != null) view.addFooterView(picksEnd, null, false);
         more = kit.button(continuation(page), null, Kit.Look.PLAIN, false, this::tapMore);
         LinearLayout foot = kit.column();
         foot.setPadding(0, dp(10), 0, dp(Topics.feed(path) ? 84 : 26));
@@ -2023,8 +2039,10 @@ final class Reader {
             box.addView(episodesLine);
             if (path.equals("/inbox/podcasts")) {
                 picks = new ShowRow(this, app);
+                picksTop = new FrameLayout(app);
+                picksEnd = new FrameLayout(app);
+                box.addView(picksTop);
                 fillPicks();
-                box.addView(picks.view);
             }
         }
         return box.getChildCount() == 0 ? null : box;
@@ -2032,6 +2050,10 @@ final class Reader {
 
     private LinearLayout episodesLine;
     private ShowRow picks;
+    /** Where the row of shows stands when it isn't between two groups of episodes: above all rows, or below the last one. */
+    private FrameLayout picksTop, picksEnd;
+    /** The shows came before the episodes, so they stay on top until the person changes the list. */
+    private boolean picksStay;
     private View requests;
 
     /** The number of episodes is the number that is drawn, so it is taken again whenever the rows change. */
@@ -2049,6 +2071,21 @@ final class Reader {
         if (picks == null) return;
         picks.fill(rows());
         picks.view.setVisibility(localQuery.isEmpty() ? View.VISIBLE : View.GONE);
+        boolean top = picksStay || begun == 0 || !localQuery.isEmpty();
+        FrameLayout place = top ? picksTop : begun == visibleRows.length() ? picksEnd : null;
+        android.view.ViewParent now = picks.view.getParent();
+        if (place != null && now != place) place.addView(loose(picks.view));
+        else if (place == null && (now == picksTop || now == picksEnd)) loose(picks.view); // The card below "Carry on" takes it.
+    }
+
+    /** The row of shows for the card that begins the new episodes, or null for any other card. */
+    View picksBefore(int index) {
+        return picks != null && index > 0 && index == begun && !picksStay && localQuery.isEmpty() ? picks.view : null;
+    }
+
+    static View loose(View view) {
+        if (view.getParent() instanceof ViewGroup box) box.removeView(view);
+        return view;
     }
 
     private void showOrder() {

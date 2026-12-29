@@ -32,10 +32,12 @@ final class Cards {
     View card(JSONObject row, View convert, int index) {
         Shown sign = sign(row, index);
         String heading = sign.heading;
-        if (convert != null && sign.equals(convert.getTag())) return convert;
+        View picks = reader.picksBefore(index);
+        if (convert != null && sign.equals(convert.getTag()) && (picks == null || picks.getParent() == convert)) return convert;
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
         box.setTag(sign);
+        if (picks != null) box.addView(Reader.loose(picks), -1, -2);
         if (!heading.isEmpty()) box.addView(kit.eyebrow(heading));
         View body = switch (row.optString("kind")) {
             case "accountLink" -> reader.destination.equals("/activity") ? activity(row) : chat(row);
@@ -51,12 +53,14 @@ final class Cards {
     }
 
     /** What a card was drawn from. JSON objects are equal only to themselves. */
-    private record Shown(JSONObject row, String heading, Kit kit, boolean read, String heard, boolean quiet, boolean yours) { }
+    private record Shown(JSONObject row, String heading, Kit kit, boolean read, String heard, boolean quiet, boolean yours,
+        boolean picks) { }
 
     /** A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it. */
     private Shown sign(JSONObject row, int index) {
         return new Shown(row, heading(row, index), reader.kit, reader.inbox() && reader.isRead(row), reader.heard(row), reader.hideCounts(),
-            "directory".equals(row.optString("kind")) && reader.places.yours(Publication.from(row.optString("target"))) != null);
+            "directory".equals(row.optString("kind")) && reader.places.yours(Publication.from(row.optString("target"))) != null,
+            reader.picksBefore(index) != null);
     }
 
     /** Whether this card would look different if it were drawn now. */
