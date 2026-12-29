@@ -548,22 +548,21 @@ final class Downloads {
                 if (halves != null) for (File half : halves) if (!WRITING.contains(half.getPath())) half.delete();
                 WRITING.add(part.getPath());
             }
-            URL url = new URL(Access.source(job.sound));
-            for (int hop = 0; ; hop++) {
+            String kept = Access.kept(job.id, job.sound);
+            for (boolean led = false; ; led = true) {
                 if (lapsed(job)) return "";
-                HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
+                HttpsURLConnection connection = (HttpsURLConnection) new URL(led ? kept : Access.source(job.sound)).openConnection();
                 job.connection = connection;
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(10000);
                 connection.setReadTimeout(20000);
                 int status = connection.getResponseCode();
-                if (status >= 301 && status <= 308 && hop < 3) {
-                    url = new URL(url, String.valueOf(connection.getHeaderField("Location")));
+                if (!led) {
+                    String next = connection.getHeaderField("Location");
                     connection.disconnect();
-                    if (!Wire.media(url))
-                        return "This episode is kept somewhere the applet doesn't download from";
-                    continue;
+                    if (Access.leads(status, next, kept)) continue;
+                    return status >= 300 && status <= 308 ? "This episode is kept somewhere the applet doesn't download from" : "Substack didn't send this episode";
                 }
                 try {
                     if (status != 200) return "Substack didn't send this episode";

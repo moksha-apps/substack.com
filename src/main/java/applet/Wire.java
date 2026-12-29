@@ -50,22 +50,16 @@ final class Wire {
         });
     }
 
-    /** Opens a recording where it is kept, on Substack's own hosts only. Whoever takes the answer closes it. */
-    static void source(String sound, Consumer<Source> done) {
+    /** Opens the recording of a post where Substack keeps it. Whoever takes the answer closes it. */
+    static void source(String post, String sound, Consumer<Source> done) {
         WORKERS.execute(() -> {
             Source found;
-            try { found = new Source(new Stream(sound, Wire::media), ""); }
+            try { found = new Source(new Stream(post, sound), ""); }
             catch (Stream.Refused refused) { found = new Source(null, refused.getMessage()); }
             catch (IOException | RuntimeException unavailable) { found = new Source(null, "The recording didn't answer. Check the connection."); }
             Source answer = found;
             MAIN.post(() -> done.accept(answer));
         });
-    }
-
-    /** Whether Substack keeps recordings at an address. */
-    static boolean media(URL url) {
-        return "https".equals(url.getProtocol()) && url.getUserInfo() == null && url.getPort() == -1
-            && url.getHost().matches("(?:api\\.)?substack\\.com|substackcdn\\.com");
     }
 
     /** Finds the public address of a person known only by number. Empty when there is none. */

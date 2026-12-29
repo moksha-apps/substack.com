@@ -8,12 +8,11 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
-import java.util.function.Function;
 import javax.net.ssl.HttpsURLConnection;
 
 /**
  * One recording as it comes from Substack. The phone's player reads it only through here, so what it plays is the very
- * recording whose address, host, kind and size were looked at. It is one recording from beginning to end. A new
+ * recording whose post, name, kind and size were looked at. It is one recording from beginning to end. A new
  * connection only goes on when the server names the very same version, at the same address and with the same size.
  * Where the server names no version there is one connection for the whole play, and the end of that is the end.
  */
@@ -24,31 +23,31 @@ final class Stream extends MediaDataSource {
     }
 
     private static final int PART = 128 * 1024, AHEAD = 16, KEPT = 24, TRIES = 3;
-    private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
     /** The recording this is, as Substack names it. */
     final String sound;
-    private final Function<URL, Boolean> trusted;
+    /** The one address it may come from. */
+    private final String kept;
     private final TreeMap<Integer, byte[]> parts = new TreeMap<>();
-    private URL at;
     private long size = -1;
     /** What the server calls these exact bytes, or null when it gives no name that can be relied on. */
     private String version;
-    private volatile HttpsURLConnection line;
+    private HttpsURLConnection line;
     private InputStream in;
     /** Where the next byte of the open connection belongs. */
     private long place;
     private long wanted;
-    /** How often each part was asked for, and when it was last, in milliseconds. Only the thread that reads ahead uses it. */
+    /** How often each part was asked for, and when it was last, in milliseconds. */
     private final Map<Integer, long[]> asked = new HashMap<>();
     private static final int FEW = 4, MOST = 20, PAUSE = 5_000;
     private boolean closed, cut;
     private IOException trouble;
 
     /** Opens the recording and looks at it. Nothing plays yet. This waits for the network. */
-    Stream(String sound, Function<URL, Boolean> trusted) throws IOException {
+    Stream(String post, String sound) throws IOException {
         this.sound = sound;
-        this.trusted = trusted;
+        kept = Access.kept(post, sound);
+        if (kept.isEmpty()) throw new Refused(Access.ELSEWHERE);
         try { follow(0); }
         catch (IOException | RuntimeException failure) { hang(); throw failure; }
         Thread filler = new Thread(this::fill, "episode-stream");
@@ -56,25 +55,28 @@ final class Stream extends MediaDataSource {
         filler.start();
     }
 
-    /** From the address that names the recording to the place where it is kept, on Substack's own hosts only. */
+    /** Substack's own address for the recording has to lead to the one place where it is kept, and only then is that asked. */
     private void follow(long from) throws IOException {
-        URL url = new URL(Access.source(sound));
-        for (int hop = 0; ; hop++) {
-            int code = ask(url, from);
-            if (code == 200 || code == 206) { take(url, code, from); return; }
-            if (code == 412) throw new Refused(CHANGED);
-            String next = line.getHeaderField("Location");
-            hang();
-            if (code < 301 || code > 308 || next == null || hop >= 3) throw new Refused("Substack didn't send this recording (" + code + ").");
-            url = new URL(url, next);
-            if (!trusted.apply(url)) throw new Refused("This recording is kept somewhere the applet doesn't play from.");
-        }
+        HttpsURLConnection first = ask(Access.source(sound), from);
+        int code = first.getResponseCode();
+        String next = first.getHeaderField("Location");
+        hang();
+        if (code < 300 || code > 308) throw new Refused("Substack didn't send this recording (" + code + ").");
+        if (!Access.leads(code, next, kept)) throw new Refused(Access.ELSEWHERE);
+        HttpsURLConnection answer = ask(kept, from);
+        code = answer.getResponseCode();
+        if (code == 412) throw new Refused(CHANGED);
+        if (code != 200 && code != 206) throw new Refused("Substack didn't send this recording (" + code + ").");
+        take(answer, code, from);
     }
 
-    private int ask(URL url, long from) throws IOException {
+    /**
+     * Every single request goes through here and counts for the part it is for. A recording that was closed asks for
+     * nothing more, whatever step it was at.
+     */
+    private HttpsURLConnection ask(String address, long from) throws IOException {
         hang();
-        HttpsURLConnection next = (HttpsURLConnection) url.openConnection();
-        line = next;
+        HttpsURLConnection next = (HttpsURLConnection) new URL(address).openConnection();
         next.setInstanceFollowRedirects(false);
         next.setUseCaches(false);
         next.setConnectTimeout(8000);
@@ -82,30 +84,38 @@ final class Stream extends MediaDataSource {
         next.setRequestProperty("Accept-Encoding", "identity");
         next.setRequestProperty("Range", "bytes=" + from + "-");
         if (version != null) next.setRequestProperty("If-Range", version);
-        return next.getResponseCode();
+        synchronized (this) {
+            if (closed) throw new IOException("closed");
+            long[] last = asked.computeIfAbsent((int) (from / PART), one -> new long[2]);
+            if (last[0] >= MOST) throw new Refused(OFTEN);
+            last[0]++;
+            last[1] = System.nanoTime() / 1_000_000;
+            line = next;
+        }
+        next.connect();
+        open();
+        next.getResponseCode();
+        open();
+        return next;
     }
 
+    private synchronized void open() throws IOException {
+        if (closed) throw new IOException("closed");
+    }
+
+    private static final String OFTEN = "This part of the recording was asked for too often. Play starts it again.";
     private static final String CHANGED = "Substack changed this recording while it played.";
 
     /** The name of these exact bytes. One that starts with W/ only means that they are much alike. */
     private static String strong(String tag) { return tag != null && tag.matches("\"[^\"]+\"") ? tag : null; }
 
-    /** An address that names other uploads and not this one leads to another recording. */
-    private boolean strays(URL url) {
-        var names = NAME.matcher(url.getPath().toLowerCase(Locale.ROOT));
-        boolean named = false;
-        while (names.find()) { if (names.group().equals(sound.toLowerCase(Locale.ROOT))) return false; named = true; }
-        return named;
-    }
-
     /** Takes the answer if it is a recording, and the same one as before. */
-    private void take(URL url, int code, long from) throws IOException {
+    private void take(HttpsURLConnection line, int code, long from) throws IOException {
         String kind = String.valueOf(line.getContentType()).toLowerCase(Locale.ROOT);
         if (kind.startsWith("text/") || kind.contains("html") || kind.contains("json") || kind.contains("xml"))
             throw new Refused("Substack sent something that isn't a recording.");
         String packed = line.getHeaderField("Content-Encoding");
         if (packed != null && !packed.equalsIgnoreCase("identity")) throw new Refused("Substack sent this recording in a form that can't be checked.");
-        if (strays(url)) throw new Refused("Substack's address leads to another recording.");
         long all, sent = line.getContentLengthLong();
         if (code == 206) {
             String range = String.valueOf(line.getHeaderField("Content-Range"));
@@ -118,9 +128,7 @@ final class Stream extends MediaDataSource {
         if (all <= 0) throw new Refused("Substack didn't say how long this recording is, so it can't be checked.");
         String tag = strong(line.getHeaderField("ETag"));
         if (size < 0) { size = all; version = tag; }
-        else if (version == null || !version.equals(tag) || size != all || !at.getHost().equals(url.getHost()) || !at.getPath().equals(url.getPath()))
-            throw new Refused(CHANGED);
-        at = url;
+        else if (version == null || !version.equals(tag) || size != all) throw new Refused(CHANGED);
         in = line.getInputStream();
         place = code == 206 ? from : 0;
         skip(from);
@@ -135,7 +143,7 @@ final class Stream extends MediaDataSource {
         }
     }
 
-    /** Goes on from another place. An address that ran out is asked for again from the start of the trail. */
+    /** Goes on from another place in the same recording. When that doesn't answer, Substack is asked for the way once more. */
     private void open(long from) throws IOException {
         if (version == null) {
             if (in == null) throw new Refused("The connection broke. Substack doesn't say which version this recording is, so Play starts it again.");
@@ -143,9 +151,10 @@ final class Stream extends MediaDataSource {
             skip(from);
             return;
         }
-        int code = ask(at, from);
+        HttpsURLConnection answer = ask(kept, from);
+        int code = answer.getResponseCode();
         if (code == 412) throw new Refused(CHANGED);
-        if (code == 200 || code == 206) take(at, code, from); else follow(from);
+        if (code == 200 || code == 206) take(answer, code, from); else follow(from);
     }
 
     /** Reads ahead of the player, and keeps a little of what is behind it. */
@@ -206,15 +215,13 @@ final class Stream extends MediaDataSource {
         // Reading on in the same answer asks for nothing.
         if (in != null && (place == (long) number * PART || version == null)) return true;
         long[] last = asked.computeIfAbsent(number, one -> new long[2]);
-        if (last[0] >= MOST) throw new Refused("This part of the recording was asked for too often. Play starts it again.");
+        if (last[0] >= MOST) throw new Refused(OFTEN);
         while (last[0] >= FEW) {
             long left = last[1] + PAUSE - System.nanoTime() / 1_000_000;
             if (left <= 0) break;
             try { wait(left); } catch (InterruptedException stopped) { closed = true; }
             if (closed || missing() != number) return false;
         }
-        last[0]++;
-        last[1] = System.nanoTime() / 1_000_000;
         return true;
     }
 
@@ -232,8 +239,8 @@ final class Stream extends MediaDataSource {
     }
 
     private void hang() {
-        HttpsURLConnection last = line;
-        line = null;
+        HttpsURLConnection last;
+        synchronized (this) { last = line; line = null; }
         in = null;
         if (last != null) last.disconnect();
     }
@@ -264,12 +271,13 @@ final class Stream extends MediaDataSource {
 
     /** Wakes everything that waits here, so it comes before the player is taken down. */
     @Override public void close() {
+        HttpsURLConnection last;
         synchronized (this) {
             if (closed) return;
             closed = true;
+            last = line;
             notifyAll();
         }
-        HttpsURLConnection last = line;
         if (last != null) new Thread(last::disconnect, "episode-stream-end").start();
     }
 }

@@ -530,7 +530,7 @@ final class Tape implements Sound.Holder {
             open = true;
             if (screen != null) screen.turned();
             stage = "Substack's recording didn't open in time.";
-            Wire.source(row.optString("sound"), source -> {
+            Wire.source(id, row.optString("sound"), source -> {
                 if (mine != request) { if (source.stream() != null) source.stream().close(); return; }
                 if (source.stream() == null) broke(source.why()); else load(null, source.stream());
             });

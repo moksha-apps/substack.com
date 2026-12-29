@@ -81,7 +81,7 @@ final class Access {
         String found = "";
         if (stands(post, "podcast_url")) {
             String address = String.valueOf(post.opt("podcast_url"));
-            if (!address.startsWith(SOURCE) || !address.endsWith("/src")) return new Sound("", "Substack keeps this recording at an address the applet doesn't know.");
+            if (!address.startsWith(SOURCE) || !address.endsWith("/src")) return new Sound("", ELSEWHERE);
             found = address.substring(SOURCE.length(), Math.max(SOURCE.length(), address.length() - 4));
             if (!UPLOAD.matcher(found).matches()) return new Sound("", "Substack named this recording in a way the applet can't read.");
         }
@@ -97,6 +97,22 @@ final class Access {
     }
 
     static String source(String sound) { return SOURCE + sound + "/src"; }
+
+    /**
+     * Where Substack keeps that recording of that post, and the only place it is taken from. The address names both, so
+     * one that differs in anything stands for something else. Empty when either name is no name.
+     */
+    static String kept(String post, String sound) {
+        return post.matches("[1-9][0-9]{0,23}") && UPLOAD.matcher(sound).matches()
+            ? "https://substackcdn.com/video_upload/post/" + post + "/" + sound + "/transcoded.mp3" : "";
+    }
+
+    /** Whether an answer leads from a recording's own address to that place. */
+    static boolean leads(int code, String next, String kept) {
+        return (code >= 301 && code <= 303 || code == 307 || code == 308) && !kept.isEmpty() && kept.equals(next);
+    }
+
+    static final String ELSEWHERE = "Substack keeps this recording at an address the applet doesn't know.";
 
     private static boolean stands(JSONObject from, String name) {
         return from != null && !from.isNull(name) && !"".equals(from.opt(name));
