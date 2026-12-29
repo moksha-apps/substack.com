@@ -106,10 +106,16 @@ final class Prefs implements SharedPreferences {
 
     // Values
 
+    /** Android reads a set back with whatever its file holds, also nothing or a number. */
+    private static boolean whole(Set<?> all) {
+        for (Object one : all) if (!(one instanceof String)) return false;
+        return true;
+    }
+
     /** Whether a set may be written here. A value of another type is damaged, and it stays as it is. */
     static boolean holds(SharedPreferences store, String key) {
         Object value = store.getAll().get(key);
-        return value == null || value instanceof Set;
+        return value == null || value instanceof Set<?> all && whole(all);
     }
 
     /**
@@ -152,7 +158,12 @@ final class Prefs implements SharedPreferences {
 
     @Override public Map<String, ?> getAll() { return file.getAll(); }
     @Override public String getString(String key, String usual) { return read(() -> file.getString(key, usual), usual); }
-    @Override public Set<String> getStringSet(String key, Set<String> usual) { return read(() -> file.getStringSet(key, usual), usual); }
+    @Override public Set<String> getStringSet(String key, Set<String> usual) {
+        Set<String> stored = read(() -> file.getStringSet(key, usual), usual), good = new java.util.HashSet<>();
+        if (stored == null || whole(stored)) return stored;
+        for (Object one : (Set<?>) stored) if (one instanceof String words) good.add(words);
+        return good;
+    }
     @Override public int getInt(String key, int usual) { return read(() -> file.getInt(key, usual), usual); }
     @Override public long getLong(String key, long usual) { return read(() -> file.getLong(key, usual), usual); }
     @Override public float getFloat(String key, float usual) { return read(() -> file.getFloat(key, usual), usual); }

@@ -52,9 +52,22 @@ final class Shelf {
                     loaded = new Library();
                 }
                 Library result = loaded;
+                Map<String, JSONObject> looked = new HashMap<>();
+                looks().getAll().forEach((link, look) -> { if (result.items.containsKey(link) && look instanceof String text) looked.put(link, parse(text)); });
+                Map<String, JSONObject> next = new HashMap<>();
+                JSONObject kept = parse(marks().getString("upnext", "{}"));
+                for (Iterator<String> links = kept.keys(); links.hasNext();) {
+                    String link = links.next();
+                    if (kept.optJSONObject(link) != null) next.put(link, kept.optJSONObject(link));
+                }
+                Map<String, Name> titled = readNames();
                 handler.post(() -> {
                     if (closed) return;
                     book = result;
+                    shown.putAll(looked);
+                    listed = new HashSet<>(result.items.keySet());
+                    details = next;
+                    names.putAll(titled);
                     // Opening only reads. What began leaves Up next here, and the file follows with the next change.
                     book.queue.removeAll(started());
                     answer(true);
@@ -127,6 +140,7 @@ final class Shelf {
         // Marks of episodes that this list no longer holds have done their work once it is written.
         Set<String> settled = new HashSet<>(started());
         settled.removeAll(snapshot.queue);
+        Map<String, String> fresh = Map.copyOf(staged);
         worker.execute(() -> {
             FileOutputStream out = null;
             try {
@@ -139,6 +153,7 @@ final class Shelf {
                 if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
                     throw new IOException("Not replaced");
                 written = true;
+                if (keepLooks(snapshot.items.keySet(), fresh)) app.main.execute(() -> fresh.forEach(staged::remove));
                 if (!settled.isEmpty()) app.main.execute(() -> forgetStarted(settled));
                 boolean gone = clean == null || clean.getAsBoolean();
                 if (then != null) app.main.execute(() -> then.accept(gone));
@@ -161,7 +176,7 @@ final class Shelf {
     private void changed(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
         if (!ready()) return;
         // A post that is saved again keeps its offline copy, however it came back.
-        keepLooks();
+        stageLooks();
         copies.returned(book.items.keySet());
         note();
         persist(clean, then);
@@ -202,16 +217,42 @@ final class Shelf {
 
     /** What is known of a saved post's looks. One saved earlier has none, and then its row does without. */
     JSONObject look(Library.Item item) {
-        try { return new JSONObject(item.look.isEmpty() ? looks().getString(item.link, "{}") : item.look); }
+        return item.look.isEmpty() ? shown.getOrDefault(item.link, new JSONObject()) : parse(item.look);
+    }
+
+    private static JSONObject parse(String words) {
+        try { return new JSONObject(words); }
         catch (org.json.JSONException damaged) { return new JSONObject(); }
     }
 
+    /** What the saved posts looked like, ready to draw. */
+    private final Map<String, JSONObject> shown = new HashMap<>();
+    /** Looks that wait until a list with their posts is safely on the phone. An empty one takes an older one away. */
+    private final Map<String, String> staged = new HashMap<>();
+    /** The posts at the last change. A link that comes back later without looks doesn't get its old ones. */
+    private Set<String> listed = Set.of();
+
     private android.content.SharedPreferences looks() { return Prefs.of(app, "saved-looks-" + owner); }
 
-    private void keepLooks() {
-        var edit = looks().edit();
-        for (Library.Item item : book.items.values()) if (!item.look.isEmpty()) { edit.putString(item.link, item.look); item.look = ""; }
-        edit.apply();
+    private void stageLooks() {
+        for (String link : listed) if (!has(link)) { shown.remove(link); staged.put(link, ""); }
+        for (Library.Item item : book.items.values()) {
+            if (item.look.isEmpty() && listed.contains(item.link)) continue;
+            if (item.look.isEmpty()) shown.remove(item.link); else shown.put(item.link, parse(item.look));
+            staged.put(item.link, item.look);
+            item.look = "";
+        }
+        listed = new HashSet<>(book.items.keySet());
+    }
+
+    /** Follows the list that was just written. Looks of posts that aren't in it go. */
+    private boolean keepLooks(Set<String> links, Map<String, String> fresh) {
+        if (Erasure.closed(owner)) return false;
+        var store = looks();
+        var edit = store.edit();
+        for (String link : store.getAll().keySet()) if (!links.contains(link)) edit.remove(link);
+        fresh.forEach((link, look) -> { if (look.isEmpty() || !links.contains(link)) edit.remove(link); else edit.putString(link, look); });
+        return edit.commit();
     }
 
     /** Keeps a title and publication that came with Substack's own word that the post is open to everyone. */
@@ -281,8 +322,8 @@ final class Shelf {
         withhold(item.link, false);
         if (now.of(item)) {
             confirm(item);
-            names().remove(item.link);
-        } else names().put(item.link, now);
+            names.remove(item.link);
+        } else names.put(item.link, now);
     }
 
     /** Whether Substack said that this saved post is no longer open to everyone. Without a proved account it then stays shut. */
@@ -305,11 +346,10 @@ final class Shelf {
      * Titles that Substack shows now for saved posts that carry another one, by link. What an earlier version wrote
      * down is read one by one, and stays as it is until the person takes that title or removes that post.
      */
-    private Map<String, Name> names;
+    private final Map<String, Name> names = new HashMap<>();
 
-    private Map<String, Name> names() {
-        if (names != null) return names;
-        names = new HashMap<>();
+    private Map<String, Name> readNames() {
+        Map<String, Name> names = new HashMap<>();
         try {
             JSONObject kept = new JSONObject(reader.prefs.getString("new-titles-" + owner, "{}"));
             for (Iterator<String> links = kept.keys(); links.hasNext();) {
@@ -323,16 +363,19 @@ final class Shelf {
 
     /** Takes one written title away. The others keep what they hold, and a record that can't be read stays as it is. */
     private void forgetName(String link) {
-        names().remove(link);
-        try {
-            JSONObject kept = new JSONObject(reader.prefs.getString("new-titles-" + owner, "{}"));
-            if (kept.remove(link) != null) reader.prefs.edit().putString("new-titles-" + owner, kept.toString()).apply();
-        } catch (org.json.JSONException | ClassCastException damaged) { /* Left as it is. */ }
+        names.remove(link);
+        worker.execute(() -> {
+            if (Erasure.closed(owner)) return;
+            try {
+                JSONObject kept = new JSONObject(reader.prefs.getString("new-titles-" + owner, "{}"));
+                if (kept.remove(link) != null) reader.prefs.edit().putString("new-titles-" + owner, kept.toString()).commit();
+            } catch (org.json.JSONException | ClassCastException damaged) { /* Left as it is. */ }
+        });
     }
 
     /** The title Substack shows now, when it differs from the saved one. */
     Name newer(Library.Item item) {
-        Name now = names().get(item.link);
+        Name now = names.get(item.link);
         return now == null || now.of(item) ? null : now;
     }
 
@@ -414,7 +457,10 @@ final class Shelf {
         List<Library.Item> gone = new ArrayList<>();
         for (String link : links) {
             Library.Item item = book.items.remove(link);
-            if (item != null) gone.add(item);
+            if (item == null) continue;
+            // It takes its looks along, so Undo brings them back too.
+            if (item.look.isEmpty() && shown.containsKey(link)) item.look = shown.get(link).toString();
+            gone.add(item);
         }
         if (gone.isEmpty()) return;
         List<String> left = new ArrayList<>();
@@ -423,7 +469,7 @@ final class Shelf {
         Runnable lapsed = () -> {
             copies.remove(left, leaving);
             Shelf now = app.shelf;
-            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) { forgetName(link); forgetTitle(link); looks().edit().remove(link).apply(); }
+            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) { forgetName(link); forgetTitle(link); }
         };
         Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
@@ -473,8 +519,7 @@ final class Shelf {
         int before = copies.now();
         changed(() -> copies.clear(before), gone -> {
             reader.prefs.edit().remove("new-titles-" + owner).apply();
-            looks().edit().clear().apply();
-            names = null;
+            names.clear();
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
             if (gone) reader.notice("Everything saved on this phone was deleted");
             else if (!closed) copies.unlisted(Set.of(), left -> { if (!closed) reader.notice("Your saved list is empty, but some offline copies are still on this phone",
@@ -538,26 +583,30 @@ final class Shelf {
 
     // The list itself holds links and titles. The rest makes a row worth looking at and saves asking Substack again.
 
-    private JSONObject details() {
-        if (reader.markStore == null) return new JSONObject();
-        try { return new JSONObject(reader.markStore.getString("upnext", "{}")); }
-        catch (org.json.JSONException damaged) { return new JSONObject(); }
-    }
+    private Map<String, JSONObject> details = Map.of();
+
+    private Map<String, JSONObject> details() { return reader.markStore == null ? Map.of() : details; }
 
     private void remember(JSONObject row) {
         if (reader.markStore == null) return;
-        JSONObject all = details(), kept = new JSONObject(), small = new JSONObject();
+        Map<String, JSONObject> all = new HashMap<>(details);
+        JSONObject small = new JSONObject();
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) small.put(name, row.get(name));
             all.put(link(row), small.put("kind", "episode"));
-            for (String link : book.queue) if (all.has(link)) kept.put(link, all.get(link));
         } catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
-        reader.markStore.edit().putString("upnext", kept.toString()).apply();
+        all.keySet().retainAll(book.queue);
+        details = all;
+        // Nothing changes these rows any more, so the worker can write them down.
+        worker.execute(() -> { if (!Erasure.closed(owner)) marks().edit().putString("upnext", new JSONObject(all).toString()).commit(); });
     }
 
-    /** What is known about an episode in Up next or among the downloads. */
-    JSONObject episode(String link) { return known(details(), byLink(), link); }
+    /** Finds what is known about the episodes in Up next or among the downloads, as they are now. */
+    java.util.function.Function<String, JSONObject> episodes() {
+        Map<String, JSONObject> known = details(), files = byLink();
+        return link -> known(known, files, link);
+    }
 
     private Map<String, JSONObject> byLink() {
         Map<String, JSONObject> rows = new HashMap<>();
@@ -565,9 +614,9 @@ final class Shelf {
         return rows;
     }
 
-    private JSONObject known(JSONObject details, Map<String, JSONObject> files, String link) {
+    private JSONObject known(Map<String, JSONObject> details, Map<String, JSONObject> files, String link) {
         if (files.containsKey(link)) return files.get(link);
-        JSONObject row = details.optJSONObject(link);
+        JSONObject row = details.get(link);
         if (row != null) return row;
         String title = book == null ? "" : book.titles.getOrDefault(link, "");
         try { return title.isEmpty() ? null : new JSONObject().put("kind", "episode").put("target", link).put("headline", title); }
@@ -577,10 +626,9 @@ final class Shelf {
     /** The player keeps its own copy of the list, so it can go on while this one is closed. */
     private void tell() {
         LinkedHashMap<String, JSONObject> rows = new LinkedHashMap<>();
-        JSONObject known = details();
-        Map<String, JSONObject> files = byLink();
+        var find = episodes();
         for (String link : book.queue) {
-            JSONObject row = known(known, files, link);
+            JSONObject row = find.apply(link);
             rows.put(link, row == null ? Tape.named(link) : row);
         }
         app.playback.tape.queue(owner, rows);

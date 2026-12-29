@@ -413,6 +413,11 @@ public final class MainActivity extends ComponentActivity {
         setContentView(root);
         for (int i = 1; i <= 9; i++) if (prefs.contains("leaving-" + i)) prefs.edit().remove("leaving-" + i).apply();
         worker.execute(() -> dropShares(shared(), 86_400_000L));
+        // Read into memory only, so the first page after the proof doesn't wait for the phone's storage.
+        String known = keeper();
+        if (!known.isEmpty()) worker.execute(() -> {
+            for (String name : new String[]{"reading-marks-", "saved-looks-", "downloads-"}) Prefs.of(getApplicationContext(), name + known).getAll();
+        });
         String handle = profile;
         CompletableFuture.supplyAsync(() -> {
             if (prefs.contains(key) && prefs.contains("slot")) return true;

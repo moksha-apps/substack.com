@@ -1201,11 +1201,12 @@ final class Saved {
             box.addView(kit.eyebrow("Next"));
             List<View> lines = new ArrayList<>();
             List<String> names = new ArrayList<>();
+            var find = shelf.episodes();
             for (String link : book().queue) {
                 String name = book().titles.getOrDefault(link, "");
                 if (name.isBlank()) name = "Episode";
                 names.add(name);
-                JSONObject known = shelf.episode(link);
+                JSONObject known = find.apply(link);
                 String cover = known == null ? "" : known.optString("cover", known.optString("src"));
                 String from = known == null ? "" : known.optString("pub");
                 if (known != null && known.optInt("seconds") > 0) from += (from.isEmpty() ? "" : " · ") + Cards.minutes((known.optInt("seconds") + 59) / 60);
