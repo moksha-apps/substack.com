@@ -504,9 +504,11 @@ final class Cards {
         who.addView(face(row.optString("avatar"), title, 40, true), new FrameLayout.LayoutParams(kit.dp(40), kit.dp(40)));
         String icon = row.optBoolean("mention") ? "at" : switch (kind) {
             case "Likes" -> "heart"; case "Restacks" -> "repeat"; case "Followers" -> "useradd"; case "Replies" -> "comment"; default -> "bell"; };
-        ImageView badge = kit.glyph(icon, kit.p.onAccent, 12);
+        boolean liked = icon.equals("heart");
+        ImageView badge = kit.glyph(icon, liked ? kit.p.red : kit.p.accent, 12);
+        if (liked) ((Glyph) badge.getDrawable()).fill(kit.p.red);
         badge.setPadding(kit.dp(4), kit.dp(4), kit.dp(4), kit.dp(4));
-        badge.setBackground(kit.shape(kit.p.accent, 10));
+        badge.setBackground(kit.outline(kit.p.card, kit.p.edge, 10));
         who.addView(badge, new FrameLayout.LayoutParams(kit.dp(20), kit.dp(20), Gravity.BOTTOM | Gravity.END));
         line.addView(who, kit.dp(45), kit.dp(45));
         LinearLayout words = kit.column();
