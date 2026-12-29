@@ -108,17 +108,19 @@ final class Downloads {
     }
 
     /** Deletes the counted recordings and no others. Only the person's own choice may run this. */
-    void dropUnlisted(Map<String, String> counted, java.util.function.Consumer<Boolean> done) {
+    void dropUnlisted(Map<String, String> counted, java.util.function.Consumer<Copies.Swept> done) {
         worker.execute(() -> {
-            boolean gone = true;
+            Copies.Swept all = Copies.Swept.GONE;
             synchronized (Downloads.class) {
                 for (Map.Entry<String, String> one : counted.entrySet()) {
                     File at = new File(folder, one.getKey());
-                    if (at.exists() && unlisted(at) && print(at).equals(one.getValue())) gone &= at.delete();
+                    if (!at.exists()) continue;
+                    if (!unlisted(at) || !print(at).equals(one.getValue())) all = all.and(Copies.Swept.KEPT);
+                    else if (!at.delete()) all = Copies.Swept.STUCK;
                 }
             }
-            boolean clean = gone;
-            handler.post(() -> { if (!closed) done.accept(clean); });
+            Copies.Swept swept = all;
+            handler.post(() -> { if (!closed) done.accept(swept); });
         });
     }
 

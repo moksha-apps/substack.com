@@ -300,9 +300,18 @@ final class Shelf {
 
     /** Tries once more to delete the copies of posts that are no longer saved. */
     private void sweep(Copies.Leftovers left) {
-        if (editable()) copies.sweep(left, book.items.keySet(), gone -> {
-            if (!closed) reader.notice(gone ? "The offline copies were deleted" : "Some offline copies still couldn't be deleted", gone ? null : "Try again", gone ? null : () -> sweep(left));
+        if (editable()) copies.sweep(left, book.items.keySet(), swept -> {
+            if (!closed) tell(swept, "The offline copies were deleted", "Some offline copies still couldn't be deleted", () -> sweep(left));
         });
+    }
+
+    /** Says what became of the files. Trying again helps only with those that wouldn't go. */
+    private void tell(Copies.Swept swept, String gone, String stuck, Runnable again) {
+        switch (swept) {
+            case GONE -> reader.notice(gone);
+            case KEPT -> reader.notice("Some files changed or are in use again, so they were kept");
+            case STUCK -> reader.notice(stuck, "Try again", again);
+        }
     }
 
     /** Tells how many copies and recordings are here that no list holds. They stay until the person deletes them. */
@@ -315,8 +324,7 @@ final class Shelf {
         if (!editable()) return;
         copies.sweep(posts, book.items.keySet(), copied -> { if (opened() && mine()) downloads.dropUnlisted(sounds, heard -> {
             if (!opened()) return;
-            boolean gone = copied && heard;
-            reader.notice(gone ? "The leftover files were deleted" : "Some leftover files couldn't be deleted", gone ? null : "Try again", gone ? null : () -> dropUnlisted(posts, sounds));
+            tell(copied.and(heard), "The leftover files were deleted", "Some leftover files couldn't be deleted", () -> dropUnlisted(posts, sounds));
             pages.redraw();
         }); });
     }

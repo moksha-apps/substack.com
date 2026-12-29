@@ -314,6 +314,12 @@ final class Copies {
     /** The files of copies no saved post asked for, as they were counted. */
     record Leftovers(Set<String> files, int posts, int moment) { }
 
+    /** What became of counted files: all gone, some kept because they changed or are wanted again, or some that wouldn't go. */
+    enum Swept {
+        GONE, KEPT, STUCK;
+        Swept and(Swept other) { return compareTo(other) < 0 ? other : this; }
+    }
+
     /** Looks for copies no saved post asks for. The answer is null when the phone can't list them. */
     void unlisted(Set<String> links, Consumer<Leftovers> done) {
         Set<String> names = names(links);
@@ -333,18 +339,20 @@ final class Copies {
     }
 
     /** Deletes the counted files and no others, unless a post has asked for one since. Only the person's own choice may run this. */
-    void sweep(Leftovers counted, Set<String> links, Consumer<Boolean> done) {
+    void sweep(Leftovers counted, Set<String> links, Consumer<Swept> done) {
         Set<String> names = names(links);
         worker.execute(() -> {
-            boolean gone = true;
+            Swept all = Swept.GONE;
             synchronized (Copies.class) {
                 for (String name : counted.files()) {
                     File at = new File(folder, name);
-                    if (at.exists() && unlisted(at, names) && !newer(post(at), counted.moment())) gone &= Erasure.gone(at);
+                    if (!at.exists()) continue;
+                    if (!unlisted(at, names) || newer(post(at), counted.moment())) all = all.and(Swept.KEPT);
+                    else if (!Erasure.gone(at)) all = Swept.STUCK;
                 }
             }
-            boolean clean = gone;
-            handler.post(() -> done.accept(clean));
+            Swept swept = all;
+            handler.post(() -> done.accept(swept));
         });
     }
 
