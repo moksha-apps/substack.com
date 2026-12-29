@@ -359,7 +359,12 @@ final class Reader {
      */
     boolean isRead(JSONObject row) {
         if (readHere == null) return false;
-        for (String link : links(row)) if (readHere.contains(link)) return true;
+        for (String link : links(row)) if (hasRead(link)) return true;
+        return false;
+    }
+
+    private boolean hasRead(String link) {
+        for (String form : forms(link)) if (readHere.contains(form)) return true;
         return false;
     }
 
@@ -401,10 +406,26 @@ final class Reader {
         if (other != null) addresses.remove(other);
     }
 
-    private static String numbered(String route) { return "https://substack.com" + route.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"); }
+    private static final java.util.regex.Pattern NUMBERED =
+        java.util.regex.Pattern.compile("(?:https://substack\\.com)?/(?:home|inbox)/post/(?:p-)?(\\d+)");
+
+    /** Substack writes one post by its number in four ways. Pairs and new marks use only this one. */
+    private static String numbered(String link) {
+        var post = NUMBERED.matcher(link);
+        if (post.matches()) return "https://substack.com/home/post/p-" + post.group(1);
+        return link.startsWith("/") ? "https://substack.com" + link : link;
+    }
+
+    /** The ways this link may stand in the marks. Older versions kept a post's number as the page happened to write it. */
+    private static List<String> forms(String link) {
+        var post = NUMBERED.matcher(link);
+        if (!post.matches()) return List.of(link);
+        String home = "https://substack.com/home/post/", inbox = "https://substack.com/inbox/post/", id = post.group(1);
+        return List.of(home + "p-" + id, home + id, inbox + "p-" + id, inbox + id);
+    }
 
     /** Every link the inbox may name this post by. */
-    java.util.Set<String> links(JSONObject row) { return links(Shelf.link(row)); }
+    java.util.Set<String> links(JSONObject row) { return links(numbered(Shelf.link(row))); }
 
     private java.util.Set<String> links(String link) {
         java.util.Set<String> links = new java.util.LinkedHashSet<>(List.of(link));
@@ -419,7 +440,7 @@ final class Reader {
         // A link in the post's header can lead to another post, so it counts only once the page says that it is this one.
         if (page.optBoolean("same")) address(path, page.optString("source"));
         List<String> links = new ArrayList<>();
-        for (String link : links(numbered(path))) if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
+        for (String link : links(numbered(path))) if (Library.allowed(link) && !hasRead(link)) links.add(link);
         if (links.isEmpty() || !intact("read")) return;
         readHere.change(links, true);
         opened.addAll(links);
@@ -510,7 +531,8 @@ final class Reader {
         String key = marks == readHere ? "read" : marks == archived ? "archive" : "hidden";
         if (!changeable(key)) return;
         String before = marks.snapshot();
-        marks.change(links, add);
+        if (add) marks.change(links, true);
+        else for (String link : links) marks.change(forms(link), false); // An older mark would leave the post read.
         String after = marks.snapshot();
         if (before.equals(after)) return;
         markStore.edit().putString(key, after).apply();
@@ -1583,7 +1605,7 @@ final class Reader {
         // The page gives a numbered post its publication's address only when Substack's answer had both.
         if (data.optString("path").startsWith("/inbox")) for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row.optBoolean("disputed")) dispute(Shelf.link(row));
+            if (row.optBoolean("disputed")) dispute(numbered(Shelf.link(row)));
             else if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
         }
         if (app.shelf != null) {
