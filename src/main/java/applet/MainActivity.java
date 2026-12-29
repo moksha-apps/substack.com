@@ -584,6 +584,7 @@ public final class MainActivity extends ComponentActivity {
             loseProof();
             if (!website) {
                 returned = true;
+                recoveryAttempts = 0;
                 // The page can't be replaced from inside its own signal.
                 if (phone) main.execute(this::reload); else reload();
             } else playback.website();
@@ -935,7 +936,16 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void back() { back.handleOnBackPressed(); }
-    void reload() { reader.hush(); proofAttempts = recoveryAttempts = 0; read(true); }
+    /**
+     * The person asks for this page again. If Substack kept showing another address until the retries ran out, this is
+     * one more load of the page that was asked for, and no further ones follow by themselves.
+     */
+    void reload() {
+        reader.hush();
+        proofAttempts = 0;
+        if (recoveryAttempts < 2) recoveryAttempts = 0;
+        read(true);
+    }
 
     /** The one choice that waits for the account. Any later press, another page and a lost proof end it. */
     private Choice waiting;
