@@ -732,19 +732,19 @@ final class Reader {
             // The answer may still be compared with the next one, so it stays as it is.
             JSONArray rows = new JSONArray();
             for (int i = 0; i < rows().length(); i++) rows.put(rows().opt(i));
-            order.release(rows);
+            if (!order.release(rows)) return;
             JSONObject now = new JSONObject();
             for (java.util.Iterator<String> names = page.keys(); names.hasNext(); ) { String name = names.next(); now.put(name, page.opt(name)); }
             page = now.put("rows", rows);
         } catch (org.json.JSONException never) { return; }
         keep(page);
-        coming = null;
         filterRows();
         adapter.notifyDataSetChanged();
     }
 
     void toTop() {
         app.unask();
+        arrive();
         if (pendingHome != null) { showNew(); return; }
         settleOrder();
         if (!opened.isEmpty() && inbox() && !preview) {
@@ -1481,10 +1481,10 @@ final class Reader {
         if (!data.has("copied")) learn(data, rows);
         if (preview) refreshing(false);
         preview = earlier;
-        if (same && data != page) { replace(path, data, rows); return; }
+        if (same && data != page) { replace(data); return; }
         if (!same && !data.has("copied") && bringBack(path)) {
             preview = earlier;
-            if (data != page && data != pendingHome) replace(path, data, rows);
+            if (data != page && data != pendingHome) replace(data);
             else if (proven()) freshen();
             return;
         }
@@ -1513,13 +1513,17 @@ final class Reader {
     }
 
     /** A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then. */
-    private void replace(String path, JSONObject data, JSONArray rows) {
+    private void replace(JSONObject data) {
         coming = data;
-        stage.after(() -> {
-            if (coming != data || page == null || !path.equals(page.optString("path"))) return;
-            coming = null;
-            update(path, data, rows);
-        });
+        stage.after(() -> { if (coming == data) arrive(); });
+    }
+
+    /** Draws the answer that waits for the page to arrive, if there is one. Whoever asks for the top wants the newest rows. */
+    private void arrive() {
+        JSONObject data = coming;
+        coming = null;
+        if (data == null || page == null || !data.optString("path").equals(page.optString("path"))) return;
+        update(page.optString("path"), data, data.optJSONArray("rows"));
     }
 
     /** What an answer from Substack says besides the page itself. */

@@ -48,13 +48,17 @@ final class Sequence {
         if (held.size() > MOST) { held = now; names.values().retainAll(here); kinds.keySet().retainAll(here); }
     }
 
-    /** Takes the order of Substack's last answer, because the person asked for the top of the list. */
-    void release(JSONArray rows) {
+    /**
+     * Takes the order of Substack's last answer, because the person asked for the top of the list. False when the rows
+     * aren't the ones of that answer.
+     */
+    boolean release(JSONArray rows) {
         List<String> keys = keys(rows), now = new ArrayList<>(given);
         now.retainAll(new HashSet<>(keys));
-        if (now.size() != keys.size()) return;
+        if (now.size() != keys.size()) return false;
         arrange(rows, keys, now);
         held = now;
+        return true;
     }
 
     private static void arrange(JSONArray rows, List<String> keys, List<String> now) {
