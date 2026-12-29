@@ -125,7 +125,10 @@ final class You {
             .item("search", "Find publications", () -> { seen.run(); app.navigate("/explore"); })
             .item("user", "People to follow", () -> { seen.run(); app.navigate(Topics.PEOPLE); })
             .item("bell", "Alerts", "By email, from Substack", null, false, () -> { seen.run(); alerts(); })
-            .setNegativeButton("Not now", (d, i) -> seen.run()).setOnCancelListener(seen).show();
+            .setNegativeButton("Not now", (d, i) -> seen.run()).show();
+        Panel shown = reader.contents;
+        // Closed before anyone could see it, it comes again too.
+        shown.setOnCancelListener(() -> { if (shown.wasSeen()) seen.run(); });
     }
 
     // Profiles

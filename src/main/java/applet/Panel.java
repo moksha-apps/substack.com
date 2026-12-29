@@ -332,6 +332,8 @@ final class Panel {
     void setMessage(CharSequence value) { if (message != null) message.setText(value); }
     void setTitle(CharSequence value) { if (heading != null) heading.setText(value); }
     boolean isShowing() { return showing && !leaving; }
+    /** Whether anyone could have seen it. */
+    boolean wasSeen() { return seen; }
     boolean plain() { return spec.plain; }
     void setOnDismissListener(Runnable action) { dismissed = action; }
     void setOnCancelListener(Runnable action) { spec.cancelled = action; }
@@ -342,9 +344,8 @@ final class Panel {
     private final OnBackPressedCallback back = new OnBackPressedCallback(true) {
         @Override public void handleOnBackPressed() {
             if (spec.app instanceof MainActivity main) main.swiping(false);
-            boolean old = early;
             early = false;
-            if (seen && !old || leaving) cancel();
+            cancel(); // Leaving needs no reading, so Back works from the first frame.
         }
         @Override public void handleOnBackStarted(BackEventCompat event) {
             if (spec.app instanceof MainActivity main) main.swiping(true);
@@ -620,6 +621,8 @@ final class Panel {
         private boolean deaf, mute;
         /** It began on Stop, and that needs no reading. */
         private boolean stopping;
+        /** It began beside a panel that could not be seen yet. Lifted there too, it closes the panel and does nothing else. */
+        private boolean beside;
 
         @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
             if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) mute = !seen && !Grasp.silent(findFocus());
@@ -631,7 +634,14 @@ final class Panel {
             if (what == MotionEvent.ACTION_DOWN) {
                 stopping = !seen && Grasp.silent(this, event.getX(), event.getY());
                 deaf = !seen && !stopping;
-            } else if (what == MotionEvent.ACTION_POINTER_DOWN && stopping) {
+                beside = deaf && !leaving && spec.kind != Kind.PAGE && body.getHeight() > 0 && outside(event.getX(), event.getY());
+            } else if (what == MotionEvent.ACTION_POINTER_DOWN || what == MotionEvent.ACTION_CANCEL) {
+                beside = false;
+            } else if (what == MotionEvent.ACTION_UP && beside) {
+                beside = false;
+                if (outside(event.getX(), event.getY())) cancel();
+            }
+            if (what == MotionEvent.ACTION_POINTER_DOWN && stopping) {
                 // Another finger could be anywhere. Both let go.
                 stopping = false;
                 deaf = true;
