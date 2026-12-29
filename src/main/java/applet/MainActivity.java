@@ -670,6 +670,14 @@ public final class MainActivity extends ComponentActivity {
     /** Opens a page in a session of its own, over the reader. */
     void outside(String url) {
         if (session == null || !url.startsWith("https://")) return;
+        Session client = session;
+        playback.silent(quiet -> {
+            if (isDestroyed() || session != client) return;
+            if (quiet) openOutside(url); else playback.unmuted(() -> outside(url));
+        });
+    }
+
+    private void openOutside(String url) {
         playback.outside(1);
         session.openLink("main", url, reader.outsideSheet())
             .whenCompleteAsync((shown, error) -> {
@@ -1803,20 +1811,31 @@ public final class MainActivity extends ComponentActivity {
         session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(LANDING) : target).whenCompleteAsync((ok, failure) -> {
             if (!current(ticket)) return;
             if (failure != null || !ok) { fail(ticket); return; }
-            if (leave != null) leave.until = SystemClock.elapsedRealtime() + 600_000;
-            visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent, entering ? SIGNED_IN : ""));
-            visit.whenCompleteAsync((opened, error) -> {
-                boolean open = error == null && opened;
-                if (open && leave != null) leave.opened = true;
-                // The sheet writes this too, but the phone's own buttons can cover that line.
-                if (open) android.widget.Toast.makeText(this, detail, android.widget.Toast.LENGTH_LONG).show();
-                if (open && shown != null) shown.run();
-                if (!open && leave != null && leaving == leave) {
-                    if (current(ticket)) { invalidate(); unsure(); return; }
-                    leaving = null;
-                }
-                if (current(ticket) && (error != null || !opened)) read(true);
-            }, main);
+            playback.silent(quiet -> {
+                if (!current(ticket)) return;
+                if (quiet) { present(ticket, entering, detail, leave, shown); return; }
+                // Nothing was shown, so nobody can have signed out there.
+                if (leave != null && leaving == leave) leaving = null;
+                read(true);
+                playback.unmuted(leave == null ? () -> site(target, detail, null, shown) : null);
+            });
+        }, main);
+    }
+
+    private void present(long ticket, boolean entering, String detail, Leaving leave, Runnable shown) {
+        if (leave != null) leave.until = SystemClock.elapsedRealtime() + 600_000;
+        visit = session.showWebsite("main", new WebsiteSheet("Substack", detail, reader.paper, reader.accent, entering ? SIGNED_IN : ""));
+        visit.whenCompleteAsync((opened, error) -> {
+            boolean open = error == null && opened;
+            if (open && leave != null) leave.opened = true;
+            // The sheet writes this too, but the phone's own buttons can cover that line.
+            if (open) android.widget.Toast.makeText(this, detail, android.widget.Toast.LENGTH_LONG).show();
+            if (open && shown != null) shown.run();
+            if (!open && leave != null && leaving == leave) {
+                if (current(ticket)) { invalidate(); unsure(); return; }
+                leaving = null;
+            }
+            if (current(ticket) && (error != null || !opened)) read(true);
         }, main);
     }
 

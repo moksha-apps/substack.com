@@ -11,6 +11,7 @@ import android.widget.FrameLayout;
 import computer.nirvana.moksha.runtime.PagePlace;
 import computer.nirvana.moksha.javasdk.Session;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -649,6 +650,32 @@ final class Playback implements Tape.Screen {
     /** The browser was asked to be silent and hasn't answered yet. */
     private boolean muting;
 
+    /** Pages that wait to be shown until the browser said whether it is silent. */
+    private final List<Consumer<Boolean>> unheard = new ArrayList<>();
+
+    /**
+     * Asks for the browser's own word that it is silent before one of Substack's pages is shown. Without it the page
+     * stays closed: a warning can't stop a sound that has begun.
+     */
+    void silent(Consumer<Boolean> then) {
+        if (app.session == null) { then.accept(false); return; }
+        if (PAGES && !quiet || quiet && muteConfirmed) { then.accept(true); return; }
+        unheard.add(then);
+        if (!muting) setQuiet(true, "", null);
+    }
+
+    /** Every page that waited hears the same answer once. */
+    private void answered(boolean silent) {
+        List<Consumer<Boolean>> all = new ArrayList<>(unheard);
+        unheard.clear();
+        for (var one : all) one.accept(silent);
+    }
+
+    /** Why a page of Substack's didn't open. */
+    void unmuted(Runnable again) {
+        reader.notice("The browser didn't confirm that it's muted, so Substack's page stays closed", again == null ? null : "Try again", again);
+    }
+
     private void soundNotice() { soundNotice(!PAGES ? "" : muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted"); }
 
     private void soundNotice(String words) {
@@ -656,7 +683,8 @@ final class Playback implements Tape.Screen {
         if (!PAGES) {
             // Muted is how it always is here, so only a doubt about it is worth a word.
             if (!words.isEmpty() && muteConfirmed) reader.notice(words);
-            else if (!muteConfirmed && !muting) reader.notice("The browser didn't confirm that it's muted, so a page could make a sound", "Mute again", () -> setQuiet(true, "", null));
+            else if (!muteConfirmed && !muting && unheard.isEmpty())
+                reader.notice("The browser didn't confirm that it's muted, so Substack's pages stay closed", "Mute again", () -> setQuiet(true, "", null));
             return;
         }
         if (app.website && !app.switching) {
@@ -686,7 +714,10 @@ final class Playback implements Tape.Screen {
             muting = false;
             if (muted) {
                 muteConfirmed = confirmed;
+                // A page that is already in front goes behind the reader again.
+                if (!confirmed && app.website) client.showWebsite("main", false);
                 if (words.isEmpty()) soundNotice(); else soundNotice(words);
+                answered(confirmed);
                 return;
             }
             if (confirmed) {
@@ -895,6 +926,7 @@ final class Playback implements Tape.Screen {
     /** A slot that was muted when it closed opens muted. */
     void connected() {
         pausing = false; // The pages of the session before are gone.
+        unheard.clear();
         sheet = "";
         if (!PAGES || Prefs.of(app, "sound").getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
     }
