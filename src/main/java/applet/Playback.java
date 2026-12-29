@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.media.AudioManager;
 import android.os.SystemClock;
 import android.view.Gravity;
+import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import computer.nirvana.moksha.runtime.PagePlace;
@@ -430,6 +431,14 @@ final class Playback implements Tape.Screen {
     }
 
     private static boolean starts(String operation) { return operation.equals("startEpisode") || operation.equals("resume"); }
+
+    /** Makes this button pause and play what is in the player. What it does is settled when it is pressed down. */
+    <V extends View> V toggles(V button, java.util.function.BooleanSupplier pauses, Runnable after) {
+        return Press.on(button, pauses, () -> tape.turn() + "/" + tape.wish() + "/" + resumeKey, pause -> {
+            mediaCommand(pause ? "pause" : "resume");
+            after.run();
+        });
+    }
 
     void mediaCommand(String operation) {
         if (tape.on()) { tape.command(operation); return; }

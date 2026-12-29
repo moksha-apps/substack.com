@@ -783,7 +783,7 @@ final class Tape implements Sound.Holder {
      */
     private void still() {
         if (start != null) { ahead.clear(); queued = false; }
-        boolean heard = start != null && start.heard();
+        boolean heard = start == null || start.heard(); // Pausing what is paused already changes nothing.
         quit(Start.Result.PAUSED);
         if (audio == null) request++;
         else if (heard) audio.pause();

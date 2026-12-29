@@ -31,6 +31,8 @@ final class Words {
     private android.widget.ProgressBar progress;
     private String wanted = "";
     private int now = -1;
+    /** What these words were opened for. A line can't move anything that came after it. */
+    private final String key;
     private boolean browsing;
 
     Words(Player player) {
@@ -40,6 +42,7 @@ final class Words {
         kit = reader.kit;
         p = kit.p;
         episode = Downloads.id(player.story());
+        key = app.playback.key();
     }
 
     void open() {
@@ -162,7 +165,7 @@ final class Words {
         }
         kit.tap(view, () -> {
             browse(false);
-            app.playback.seekMedia(app.playback.key(), (int) line.from());
+            app.playback.seekMedia(key, (int) line.from());
         });
         view.setContentDescription(line.words() + ". Plays from " + EpisodeProgress.stamp((int) line.from()));
         return view;

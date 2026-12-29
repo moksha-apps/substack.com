@@ -138,7 +138,7 @@ final class Player extends LinearLayout {
         bar.addView(words, new LayoutParams(0, -2, 1));
         rewind = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind"));
         bar.addView(rewind);
-        toggle = kit.icon("pause", "Pause", p.onNight, this::toggle);
+        toggle = toggles(kit.icon("pause", "Pause", p.onNight, () -> { }));
         bar.addView(toggle);
         end = kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop);
         bar.addView(end);
@@ -173,7 +173,7 @@ final class Player extends LinearLayout {
         return line.from() <= next.optInt("elapsed") + .5 ? line.words() : "";
     }
 
-    private void toggle() { app.playback.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
+    private ImageButton toggles(ImageButton button) { return app.playback.toggles(button, () -> !state.optBoolean("paused", true), () -> { }); }
 
     /** The full player, over the covered page. */
     void expand() {
@@ -389,7 +389,7 @@ final class Player extends LinearLayout {
             to.setGravity(Gravity.END);
             clock.addView(to, new LayoutParams(0, -2, 1));
             back = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind"));
-            play = kit.icon("play", "Play", p.night, Player.this::toggle);
+            play = toggles(kit.icon("play", "Play", p.night, () -> { }));
             play.setBackground(kit.touch(kit.shape(p.peach, 40), 40));
             forward = kit.icon("fwd15", "Forward 15 seconds", p.onNight, () -> app.playback.mediaCommand("forward"));
             LinearLayout transport = kit.row();

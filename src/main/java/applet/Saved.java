@@ -1165,10 +1165,8 @@ final class Saved {
         if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
         boolean paused = state.optBoolean("paused", true);
         box.addView(kit.line(art, app.playback.player.headline(), from.isEmpty() ? null : from,
-            kit.icon(paused ? "play" : "pause", paused ? "Play" : "Pause", kit.p.accent, () -> {
-                app.playback.mediaCommand(paused ? "resume" : "pause");
-                page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250);
-            }), kit.p.ink, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); }));
+            app.playback.toggles(kit.icon(paused ? "play" : "pause", paused ? "Play" : "Pause", kit.p.accent, () -> { }), () -> !paused,
+                () -> page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250)), kit.p.ink, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); }));
         if (state.optInt("duration") > 0) {
             android.widget.ProgressBar line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
             line.setMax(state.optInt("duration"));
