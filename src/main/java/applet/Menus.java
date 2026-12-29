@@ -419,7 +419,11 @@ final class Menus {
             .item("search", "Find in post", reader.story::find)
             .item("list", "Contents", reader.story::contents);
         if (app.shelf != null && app.shelf.mine() && app.shelf.has(link) && app.shelf.copies.has(link)) {
-            sheet.item("check", "Kept on this phone", "Tap to remove the offline copy", null, false, () -> {
+            boolean fresh = Copies.allowed(reader.page) && !app.shelf.copies.busy(link), old = app.shelf.copies.unmarked(link);
+            if (fresh) sheet.item("download", "Keep a fresh copy", old
+                ? "Your copy is from before the applet noted that a post is open to everyone, so it can't open offline yet. A fresh one can."
+                : "Replaces the copy on this phone once the new one is complete", null, false, reader::keepOffline);
+            sheet.item("check", "Kept on this phone", old && !fresh ? "Opens only after Substack confirms your account. Tap to remove the offline copy" : "Tap to remove the offline copy", null, false, () -> {
                 if (app.shelf == null || !app.shelf.mine()) return;
                 app.shelf.copies.remove(link, gone -> {
                     if (!app.isDestroyed()) reader.notice(gone ? "Offline copy removed" : "The offline copy couldn't be removed. Try again.");

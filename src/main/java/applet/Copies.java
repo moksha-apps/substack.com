@@ -144,6 +144,8 @@ final class Copies {
                 for (String src : pictures) {
                     synchronized (Copies.class) { if (job.cancelled) return; }
                     byte[] image = Artwork.bytes(src);
+                    // A picture the earlier copy has stays in the fresh one when it can't be loaded again.
+                    if (image == null) image = earlier(place, Artwork.name(src));
                     if (image != null) Files.write(new File(part, Artwork.name(src)).toPath(), image);
                 }
                 try (FileOutputStream out = new FileOutputStream(new File(part, WORDS))) {
@@ -160,11 +162,22 @@ final class Copies {
                     finish(place, job);
                 }
                 boolean whole = kept;
-                if (!stopped) handler.post(() -> done.accept(whole));
+                if (!stopped) handler.post(() -> {
+                    if (whole) unmarked.remove(id(link));
+                    done.accept(whole);
+                });
             }
         }, "offline-copy");
         thread.setDaemon(true);
         thread.start();
+    }
+
+    private static byte[] earlier(File place, String picture) {
+        for (File copy : new File[]{place, spare(place)}) {
+            try { return Files.readAllBytes(new File(copy, picture).toPath()); }
+            catch (IOException none) { /* The other one may have it. */ }
+        }
+        return null;
     }
 
     private static void finish(File place, Job job) {
@@ -211,6 +224,16 @@ final class Copies {
             handler.post(() -> done.accept(found));
         });
     }
+
+    /** Copies that were read and don't say their post was open to everyone, so they never open without an account. */
+    private final Set<String> unmarked = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /** Looks at the copy of a post on screen, so its menu can say what the copy lacks. */
+    void look(String link) {
+        if (has(link)) read(link, copy -> { if (copy == null || everyone(copy)) unmarked.remove(id(link)); else unmarked.add(id(link)); });
+    }
+
+    boolean unmarked(String link) { return unmarked.contains(id(link)); }
 
     File pictures(String link) { return place(link); }
 

@@ -824,7 +824,9 @@ final class Reader {
     /** The saved copy that could not be read, so it is not tried again on its own. */
     private String unreadable = "";
 
-    private static final String HELD = "This copy shows once Substack confirms your account";
+    private static final String HELD = "This copy can't open offline yet", WITHHELD = "This copy shows once Substack confirms your account";
+
+    private static boolean held(String status) { return status.equals(HELD) || status.equals(WITHHELD); }
 
     private JSONObject copied() { return page != null && page.has("copied") ? page : null; }
 
@@ -841,7 +843,7 @@ final class Reader {
             shelf.copies.read(link, copy -> {
                 if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
                 if (copy == null) { unreadable = link; message("The copy on this phone can't be read", true); return; }
-                if (!shelf.mine() && (!Copies.everyone(copy) || shelf.withheld(link))) { unreadable = link; message(HELD, true); return; }
+                if (!shelf.mine() && (!Copies.everyone(copy) || shelf.withheld(link))) { unreadable = link; message(shelf.withheld(link) ? WITHHELD : HELD, true); return; }
                 artwork.clear();
                 artwork.from(shelf.copies.pictures(link));
                 show(copy);
@@ -929,7 +931,7 @@ final class Reader {
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
-        if (offline && !status.equals(HELD)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
+        if (offline && !held(status)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
@@ -944,7 +946,8 @@ final class Reader {
             if (MainActivity.isProfile(destination)) return new String[]{"Nothing here yet", "Notes, likes and restacks show here.", own() ? "write" : "site"};
             return new String[]{"Nothing here yet", status, "site"};
         }
-        if (status.equals(HELD)) return new String[]{HELD, "It was kept before the applet noted which posts are open to everyone. While signed in, remove the offline copy and keep it again to read it any time.", ""};
+        if (status.equals(HELD)) return new String[]{HELD, "It is still on this phone. It was kept before the applet noted which posts are open to everyone, so it waits until Substack confirms your account. Then open the post's menu and choose Keep a fresh copy. That one opens offline.", ""};
+        if (status.equals(WITHHELD)) return new String[]{WITHHELD, "It is still on this phone. Substack said last that this post is no longer open to everyone.", ""};
         if (status.equals(UNFINISHED))
             return new String[]{UNFINISHED, "The link or code may be old, or it was opened somewhere else. You can ask for a new one.", ""};
         if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
@@ -1133,6 +1136,7 @@ final class Reader {
         lastMessage = null;
         article = MainActivity.isDetail(path);
         note = article && path.contains("/note/");
+        if (article && !note && copied() == null && app.shelf != null) app.shelf.copies.look("https://substack.com" + path);
         filterRows();
         if (article && !same) { first = articlePosition; from = articleOffset; }
         if (!article && !same && path.equals(listPath)) { first = position; from = offset; }
@@ -1451,11 +1455,15 @@ final class Reader {
         if (shelf == null || !shelf.ready() || !shelf.mine() || post == null || !article || note) return;
         String link = currentLink();
         if (!shelf.has(link) && !shelf.hold(item())) return;
-        notice("Keeping this post…");
+        boolean earlier = shelf.copies.has(link);
+        notice(earlier ? "Keeping a fresh copy…" : "Keeping this post…");
         shelf.copies.keep(link, post, kept -> {
             // The person may have moved on, or left the account, before the pictures arrived.
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(shelf.owner)) return;
-            notice(kept ? "Kept on this phone" : "Your phone is full, so that wasn't kept.");
+            if (kept && link.equals(unreadable)) unreadable = "";
+            notice(kept ? earlier ? "Fresh copy kept on this phone" : "Kept on this phone"
+                : earlier && shelf.copies.has(link) ? "The fresh copy couldn't be kept. Your earlier copy is still here."
+                : "That couldn't be kept. Your phone may be full.");
         });
     }
     void alerts() { you.alerts(); }
