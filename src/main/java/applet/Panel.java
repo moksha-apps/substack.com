@@ -512,8 +512,12 @@ final class Panel {
         return mine == top;
     }
 
-    /** Whether a view sits in a panel that is on its way out. A service can still reach a button it found before. */
+    /**
+     * Whether a view sits in a panel that is on its way out, on a page that isn't in front, or nowhere any more.
+     * A service can still reach a button it found before, and what a button knows may belong to an account that is gone.
+     */
     static boolean left(View view) {
+        if (!view.isAttachedToWindow() || Stage.covered(view)) return true;
         for (Object at = view; at instanceof View one; at = one.getParent())
             if (one instanceof Layer layer) return layer.left();
         return false;

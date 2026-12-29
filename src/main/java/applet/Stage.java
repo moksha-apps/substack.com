@@ -196,6 +196,38 @@ final class Stage extends FrameLayout {
         return more;
     }
 
+    /** Whether a finger is down here, and whether the rest of its touch counts for nothing any more. */
+    private boolean held, deaf;
+
+    /**
+     * What is here is about to be hidden, so whatever was pressed is let go. A view that is only made invisible would
+     * still get the finger's release and take it for a tap. The rest of this touch does nothing, wherever it ends.
+     */
+    void letGo() {
+        cancelPendingInputEvents(); // Taps that were made but haven't been acted on.
+        if (!held) return;
+        held = false;
+        deaf = true;
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent end = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
+        super.dispatchTouchEvent(end);
+        end.recycle();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int what = event.getActionMasked();
+        if (what == MotionEvent.ACTION_DOWN) { held = true; deaf = false; }
+        else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) held = false;
+        return deaf || super.dispatchTouchEvent(event);
+    }
+
+    /** Whether a view is on a page that isn't the one in front. A kept page is still there, and a service can find its buttons. */
+    static boolean covered(View view) {
+        for (Object at = view; at instanceof View one; at = one.getParent())
+            if (one.getParent() instanceof Stage stage) return !stage.holds(one);
+        return false;
+    }
+
     @Override public boolean onInterceptTouchEvent(MotionEvent event) {
         // A touch lands on the page it can see, so a running move ends first.
         if (event.getActionMasked() == MotionEvent.ACTION_DOWN && motion != null) finish();

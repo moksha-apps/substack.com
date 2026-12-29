@@ -411,7 +411,7 @@ final class Story {
         int width = Math.max(kit.dp(160), reader.screen.getWidth() - 2 * kit.dp(reader.note ? 16 : side()));
         ImageView photo = reader.cards.picture(src, row.optString("alt").isEmpty() ? "Picture" : row.optString("alt"), 3, 1280);
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        photo.setOnClickListener(v -> reader.photo(photo, src, row));
+        photo.setOnClickListener(v -> { if (!Panel.left(v)) reader.photo(photo, src, row); });
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
         at.topMargin = kit.dp(lead ? 6 : 10);
         at.bottomMargin = kit.dp(10);
@@ -577,7 +577,7 @@ final class Story {
             }
             Object style = switch (span.optString(0)) {
                 case "A" -> new ClickableSpan() {
-                    @Override public void onClick(View view) { follow(span.optString(3)); }
+                    @Override public void onClick(View view) { if (!Panel.left(view)) follow(span.optString(3)); }
                 };
                 case "DEL", "S" -> new StrikethroughSpan();
                 case "MARK" -> new BackgroundColorSpan(kit.p.peach);

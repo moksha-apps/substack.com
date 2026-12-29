@@ -1001,6 +1001,7 @@ final class Reader {
 
     /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
     void wipe() {
+        stage.letGo();
         leave();
         Panel.closeAll();
         places.clear();

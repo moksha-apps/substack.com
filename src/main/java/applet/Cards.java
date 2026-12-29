@@ -161,7 +161,7 @@ final class Cards {
         line.setPadding(kit.dp(16), kit.dp(14), kit.dp(4), kit.dp(4));
         String author = row.optString("author");
         View face = face(row.optString("avatar"), author, 40, true);
-        face.setOnClickListener(v -> openPerson(row, face));
+        face.setOnClickListener(v -> { if (!Panel.left(v)) openPerson(row, face); });
         line.addView(face);
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(12), 0, 0, 0);
@@ -221,7 +221,7 @@ final class Cards {
         if (!about.isEmpty()) names.addView(kit.roomy(kit.text(about, 13, 400, kit.p.muted), 1));
         if (!row.optString("profile").isEmpty()) {
             names.setContentDescription(join(author, about, "Open profile"));
-            names.setOnClickListener(v -> openPerson(row, face));
+            names.setOnClickListener(v -> { if (!Panel.left(v)) openPerson(row, face); });
         }
         top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         if (menu != null) top.addView(kit.icon("dots", "Options for " + author, kit.p.muted, menu), kit.dp(48), kit.dp(48));
@@ -247,6 +247,7 @@ final class Cards {
         at.setMarginEnd(kit.dp(side));
         at.bottomMargin = kit.dp(6);
         photo.setOnClickListener(v -> {
+            if (Panel.left(v)) return;
             if (row.optBoolean("video")) open(row, null);
             else reader.photo(photo, src, row);
         });
@@ -488,7 +489,7 @@ final class Cards {
         touch(line);
         kit.tap(line, () -> reader.openAccountRow(row));
         String target = row.optString("target");
-        if (MainActivity.chatThread(target)) line.setOnLongClickListener(v -> { reader.chatMenu(row); return true; });
+        if (MainActivity.chatThread(target)) line.setOnLongClickListener(v -> { if (!Panel.left(v)) reader.chatMenu(row); return true; });
         return line;
     }
 
@@ -548,8 +549,13 @@ final class Cards {
     private void press(View line, JSONObject row) {
         touch(line);
         line.setFocusable(true);
-        line.setOnClickListener(v -> open(row, line));
-        line.setOnLongClickListener(v -> { Motion.commit(v); reader.rowMenu(row); return true; });
+        line.setOnClickListener(v -> { if (!Panel.left(v)) open(row, line); });
+        line.setOnLongClickListener(v -> {
+            if (Panel.left(v)) return true;
+            Motion.commit(v);
+            reader.rowMenu(row);
+            return true;
+        });
     }
 
     void open(JSONObject row, View from) {
@@ -678,7 +684,7 @@ final class Cards {
                 Motion.pop(icon);
             });
             setOnLongClickListener(v -> {
-                if (!app.heldBack() && app.shelf != null) { Motion.commit(v); app.shelf.save(Shelf.item(row), true); }
+                if (!Panel.left(v) && !app.heldBack() && app.shelf != null) { Motion.commit(v); app.shelf.save(Shelf.item(row), true); }
                 return true;
             });
             draw();
