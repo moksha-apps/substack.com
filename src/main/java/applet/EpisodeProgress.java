@@ -16,7 +16,7 @@ final class EpisodeProgress {
 
     record Position(int elapsed, int duration, boolean ended) {
         String label() {
-            return ended ? "Finished on this phone" : "On this phone · " + stamp(elapsed) + " / " + stamp(duration);
+            return ended ? "Finished" : stamp(elapsed) + " of " + stamp(duration) + " played";
         }
     }
 

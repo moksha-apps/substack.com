@@ -2124,7 +2124,7 @@ final class Reader {
                 prefs.edit().putBoolean("oldestFirst", way).apply();
                 refreshFilter();
             }));
-        sheet.line(kit.toggle("check", "Hide played", "Episodes you finished on this phone", prefs.getBoolean("hidePlayed", false), on -> {
+        sheet.line(kit.toggle("check", "Hide played", "Episodes you finished here", prefs.getBoolean("hidePlayed", false), on -> {
             prefs.edit().putBoolean("hidePlayed", on).apply();
             refreshFilter();
         })).show();
