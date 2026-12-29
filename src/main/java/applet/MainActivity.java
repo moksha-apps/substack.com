@@ -627,6 +627,7 @@ public final class MainActivity extends ComponentActivity {
             handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), proofAttempts == 1 ? 100 : proofAttempts == 2 ? 400 : 800);
         else {
             playback.leave();
+            reader.unbuild(); // Nobody answered, so no list is kept for them either.
             reader.message("Check your sign-in", true);
         }
     }
