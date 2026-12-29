@@ -539,11 +539,13 @@ final class Downloads {
     private void finish(Job job, String problem) {
         if (running == job) running = null;
         if (jobs.get(job.id) == job) jobs.remove(job.id);
+        // The person can have gone to another account meanwhile, which has downloads of its own.
+        boolean seen = !closed && reader.app.shelf != null && reader.app.shelf.downloads == this;
         if (job.accepted) {
             // It can be stopped a moment after it was finished. It is here then, so the list says so.
             kept.put(job.id, job.row);
-            if (!job.stopped) reader.notice("Downloaded", "View", reader::downloads);
-        } else if (job.stopped) { /* Nothing of it is left. */ }
+            if (seen && !job.stopped) reader.notice("Downloaded", "View", reader::downloads);
+        } else if (!seen || job.stopped) { /* Nothing of it is left. */ }
         else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false, job.replace));
         else reader.notice(UNKEPT, "Try again", () -> start(job.row, false, job.replace));
         reader.downloaded();

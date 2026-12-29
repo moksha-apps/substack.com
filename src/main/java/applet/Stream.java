@@ -66,7 +66,10 @@ final class Stream extends MediaDataSource {
         this.post = post;
         this.call = call;
         try { follow(0); }
-        catch (IOException | RuntimeException failure) { hang(); throw failure; }
+        catch (IOException | RuntimeException failure) {
+            hang();
+            throw plain(failure);
+        }
         Thread filler = new Thread(this::fill, "episode-stream");
         filler.setDaemon(true);
         filler.start();
@@ -196,6 +199,9 @@ final class Stream extends MediaDataSource {
         follow(from);
     }
 
+    /** Only words written here go on. Any other failure can have the address in it, which nobody else may see. */
+    private static IOException plain(Exception failure) { return failure instanceof Refused one ? one : new IOException("cut"); }
+
     /** Reads ahead of the player, and keeps a little of what is behind it. */
     private void fill() {
         int tried = 0;
@@ -228,8 +234,7 @@ final class Stream extends MediaDataSource {
                 synchronized (this) {
                     if (closed) break;
                     if (failure instanceof Refused || call.over() || ++tried > TRIES) {
-                        // Any other failure can have the address in its words.
-                        trouble = failure instanceof Refused one ? one : new IOException("cut");
+                        trouble = plain(failure);
                         notifyAll();
                         break;
                     }
