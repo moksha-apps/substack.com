@@ -1420,7 +1420,11 @@ final class Reader {
     void shareUrl(String link) { menus.shareUrl(link); }
     void search() { Search.open(this); }
     void comments() {
-        if (copied() == null) talk.open();
+        if (copied() == null && note) {
+            if (page != null && page.optBoolean("closed")) notice("Replies are closed on this note");
+            else if (talk.selected("original") != null) app.writeReply("original");
+            else app.site(null);
+        } else if (copied() == null) talk.open();
         else notice("Comments stay on Substack", app.offline() ? null : "Open", () -> app.site(null));
     }
 

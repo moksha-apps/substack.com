@@ -198,7 +198,7 @@ final class Talk {
             kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.verifiedVisit(null, "Read the discussion here"))));
         else if (everyone != null || source != null && settled) {
             if (allowed.equals("only_paid")) blank.addView(kit.empty(false, "Only paid subscribers can comment", "Nobody has written here yet."));
-            else blank.addView(kit.empty(false, "No comments yet", "Be the first to say something."));
+            else blank.addView(kit.empty(false, "No comments yet", reader.page.optBoolean("locked") ? "Nobody has written here yet." : "Be the first to say something."));
         } else blank.addView(kit.skeleton(5, true, false));
     }
 
@@ -206,12 +206,21 @@ final class Talk {
         Kit kit = reader.kit;
         foot.removeAllViews();
         if (off && ordered.isEmpty() || !off && selected("original") == null) return;
+        // Substack showed the box for writing but closed to this account. Words already written stay within reach.
+        boolean locked = !off && reader.page.optBoolean("locked");
         foot.addView(kit.hairline());
         LinearLayout box = kit.column();
         box.setBackgroundColor(kit.p.card);
         box.setPadding(kit.dp(16), kit.dp(10), kit.dp(16), kit.dp(10));
         foot.addView(box, -1, -2);
         if (off) { box.addView(kit.note("Comments are closed. You can still read them.")); return; }
+        if (locked && !allowed.equals("only_paid")) {
+            LinearLayout line = kit.row();
+            line.setGravity(Gravity.CENTER_VERTICAL);
+            line.addView(kit.note("Substack doesn't let this account comment here."), new LinearLayout.LayoutParams(0, -2, 1));
+            line.addView(kit.button("See why", "globe", Kit.Look.PLAIN, true, () -> app.verifiedVisit(null, "Open the comments to see who can write")));
+            box.addView(line);
+        }
         if (allowed.equals("only_paid")) {
             LinearLayout line = kit.row();
             line.setGravity(Gravity.CENTER_VERTICAL);
@@ -219,6 +228,7 @@ final class Talk {
             line.addView(kit.button("See plans", null, Kit.Look.PLAIN, true, reader.story::plans));
             box.addView(line);
         }
+        if (locked && !hasDraft("original")) return;
         TextView write = kit.text(hasDraft("original") ? "Continue your comment" : "Write a comment", 16, 400, kit.p.muted);
         write.setGravity(Gravity.CENTER_VERTICAL);
         write.setMinHeight(kit.dp(48));

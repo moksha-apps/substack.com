@@ -187,7 +187,7 @@ final class Story {
         String when = article ? episode() ? "" : date(about.optLong("date")) : row.optString("when");
         if (when.isEmpty() && !(article && episode())) when = row.optString("when");
         if (article && !episode() && about.optInt("minutes") > 0) when += (when.isEmpty() ? "" : " · ") + about.optInt("minutes") + " min";
-        if (!article && !about.optString("pub").isEmpty()) when = about.optString("pub") + (when.isEmpty() ? "" : " · " + when);
+        if (!article) when = Cards.join(Cards.besides(name, about.optString("pub")), when);
         if (!when.isEmpty()) names.addView(kit.text(when, 13, 400, kit.p.muted));
         line.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         line.setBackground(kit.touch(null, 3));

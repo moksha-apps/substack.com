@@ -130,6 +130,9 @@ final class Cards {
         else if (path.matches("/profile/[0-9]+-[a-zA-Z0-9_-]+")) app.site(path);
     }
 
+    /** A publication's name, unless it only says the author's name again. */
+    static String besides(String author, String pub) { return pub.strip().equalsIgnoreCase(author.strip()) ? "" : pub; }
+
     static String join(String... parts) {
         List<String> words = new ArrayList<>();
         for (String part : parts) if (part != null && !part.isBlank()) words.add(part.trim());
@@ -151,7 +154,7 @@ final class Cards {
         line.addView(face);
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(12), 0, 0, 0);
-        words.addView(byline(row, face, author, join(row.optString("pub"), row.optString("when")), () -> reader.rowMenu(row)));
+        words.addView(byline(row, face, author, join(besides(author, row.optString("pub")), row.optString("when")), () -> reader.rowMenu(row)));
         String text = row.optString("text");
         if (!text.isBlank()) {
             TextView body = kit.text(text, 15.5f, 400, kit.p.ink);
@@ -298,7 +301,7 @@ final class Cards {
         List<String> spare = new ArrayList<>();
         for (String part : deck.split("\n")) {
             String clean = part.trim();
-            if (clean.isEmpty() || clean.equals(row.optString("reading")) || clean.matches("(?i)paid|paid subscribers only")) continue;
+            if (clean.isEmpty() || spare.isEmpty() && clean.equals(title.trim()) || clean.equals(row.optString("reading")) || clean.matches("(?i)paid|paid subscribers only")) continue;
             spare.add(clean);
         }
         if (!spare.isEmpty() && !episode) {
@@ -551,7 +554,9 @@ final class Cards {
         TextView words = pair(kit, "comment", reader.hideCounts() ? "" : amount(row.optInt("comments")));
         words.setContentDescription("Comments" + (row.optInt("comments") > 0 ? ", " + row.optInt("comments") : ""));
         kit.tap(words, () -> {
+            String here = Reaction.key(reader.destination);
             if ("reply".equals(row.optString("kind")) && reader.destination.equals(row.optString("target"))) app.writeReply(row.optString("target"));
+            else if (here != null && here.equals(Reaction.key(row.optString("target")))) reader.comments();
             else open(row, null);
         });
         bar.addView(words, new LinearLayout.LayoutParams(-2, kit.dp(48)));

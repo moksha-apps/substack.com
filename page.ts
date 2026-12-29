@@ -150,6 +150,14 @@ function articleRows(body: Element, rows: object[]) {
       }
       continue;
     }
+    // The writer's box for signing up. Its words stay, and the app has its own way to subscribe.
+    if (block.querySelector('form .subscribe-btn') && !block.querySelector('img,video,audio,iframe,embed,object,canvas,table')) {
+      for (const words of block.querySelectorAll('p')) {
+        const row = readBlock(words, 'p');
+        if (!words.closest('form') && row.text.trim()) rows.push(row);
+      }
+      continue;
+    }
     const only = block.firstElementChild;
     const heading = /^H[1-6]$/.test(block.tagName) ||
       (block.matches('div,section') && block.childElementCount === 1 && only &&
@@ -843,6 +851,18 @@ function toggle(key: string, name: string, on: boolean, sent: number) {
   return true;
 }
 
+/**
+ * An answer about a note leaves out the reader's like when there is none, which alone could mean that it wasn't said.
+ * The note's own button settles it. Substack marks a liked one with a class, and says nothing in words.
+ */
+function unliked(card: Element, key: string): {liked?: boolean} {
+  const fact = facts.get(key);
+  if (!fact || 'liked' in fact || typeof fact.likes !== 'number' || 'likedAt' in fact) return {};
+  const buttons = [...card.querySelectorAll('button[aria-label="Like"]')].filter(button => button.closest('[data-entity-key]') === card);
+  if (buttons.length !== 1 || !buttons[0].className) return {};
+  return [buttons[0], ...buttons[0].querySelectorAll('[class]')].some(part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? '')) ? {} : {liked: false};
+}
+
 /** Wakes the readers after a reply that may not change the document. */
 function refreshReaders(doc: Document) {
   doc.documentElement.setAttribute('data-facts', String((Number(doc.documentElement.getAttribute('data-facts')) || 0) + 1));
@@ -973,6 +993,8 @@ function extract(doc: Document, profile: string, visible: number) {
     const thread = doc.querySelector(threadSelector);
     data.closed = !!thread && (thread.matches('[data-comments-disabled="true"]') ||
       !!thread.querySelector('[data-comments-disabled="true"]'));
+    // The box for writing is there, and its button says that this account can't use it.
+    if (thread?.querySelector('form.comment-input-form button[class*="lockedInput-"]')) Object.assign(data, {locked: true});
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
   } else if (directory && filter) {
@@ -989,7 +1011,8 @@ function extract(doc: Document, profile: string, visible: number) {
             link.closest('[hidden],[inert],[aria-hidden="true"]')) continue;
         const title = (link.innerText.trim() || link.getAttribute('aria-label') ||
           link.querySelector('img')?.alt || '').trim().slice(0, 160);
-        if (!title) continue;
+        // A link that only says "See all" names no show.
+        if (!title || /^see (?:all|more)$/i.test(title)) continue;
         seen.add(target);
         data.rows.push({kind: 'directory', title, category: target.includes('/show/') ? 'show' : 'collection',
           target, external: false});
@@ -1047,6 +1070,7 @@ function extract(doc: Document, profile: string, visible: number) {
     if (!data.rows.length && partsOf(path).some(part => part.empty))
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
+    readFacts(doc);
     const seen = new Set<string>();
     if (path === '/explore' && main) {
       for (const link of main.querySelectorAll<HTMLAnchorElement>('a[href^="/discover/"],a[href^="/leaderboard/"],a[href^="/explore/"]')) {
@@ -1079,7 +1103,7 @@ function extract(doc: Document, profile: string, visible: number) {
       const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
         /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
         ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
-      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, target, text: lines.join('\n').slice(0,600)});
+      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key), target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
