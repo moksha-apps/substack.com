@@ -197,10 +197,10 @@ final class Voice implements Sound.Holder, Sound.Output {
 
     @Override public void stop() { if (!closed) reader.stopVoice(); }
 
-    /** The window goes away. What wasn't heard yet doesn't start behind it, and there would be no Stop for what is. */
-    void leaving(boolean gone) {
+    /** The person leaves the applet. What wasn't heard yet doesn't start behind it, and what is heard waits for Play. */
+    void leaving() {
         if (closed) return;
-        if (start.pending()) reader.stopVoice(); else if (gone && speaking) pause();
+        if (start.pending()) reader.stopVoice(); else if (speaking) pause();
     }
 
     void pause() {

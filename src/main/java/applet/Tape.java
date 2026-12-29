@@ -27,7 +27,7 @@ import org.json.JSONObject;
  * <p>Only a list that Play all started goes on by itself, and only while nothing came between: each following episode
  * then gets a start of its own from the one that was heard to its end. Every interruption goes through {@link #still}
  * and ends the list as well as the sound: a pause here or from outside, another app's sound, the headphones, the sleep
- * timer and leaving the applet while the next one gets ready. Play then goes on with the one episode in the player.
+ * timer, leaving the applet and losing the proof of the account. Play then goes on with the one episode in the player.
  */
 final class Tape implements Sound.Holder {
     /** What shows the player while the applet is open. */
@@ -83,7 +83,7 @@ final class Tape implements Sound.Holder {
 
     /** Nothing is shown while no account is proved. */
     Screen screen;
-    /** The controls outside the applet, and if they are there. Without them nothing plays once the window is gone. */
+    /** The controls outside the applet, and if they are there. They never let anything play without the window. */
     Runnable watch;
     boolean backed;
     private JSONObject state = new JSONObject();
@@ -113,7 +113,7 @@ final class Tape implements Sound.Holder {
     private Positions aside;
     /** Started while no account was proved. It then neither shows nor changes what was heard before or waits in Up next. */
     private boolean apart;
-    /** Whether the owner is still proved. Without it what plays may finish, but Up next, positions and marks wait. */
+    /** Whether the owner is still proved. Without it nothing of the owner's plays, and Up next, positions and marks wait. */
     private boolean proven;
     /** Another page is on its way and has not said who is here. Nothing of the owner's is used or changed meanwhile. */
     private boolean unsure;
@@ -251,17 +251,34 @@ final class Tape implements Sound.Holder {
         unsure = false;
     }
 
-    /** The owner is no longer proved. The episode may finish, and nothing of the owner's is used or changed until then. */
+    /** The owner is no longer proved. Silence comes first, and only a new press after the next proof plays again. */
     void lapse() {
-        unsure = false;
-        if (!proven) return;
-        proven = false;
+        if (!proven) { unsure = false; return; }
+        boolean waited = pending();
+        rest(); // This writes the place down, as long as it is known to be the owner's.
+        unsure = proven = false;
         if (places != null) places.save();
-        unready();
         report(); // Next, seeking and the place in the episode go from every control.
+        if (waited && screen != null) screen.say(UNSTARTED);
     }
 
-    /** The page that proved the owner is being replaced. The next one confirms it with {@link #owner} or ends it. */
+    private static final String UNSTARTED = "The episode hadn't started yet. Press Play again.";
+
+    /**
+     * The person left the applet, whatever is in front of it now, or the proof is gone. The sound ends, and what was to
+     * follow with it, whether or not there are controls outside. Coming back plays nothing. One episode can still wait for Play.
+     */
+    void rest() {
+        if (!on()) return;
+        command("pause");
+        while (ahead.size() > 1) ahead.removeLast();
+        queued = false;
+    }
+
+    /**
+     * The page that proved the owner is being replaced by another one of the same account. That is no loss of the proof,
+     * so what is heard goes on. The next page confirms the owner with {@link #owner} or ends it.
+     */
     void doubt() {
         if (unsure || !proven) return;
         unsure = true;
@@ -269,11 +286,11 @@ final class Tape implements Sound.Holder {
         report(); // Next and seeking wait for the answer.
     }
 
-    /** Nobody is proved to be here, so an episode that only gets ready for the owner is let go. What already plays goes on. */
+    /** An episode that only gets ready for the owner is let go. */
     private void unready() {
         if (apart || !pending()) return;
         still();
-        if (screen != null) screen.say("The episode hadn't started yet. Press Play again.");
+        if (screen != null) screen.say(UNSTARTED);
     }
     boolean unsure() { return unsure; }
 
@@ -750,8 +767,8 @@ final class Tape implements Sound.Holder {
         if (audio != null && audio.running()) handler.postDelayed(beat, start.pending() ? 60 : screen == null ? 5000 : 500);
     }
 
-    /** The last look before the sound. Without a window it needs controls outside that can stop it. */
-    private boolean sounds() { return (backed || screen != null) && !locked() && live() && start.sounded(); }
+    /** The last look before the sound. Nothing begins without a window that shows the player. */
+    private boolean sounds() { return screen != null && !locked() && live() && start.sounded(); }
 
     /** Why what is open may not be heard, or nothing. Time that ran out ends the press on its own. */
     private String doubtful() {

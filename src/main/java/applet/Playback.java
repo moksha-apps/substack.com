@@ -102,9 +102,12 @@ final class Playback implements Tape.Screen {
         return true;
     }
 
-    /** The person leaves the applet. A Play that hasn't sounded yet stays behind, paused. */
+    /**
+     * The person leaves the applet: for Home or another app, because the screen goes off, or for a site page, a list of
+     * apps or a file picker that was opened from here. Whatever plays or gets ready stays behind, paused.
+     */
     void leaving() {
-        if (tape.awaited()) tape.command("pause");
+        if (tape.on()) tape.rest();
         else if (due() || waiting != null) interrupt("");
     }
 
@@ -855,27 +858,22 @@ final class Playback implements Tape.Screen {
     /** Substack can't say who is here, whether or not a page is open. */
     void lapse() { tape.lapse(); }
 
-    /** The browser said that it puts the proof away because the window leaves the screen. Nothing else ends in a rest. */
-    private boolean rested;
-
-    void rest() { rested = true; }
-
     /**
-     * The browser took the proof back. A page that is being replaced always does that, and the first answer of the next
-     * one decides. Until then the list waits anyway.
+     * The proof is gone, or the next page hasn't given one yet. A page that is being replaced by another one of the same
+     * account always comes through here. It goes on until that page has answered or its time is up, and nothing new
+     * begins meanwhile.
      */
     void revoked() { if (!tape.unsure()) lapse(); }
 
     /**
-     * No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. A window that
-     * only leaves the screen says nothing about the account, so Up next goes on behind it.
+     * No account is proved, so the player is not shown and what it played is paused. A download that was started without
+     * an account has no proof to lose. It only needs controls that Android really shows.
      */
     void aside() {
-        if (app.onScreen()) lapse();
+        lapse();
         if (!tape.on()) stop();
         tape.hide(this);
         if (local) clear();
-        // Only controls that Android really shows let it go on without the window.
         if (!tape.backed && tape.screen == null) tape.command("pause");
     }
 
@@ -886,10 +884,6 @@ final class Playback implements Tape.Screen {
         prompted();
         leaving();
         if (tape.on()) hushPages(""); else interrupt("");
-        // Only a known rest lets the list go on. Without that word, or with a page that never got to say who is
-        // here, the cause is unknown, and nothing will answer behind the window.
-        if (!rested || tape.unsure()) lapse();
-        rested = false;
         aside();
     }
 
@@ -905,7 +899,7 @@ final class Playback implements Tape.Screen {
 
     /** A sheet with a page of its own opens. The count says if it is still there. */
     void outside(int change) {
-        if (change > 0) { if (player != null) stop(); outsideMedia = true; }
+        if (change > 0) { if (player != null && !local) stop(); outsideMedia = true; }
         pendingLinks += change;
     }
 

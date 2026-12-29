@@ -1638,7 +1638,7 @@ final class Reader {
     void hush() { aloud = ""; }
 
     /** Something else comes in front, or the whole window is gone. */
-    void leaving(boolean gone) { if (voice != null) voice.leaving(gone); }
+    void leaving() { if (voice != null) voice.leaving(); }
 
     private void begin(String path) {
         boolean now = !aloud.isEmpty() && aloud.equals(path) && android.os.SystemClock.elapsedRealtime() - aloudAt < 15000;

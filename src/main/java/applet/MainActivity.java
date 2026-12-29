@@ -582,8 +582,7 @@ public final class MainActivity extends ComponentActivity {
             if (!account.getVerified()) {
                 // Our own load puts the proof of the page before it away, and that page may still finish its way out.
                 if (lost || stopping || carried == null) reader.settle();
-                // A window that leaves the screen is no loss. Any other end of the proof is one, whatever caused it.
-                if (stopping) playback.rest(); else playback.revoked();
+                playback.revoked();
             }
             if (lost || account.getVerified() && epoch != null && !epoch.equals(account.getEpoch())) {
                 rememberEditor();
@@ -727,6 +726,8 @@ public final class MainActivity extends ComponentActivity {
     /** Opens a page in a session of its own, over the reader. */
     void outside(String url) {
         if (session == null || !url.startsWith("https://")) return;
+        playback.leaving(); // The page may sound, and it covers the player.
+        reader.leaving();
         Session client = session;
         playback.silent(quiet -> {
             if (isDestroyed() || session != client) return;
@@ -938,8 +939,7 @@ public final class MainActivity extends ComponentActivity {
                     reader.wipe();
                     reader.message("Checking your account…", false);
                 }
-                // What this account was playing waits for the next proof, whatever the reason was.
-                playback.lapse();
+                playback.revoked();
                 if (error != null || offline()) { outSince = 0; unproved(ticket, deadline); }
                 else askSignedOut(ticket, deadline);
                 return;
@@ -2079,8 +2079,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
-        playback.leaving(); // Whatever is in front now, an episode that only gets ready doesn't start behind it.
-        reader.leaving(false);
+        playback.leaving(); // Whatever is in front now, nothing plays or starts behind it.
+        reader.leaving();
         rememberEditor();
         if (draft != null) draft.flush();
         if (articleDraft != null) articleDraft.flush();
@@ -2100,7 +2100,7 @@ public final class MainActivity extends ComponentActivity {
     /** Home and the recent apps come here before the window goes. */
     @Override protected void onUserLeaveHint() {
         playback.leaving();
-        reader.leaving(false);
+        reader.leaving();
         super.onUserLeaveHint();
     }
 
@@ -2113,7 +2113,7 @@ public final class MainActivity extends ComponentActivity {
         }
         playback.hide();
         reader.hush();
-        reader.leaving(true);
+        reader.leaving();
         loseProof();
         super.onStop();
     }

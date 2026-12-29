@@ -28,8 +28,9 @@ import applet.android.R;
 import org.json.JSONObject;
 
 /**
- * Keeps the phone's {@link Tape} playing after the window closes and shows its controls in the notification
- * and on the lock screen. It decides nothing itself: every tap goes to the tape, and the tape says when it is over.
+ * Shows the controls of the phone's {@link Tape} in the notification and on the lock screen. Nothing plays there once the
+ * person has left the applet, so by then they belong to a paused episode, or to a sound that wouldn't stop. It decides
+ * nothing itself: every tap goes to the tape, and the tape says when it is over.
  *
  * Pause and Stop always work from there. Nothing there starts a sound: a command from outside doesn't say who sent it,
  * or when, or for which episode. Play and the next episode need a press in the applet.
@@ -317,8 +318,8 @@ public final class PlaybackService extends Service {
         stopSelf(start);
     }
 
-    /** Swiped away from the recent apps. What plays goes on, what is paused ends. */
-    @Override public void onTaskRemoved(Intent root) { if (!closing && !tape.wanted()) tape.end(); }
+    /** Swiped away from the recent apps, and the episode with it. */
+    @Override public void onTaskRemoved(Intent root) { if (!closing) tape.end(); }
 
     @Override public void onDestroy() {
         if (!closing) {
