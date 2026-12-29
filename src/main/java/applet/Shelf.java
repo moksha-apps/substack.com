@@ -24,10 +24,9 @@ final class Shelf {
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     Library book;
     private boolean closed, damaged;
-    /** Some entries couldn't be read. Until the person changes the list, its file stays exactly as it was found. */
+    /** Some entries couldn't be read. Until the person asks to go on with the rest, nothing is written or changed. */
     private Library partial;
-    /** The same for the thread that writes: the file still holds something this list doesn't. */
-    private boolean unread;
+    private boolean recovering;
     private final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
     final Downloads downloads;
     /** The open list of downloads, which shows this account's history and so closes with it. */
@@ -56,8 +55,7 @@ final class Shelf {
                     loaded = new Library();
                 }
                 Library result = loaded;
-                unread = result.skipped > 0 || result.cut;
-                boolean some = unread;
+                boolean some = result.skipped > 0 || result.cut;
                 Map<String, JSONObject> looked = new HashMap<>();
                 looks().getAll().forEach((link, look) -> { if (result.items.containsKey(link) && look instanceof String text) looked.put(link, parse(text)); });
                 Map<String, JSONObject> next = new HashMap<>();
@@ -80,7 +78,7 @@ final class Shelf {
                     answer(true);
                     if (closed) return;
                     tell();
-                    if (some) reader.notice(missing());
+                    if (some) reader.notice(missing(), KEEP, this::recover);
                     app.libraryReady(this, owner, result.checkAtLaunch && !some);
                 });
             } catch (IOException | SecurityException invalid) {
@@ -124,9 +122,8 @@ final class Shelf {
     String missing() {
         if (partial == null) return null;
         int lost = partial.skipped;
-        String end = " The original file is kept.";
-        if (lost == 0) return "The end of your saved list couldn't be read." + end;
-        return (partial.cut ? "At least " : "") + lost + (lost == 1 ? " saved entry" : " saved entries") + " couldn't be read or lost a part." + end;
+        if (lost == 0) return "The end of your saved list couldn't be read.";
+        return (partial.cut ? "At least " : "") + lost + (lost == 1 ? " saved entry" : " saved entries") + " couldn't be read or lost a part.";
     }
 
     /** Copies of files that held entries nobody could read. */
@@ -135,7 +132,46 @@ final class Shelf {
         return found == null ? new File[0] : found;
     }
 
-    /** Keeps the bytes of a list that couldn't be read whole, before the person's own change replaces it. */
+    /** What the person is asked when a part of the list couldn't be read. */
+    static final String KEEP = "Keep what can be read";
+
+    /** Whether the list takes changes. While a part of it is unread it doesn't, and this says why. */
+    boolean writable() {
+        if (!ready()) return false;
+        if (partial == null) return true;
+        reader.notice(recovering ? "The list is being copied. Try again in a moment." : "Your saved list can't be changed yet. " + missing(), recovering ? null : KEEP, recovering ? null : this::recover);
+        return false;
+    }
+
+    /**
+     * Goes on with the entries that could be read. Only the person's own tap runs this. The original is copied aside
+     * and the copy compared first. Without that copy nothing is written.
+     */
+    void recover() {
+        if (!ready() || !confirmed() || partial == null || recovering) return;
+        recovering = true;
+        Library snapshot = book.snapshot();
+        worker.execute(() -> {
+            String trouble = "The original file couldn't be copied, so nothing was changed.";
+            try {
+                putAside();
+                trouble = "The original file was copied, but the list couldn't be written. Nothing was changed.";
+                store(snapshot);
+                trouble = null;
+            } catch (IOException | RuntimeException failure) { /* The words say how far it came. */ }
+            String wrong = trouble;
+            handler.post(() -> {
+                recovering = false;
+                if (closed) return;
+                if (wrong != null) { reader.notice(wrong, "Try again", this::recover); return; }
+                partial = null;
+                draw();
+                reader.notice("You can change your saved list again. The original file is kept too.");
+            });
+        });
+    }
+
+    /** Keeps the bytes of a list that couldn't be read whole. */
     private void putAside() throws IOException {
         File from = file.getBaseFile();
         byte[] bytes = java.nio.file.Files.readAllBytes(from.toPath());
@@ -177,6 +213,7 @@ final class Shelf {
      * then what follows on the main thread. That is told if everything the clean-up was for is gone.
      */
     private void persist(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
+        if (partial != null) return;
         int ticket = ++write;
         Library snapshot = book.snapshot();
         // Marks of episodes that this list no longer holds have done their work once it is written.
@@ -184,32 +221,15 @@ final class Shelf {
         settled.removeAll(snapshot.queue);
         Map<String, String> fresh = Map.copyOf(staged);
         worker.execute(() -> {
-            FileOutputStream out = null;
             try {
-                if (unread) putAside();
-                out = file.startWrite();
-                BufferedOutputStream buffer = new BufferedOutputStream(out);
-                snapshot.write(buffer, true, true);
-                file.finishWrite(out);
-                // Finishing reports nothing, so the file is looked at before anything depends on it.
-                File base = file.getBaseFile();
-                if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
-                    throw new IOException("Not replaced");
+                store(snapshot);
                 written = true;
-                if (unread) {
-                    unread = false;
-                    app.main.execute(() -> {
-                        partial = null;
-                        if (!closed) pages.redraw();
-                    });
-                }
                 if (keepLooks(snapshot.items.keySet(), fresh)) app.main.execute(() -> fresh.forEach(staged::remove));
                 if (!settled.isEmpty()) app.main.execute(() -> forgetStarted(settled));
                 boolean gone = clean == null || clean.getAsBoolean();
                 if (then != null) app.main.execute(() -> then.accept(gone));
             } catch (IOException failure) {
                 written = false;
-                if (out != null) file.failWrite(out);
                 handler.post(() -> {
                     if (!closed && (ticket == write || clean != null)) reader.notice("Your phone is full, so that wasn't saved.", "Try again", () -> {
                         changed(clean, then);
@@ -220,11 +240,29 @@ final class Shelf {
         });
     }
 
+    /** Replaces the file, or leaves it as it was. Only the worker runs this. */
+    private void store(Library snapshot) throws IOException {
+        FileOutputStream out = null;
+        try {
+            out = file.startWrite();
+            BufferedOutputStream buffer = new BufferedOutputStream(out);
+            snapshot.write(buffer, true, true);
+            file.finishWrite(out);
+            // Finishing reports nothing, so the file is looked at before anything depends on it.
+            File base = file.getBaseFile();
+            if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
+                throw new IOException("Not replaced");
+        } catch (IOException | RuntimeException failure) {
+            if (out != null) file.failWrite(out);
+            throw failure;
+        }
+    }
+
     /** Writes the library and brings every open page and bookmark up to date. */
     void changed() { changed(null, null); }
 
     private void changed(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
-        if (!ready()) return;
+        if (!writable()) return;
         // A post that is saved again keeps its offline copy, however it came back.
         stageLooks();
         copies.returned(book.items.keySet());
@@ -464,7 +502,7 @@ final class Shelf {
     boolean mine() { return owner.equals(app.owner()); }
 
     /** The list can be changed. Without a confirmed account it only shows what is public. */
-    private boolean editable() { return ready() && confirmed(); }
+    private boolean editable() { return writable() && confirmed(); }
 
     private boolean confirmed() {
         if (closed) return false;
@@ -528,7 +566,7 @@ final class Shelf {
         Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
             Shelf now = app.shelf;
-            if (now == null || !now.owner.equals(owner) || !now.ready()) { lapsed.run(); return; }
+            if (now == null || !now.owner.equals(owner) || !now.writable()) { lapsed.run(); return; }
             for (Library.Item item : gone) {
                 item.tags.retainAll(now.book.categories);
                 now.book.save(item, "");
@@ -553,7 +591,7 @@ final class Shelf {
         book.deleteCategory(name);
         changed();
         tell("“" + name + "” deleted", "Undo", () -> {
-            if (!ready() || !book.category(null, name, color)) return;
+            if (!writable() || !book.category(null, name, color)) return;
             book.categories.remove(name);
             book.categories.add(Math.min(at, book.categories.size()), name);
             for (Library.Item item : members) if (has(item.link)) item.tags.add(name);
@@ -699,7 +737,7 @@ final class Shelf {
     /** An episode that begins leaves Up next. */
     void began() {
         if (!opened() || !book.queue.removeAll(started())) return;
-        // Nobody asked for this change, so a file with entries that can't be read isn't replaced for it.
+        // A list with entries that can't be read stays as it is. The mark is enough to leave this one out.
         if (partial != null) draw(); else changed();
     }
 
@@ -719,7 +757,7 @@ final class Shelf {
     // Copies from Substack and files
 
     void copy(JSONArray rows) {
-        if (!ready() || copying) return;
+        if (!writable() || copying) return;
         ArrayList<Library.Item> items = new ArrayList<>();
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
@@ -732,7 +770,7 @@ final class Shelf {
 
     /** Copies the rest of the batch. A stopped one goes on from where it was. */
     private void carryOn() {
-        if (!ready() || copying) return;
+        if (!writable() || copying) return;
         copying = true;
         pages.copying();
         Runnable step = new Runnable() {
@@ -758,7 +796,7 @@ final class Shelf {
     }
 
     void transfer(Uri uri, String type, boolean notes, Bitmap image, String article) {
-        if (!ready() || !"content".equals(uri.getScheme())) return;
+        if (!(type.equals("restore") ? writable() : ready()) || !"content".equals(uri.getScheme())) return;
         Library data = type.equals("txt") || type.equals("png") || type.equals("restore") ? null : book.snapshot();
         worker.execute(() -> {
             try {
@@ -766,7 +804,7 @@ final class Shelf {
                     try (InputStream in = app.getContentResolver().openInputStream(uri)) {
                         if (in == null) throw new IOException();
                         Library backup = Library.read(in, false);
-                        handler.post(() -> { if (ready()) pages.restore(backup); });
+                        handler.post(() -> { if (writable()) pages.restore(backup); });
                     }
                     return;
                 }

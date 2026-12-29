@@ -131,7 +131,12 @@ final class Saved {
                 kit.icon("search", "Search saved posts", kit.p.ink, () -> find(null)),
                 kit.icon("gear", "Saved settings", kit.p.ink, this::settings)));
             LinearLayout box = kit.column();
-            if (shelf.missing() != null) box.addView(kit.banner("warn", shelf.missing(), null, null));
+            if (shelf.missing() != null) {
+                box.addView(kit.banner("warn", shelf.missing() + " The file is as it was. Nothing here can change until you choose to keep the rest. The original is copied first.", null, null));
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+                at.setMargins(kit.dp(16), kit.dp(12), kit.dp(16), 0);
+                box.addView(kit.button(Shelf.KEEP, Kit.Look.FILLED, shelf::recover), at);
+            }
             if (book().items.isEmpty() && book().categories.isEmpty()) {
                 box.addView(kit.empty(false, "Nothing saved yet", "Tap the bookmark on any post. Or bring over what you already keep on substack.com.",
                     kit.button("Bring them over", Kit.Look.FILLED, this::bring), kit.button("New category", Kit.Look.OUTLINED, () -> edit(null, null))));
@@ -279,6 +284,7 @@ final class Saved {
                 bottom.removeAllViews();
                 if (choose != null) {
                     TextView done = kit.button(view.picked.isEmpty() ? "Add posts" : "Add " + posts(view.picked.size()), Kit.Look.FILLED, () -> {
+                        if (!shelf.writable()) return;
                         for (String link : view.picked) book().items.get(link).tags.add(choose);
                         page.panel.dismiss();
                         shelf.changed();
@@ -322,7 +328,7 @@ final class Saved {
             }
             blank.removeAllViews();
             if (none && view.tag != null && !view.tag.isEmpty()) blank.addView(kit.empty(false, "Nothing in here yet", "Choose this category when you save, or move something in.",
-                book().items.isEmpty() ? null : kit.button("Choose from saved", Kit.Look.FILLED, () -> list(null, view.tag))));
+                book().items.isEmpty() ? null : kit.button("Choose from saved", Kit.Look.FILLED, () -> { if (shelf.writable()) list(null, view.tag); })));
             else if (none) blank.addView(kit.empty(false, view.tag == null ? "Nothing saved yet" : "Everything is sorted",
                 view.tag == null ? "Tap the bookmark on any post." : "Posts you save without a category wait here."));
             else if (found.isEmpty()) blank.addView(kit.empty(false, "Nothing matches", "Take a filter off to see more.",
@@ -500,10 +506,11 @@ final class Saved {
         if (view.tag != null && !view.tag.isEmpty()) {
             String tag = view.tag;
             menu.item("minus", "Take out of " + tag, () -> {
+                if (!shelf.writable()) return;
                 item.tags.remove(tag);
                 shelf.changed();
                 shelf.tell("Taken out of " + tag + ". Still in saved.", "Undo", () -> {
-                    if (shelf.ready() && book().colors.containsKey(tag)) { item.tags.add(tag); shelf.changed(); }
+                    if (shelf.writable() && book().colors.containsKey(tag)) { item.tags.add(tag); shelf.changed(); }
                 });
             });
         }
@@ -545,6 +552,7 @@ final class Saved {
     }
 
     private void remove(Library.Item item) {
+        if (!shelf.writable()) return;
         int tags = item.tags.size();
         if (tags < 2 && item.note.isEmpty()) { shelf.remove(Set.of(item.link)); return; }
         String where = tags == 0 ? "" : tags == 1 ? "in 1 category" : "in " + tags + " categories";
@@ -555,6 +563,7 @@ final class Saved {
     }
 
     private void removeMany(Set<String> links, Runnable then) {
+        if (!shelf.writable()) return;
         sheet(reader.readerDialog().setTitle("Remove " + posts(links.size()) + "?")
             .setMessage("They leave your saved list and every category. Notes go too.").danger()
             .setNegativeButton("Keep", null).setPositiveButton("Remove", (d, i) -> { then.run(); shelf.remove(links); }));
@@ -566,6 +575,7 @@ final class Saved {
     }
 
     private void note(Library.Item item, Runnable then) {
+        if (!shelf.writable()) return;
         Kit kit = kit();
         LinearLayout box = kit.column();
         box.setPadding(kit.dp(16), 0, kit.dp(16), 0);
@@ -583,17 +593,18 @@ final class Saved {
         box.addView(below);
         box.addView(field);
         Runnable save = () -> {
-            if (!shelf.ready() || !shelf.has(item.link)) return;
+            if (!shelf.writable() || !shelf.has(item.link)) return;
             item.note = field.getText().toString().trim();
             shelf.changed();
             if (then != null) then.run();
         };
         Panel.Builder spec = sheet("Note").setView(box).setPositiveButton(item.note.isEmpty() ? "Save note" : "Save", (d, i) -> save.run());
         if (!item.note.isEmpty()) spec.setNeutralButton("Delete note", (d, i) -> {
+            if (!shelf.writable()) return;
             String old = item.note;
             item.note = "";
             shelf.changed();
-            shelf.tell("Note deleted", "Undo", () -> { if (shelf.has(item.link)) { item.note = old; shelf.changed(); } });
+            shelf.tell("Note deleted", "Undo", () -> { if (shelf.writable() && shelf.has(item.link)) { item.note = old; shelf.changed(); } });
             if (then != null) then.run();
         });
         sheet(spec);
@@ -627,7 +638,7 @@ final class Saved {
     /** Ticks for one post or many. A dash marks a category that only some of them are in. */
     void choose(Set<String> links, boolean fresh) {
         if (unproven()) { reader.notice("Sign in or reconnect first. What is saved here can't be changed yet."); return; }
-        if (links.isEmpty()) return;
+        if (links.isEmpty() || !shelf.writable()) return;
         Kit kit = kit();
         boolean one = links.size() == 1;
         Set<String> on = new LinkedHashSet<>(), before = new HashSet<>(), some = new HashSet<>();
@@ -698,7 +709,7 @@ final class Saved {
         foot.setPadding(kit.dp(16), kit.dp(10), kit.dp(16), 0);
         if (fresh) box.addView(foot);
         panel[0] = sheet(sheet(fresh ? "Save to categories" : one ? "Categories" : "Add " + links.size() + " to").setView(box).setPositiveButton("Done", (d, i) -> {
-            if (!shelf.ready()) return;
+            if (!shelf.writable()) return;
             for (String link : links) {
                 Library.Item item = book().items.get(link);
                 if (item == null) continue;
@@ -709,7 +720,7 @@ final class Saved {
                 }
             }
             shelf.changed();
-            if (fresh) shelf.tell(on.isEmpty() ? "Saved" : "Saved to " + String.join(" and ", on), "Change", () -> { if (shelf.ready() && links.stream().allMatch(shelf::has)) choose(links, true); });
+            if (fresh) shelf.tell(on.isEmpty() ? "Saved" : "Saved to " + String.join(" and ", on), "Change", () -> { if (shelf.writable() && links.stream().allMatch(shelf::has)) choose(links, true); });
             else if (!one) shelf.tell(on.isEmpty() ? "Categories changed" : "Added to " + String.join(" and ", on), null, null);
         }));
         draw[0].run();
@@ -718,6 +729,7 @@ final class Saved {
 
     /** Makes or changes a category. */
     private void edit(String old, Consumer<String> then) {
+        if (!shelf.writable()) return;
         Kit kit = kit();
         LinearLayout box = kit.column();
         box.setPadding(kit.dp(16), 0, kit.dp(16), 0);
@@ -779,7 +791,7 @@ final class Saved {
         changed(name, check);
         save.setOnClickListener(v -> {
             String value = name.getText().toString().trim();
-            if (!shelf.ready()) return;
+            if (!shelf.writable()) return;
             if (!book().category(old, value, color[0])) { reader.notice("There is room for " + Library.CATEGORIES + " categories."); return; }
             panel.dismiss();
             for (Filter list : lists) if (old != null && old.equals(list.tag)) list.tag = value;
@@ -804,13 +816,15 @@ final class Saved {
     }
 
     private void delete(String tag) {
+        if (!shelf.writable()) return;
         int count = inside(tag);
         sheet(reader.readerDialog().setTitle("Delete “" + tag + "”?").setMessage(count == 0 ? "Nothing is in it."
             : count == 1 ? "The post stays in your saved list." : "The " + posts(count) + " stay in your saved list.").danger()
-            .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, i) -> { if (shelf.ready()) shelf.deleteCategory(tag); }));
+            .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, i) -> { if (shelf.writable()) shelf.deleteCategory(tag); }));
     }
 
     private void move(String from) {
+        if (!shelf.writable()) return;
         List<String> others = new ArrayList<>(book().categories);
         others.remove(from);
         String[] to = {others.get(0)};
@@ -832,18 +846,19 @@ final class Saved {
     }
 
     private void moveAll(String from, String to) {
-        if (!shelf.ready() || !book().colors.containsKey(from) || !book().colors.containsKey(to)) return;
+        if (!shelf.writable() || !book().colors.containsKey(from) || !book().colors.containsKey(to)) return;
         Set<Library.Item> moved = new LinkedHashSet<>(), added = new HashSet<>();
         for (Library.Item item : book().items.values()) if (item.tags.remove(from)) { moved.add(item); if (item.tags.add(to)) added.add(item); }
         shelf.changed();
         shelf.tell("Moved " + posts(moved.size()) + " to " + to, "Undo", () -> {
-            if (!shelf.ready() || !book().colors.containsKey(from)) return;
+            if (!shelf.writable() || !book().colors.containsKey(from)) return;
             for (Library.Item item : moved) if (shelf.has(item.link)) { item.tags.add(from); if (added.contains(item)) item.tags.remove(to); }
             shelf.changed();
         });
     }
 
     private void reorder() {
+        if (!shelf.writable()) return;
         open("Reorder categories", page -> {
             Kit kit = kit();
             fill(page.top, kit.header("Reorder categories", () -> page.panel.cancel(), kit.button("Done", null, Kit.Look.FILLED, true, () -> page.panel.dismiss())));
@@ -851,7 +866,7 @@ final class Saved {
             for (String tag : book().categories) lines.add(kit.line(folder(tag, 36), tag, posts(inside(tag)),
                 kit.icon("trash", "Delete " + tag, kit.p.red, () -> delete(tag)), kit.p.ink, null));
             Order order = new Order(kit, lines, new ArrayList<>(book().categories), (from, to) -> {
-                if (!shelf.ready()) return;
+                if (!shelf.writable()) return;
                 book().categories.add(to, book().categories.remove(from));
                 shelf.changed();
             });
@@ -962,6 +977,7 @@ final class Saved {
             box.addView(kit.eyebrow("When you save"));
             box.addView(kit.toggle(null, "Ask for a category every time", "Otherwise Save is one tap", shelf.asks(), shelf::asks));
             box.addView(kit.line((String) null, "Usual category", null, kit.count(name(book().defaultTag)), () -> {
+                if (!shelf.writable()) return;
                 List<String> tags = new ArrayList<>(List.of("No category"));
                 tags.addAll(book().categories);
                 sheet(sheet("Usual category").options(tags.toArray(new String[0]), Math.max(0, tags.indexOf(book().defaultTag)), (d, i) -> {
@@ -972,7 +988,7 @@ final class Saved {
             box.addView(kit.eyebrow("Your library"));
             box.addView(kit.line("download", "Saved on Substack", "Bring over what you saved on the site", kit.chevron(), this::bring));
             box.addView(kit.line("upload", "Save a copy as a file", null, kit.chevron(), this::export));
-            box.addView(kit.line("open", "Bring in a file", "A full backup made by this applet", kit.chevron(), () -> app.pickLibrary(shelf.owner, "restore", false)));
+            box.addView(kit.line("open", "Bring in a file", "A full backup made by this applet", kit.chevron(), () -> { if (shelf.writable()) app.pickLibrary(shelf.owner, "restore", false); }));
             long bytes = 0;
             for (Library.Item item : book().items.values()) bytes += item.text.length() + item.note.length() + item.link.length();
             TextView used = kit.mono(android.text.format.Formatter.formatShortFileSize(app, bytes), kit.p.muted);
@@ -1008,10 +1024,11 @@ final class Saved {
     }
 
     private void wipe() {
+        if (!shelf.writable()) return;
         int tags = book().categories.size();
         sheet(reader.readerDialog().setTitle("Delete everything saved?").setMessage(posts(book().items.size()) + ", " + (tags == 1 ? "1 category" : tags + " categories")
             + " and all notes go from this phone. This can't be undone.").danger()
-            .setNegativeButton("Cancel", null).setPositiveButton("Delete all", (d, i) -> { if (shelf.ready()) shelf.clear(); }));
+            .setNegativeButton("Cancel", null).setPositiveButton("Delete all", (d, i) -> { if (shelf.writable()) shelf.clear(); }));
     }
 
     private void export() {
@@ -1051,7 +1068,7 @@ final class Saved {
         sheet(reader.readerDialog().setTitle(nothing ? "Saved is full" : "Bring in " + posts(fit.whole() ? backup.items.size() : fit.added()) + "?")
             .setMessage(words.toString())
             .setNegativeButton(nothing ? "Close" : "Cancel", null).setPositiveButton(nothing ? null : fit.whole() ? "Bring in" : "Bring in what fits", (d, i) -> {
-                if (!shelf.ready()) return;
+                if (!shelf.writable()) return;
                 // The list may have changed while the question was open. A different answer is asked again.
                 Library.Fit now = book().fit(backup);
                 if (!now.equals(fit)) { restore(backup, now); return; }
@@ -1067,6 +1084,7 @@ final class Saved {
     /** Where posts saved on the site go, and how the copy is getting on. */
     private void bring() {
         if (shelf.copying) { copying(); return; }
+        if (!shelf.writable()) return;
         String[] name = {"From substack.com"};
         boolean[] fresh = {false};
         copying = open("Saved on Substack", page -> {
@@ -1084,7 +1102,7 @@ final class Saved {
             box.addView(kit.eyebrow("And after that"));
             box.addView(kit.toggle(null, "Check for new ones when the applet opens", "Asks before it adds anything", book().checkAtLaunch, on -> { book().checkAtLaunch = on; shelf.changed(); }));
             TextView start = kit.button("Start", Kit.Look.FILLED, () -> {
-                if (!shelf.ready()) return;
+                if (!shelf.writable()) return;
                 if (fresh[0] && book().category(null, name[0], 5)) book().importTag = name[0];
                 shelf.changed();
                 app.requestSaves(shelf.owner);
@@ -1170,10 +1188,11 @@ final class Saved {
             Kit kit = kit();
             boolean closed = unproven();
             View clear = closed || book().queue.isEmpty() ? null : kit.button("Clear", null, Kit.Look.PLAIN, true, () -> {
+                if (!shelf.writable()) return;
                 List<String> old = new ArrayList<>(book().queue);
                 book().queue.clear();
                 shelf.changed();
-                shelf.tell("Up next is empty", "Undo", () -> { if (shelf.ready()) { book().queue.addAll(0, old); shelf.changed(); } });
+                shelf.tell("Up next is empty", "Undo", () -> { if (shelf.writable()) { book().queue.addAll(0, old); shelf.changed(); } });
             });
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
@@ -1212,15 +1231,16 @@ final class Saved {
                 View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(48));
                 if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)));
                 lines.add(kit.line(art, name, from.isEmpty() ? null : from, kit.icon("x", "Remove " + name, kit.p.muted, () -> {
+                    if (!shelf.writable()) return;
                     int spot = book().queue.indexOf(link);
                     if (spot < 0) return;
                     book().queue.remove(spot);
                     shelf.changed();
-                    shelf.tell("Removed from Up next", "Undo", () -> { if (shelf.ready() && !book().queue.contains(link)) { book().queue.add(Math.min(spot, book().queue.size()), link); shelf.changed(); } });
+                    shelf.tell("Removed from Up next", "Undo", () -> { if (shelf.writable() && !book().queue.contains(link)) { book().queue.add(Math.min(spot, book().queue.size()), link); shelf.changed(); } });
                 }), kit.p.ink, () -> { Panel.closeAll(); app.link(link); }));
             }
             box.addView(new Order(kit, lines, names, (from, to) -> {
-                if (!shelf.ready()) return;
+                if (!shelf.writable()) { page.draw.run(); return; }
                 book().queue.add(to, book().queue.remove(from));
                 shelf.changed();
             }), new LinearLayout.LayoutParams(-1, 0, 1));
