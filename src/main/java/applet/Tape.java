@@ -50,6 +50,8 @@ final class Tape implements Sound.Holder {
         void asleep();
         void offline();
         void say(String words);
+        /** Nobody proves the account any more that this belongs to. Its title, its artwork and its controls go at once. */
+        void unproved();
     }
 
     private static final String READY = "The recording didn't get ready in time.";
@@ -83,6 +85,8 @@ final class Tape implements Sound.Holder {
 
     /** Nothing is shown while no account is proved. */
     Screen screen;
+    /** The window is there, but the player waits for the proof of its owner and shows nothing. */
+    private boolean covered;
     /** The controls outside the applet, and if they are there. They never let anything play without the window. */
     Runnable watch;
     boolean backed;
@@ -181,6 +185,9 @@ final class Tape implements Sound.Holder {
 
     /** Whether it was started without an account, so there is no proof it could lose. */
     boolean apart() { return on() && apart; }
+
+    /** What waits here belongs to an account that nobody proves now, so nothing of it may be shown. */
+    boolean hidden() { return on() && !apart && !proven; }
     JSONObject row() { return row; }
     boolean playing(String id) { return on() && !id.isEmpty() && id.equals(Downloads.id(row)); }
     String turn() { return turn; }
@@ -270,13 +277,16 @@ final class Tape implements Sound.Holder {
     /** The owner is no longer proved. Silence comes first, and only a new press after the next proof plays again. */
     void lapse() {
         if (!proven) { known(); return; }
-        boolean waited = pending();
-        rest(); // This writes the place down, as long as it is known to be the owner's.
+        boolean waited = !apart && pending();
+        Screen last = screen;
+        if (!apart) rest(); // This writes the place down, as long as it is known to be the owner's.
         proven = false;
         known();
         if (places != null) places.save();
         report(); // Next, seeking and the place in the episode go from every control.
-        if (waited && screen != null) screen.say(UNSTARTED);
+        if (last == null) return;
+        last.unproved();
+        if (waited) last.say(UNSTARTED);
     }
 
     private static final String UNSTARTED = "The episode hadn't started yet. Press Play again.";
@@ -334,10 +344,10 @@ final class Tape implements Sound.Holder {
     private void untold() {
         if (!unsure) return;
         cutoff = 0; // Pausing looks at the sound once more, and that is not another end.
-        if (on() && apart) { proven = false; known(); report(); return; }
-        boolean sounding = on() && start != null && start.heard(); // Also when the sound itself has just ended it.
+        Screen last = screen;
+        boolean sounding = !apart && on() && start != null && start.heard(); // Also when the sound itself has just ended it.
         lapse();
-        if (sounding && screen != null) screen.say("Paused, because Substack hasn't confirmed your account");
+        if (sounding && last != null) last.say("Paused, because Substack hasn't confirmed your account");
     }
 
     /** An episode that only gets ready for the owner is let go. */
@@ -489,6 +499,7 @@ final class Tape implements Sound.Holder {
         String id = Downloads.id(episode);
         hush();
         finish = null;
+        covered = false;
         row = episode;
         from = at;
         turn = start.turn;
@@ -717,12 +728,13 @@ final class Tape implements Sound.Holder {
 
     /** A window with a proved account shows the player from here on. */
     void show(Screen next) {
-        boolean same = screen == next;
+        boolean same = screen == next && !covered;
         screen = next;
         List<String> rest = proven && !unsure ? page : List.of();
         if (proven && !unsure) page = List.of();
         if (!rest.isEmpty()) next.elsewhere(rest, pageAt, false);
-        if (!on() || same) return;
+        covered = hidden();
+        if (!on() || same || covered) return;
         next.turned();
         if (broken) { report(); next.broke(unreadable); } else beat();
     }

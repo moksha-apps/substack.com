@@ -965,6 +965,16 @@ final class Playback implements Tape.Screen {
     @Override public void over() { if (local) clear(); tell(); }
     @Override public void began() { if (app.shelf != null) app.shelf.began(); }
     @Override public void say(String words) { reader.notice(words); }
+
+    /** A download that was started without an account keeps its player, also a large one that is open. */
+    @Override public void unproved() {
+        prompted();
+        if (tape.apart()) { if (player == null || !player.showing()) Panel.closePrivate(); return; }
+        Panel.closePrivate();
+        if (local) clear();
+        tape.hide(this);
+    }
+
     @Override public void offline() { reader.notice("You're offline. Episodes you downloaded still play.", "View", reader::downloads); }
 
     @Override public void asleep() {
