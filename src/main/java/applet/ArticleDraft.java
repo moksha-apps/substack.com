@@ -434,7 +434,7 @@ final class ArticleDraft {
             String wrong = take.apply(field.getText().toString().strip());
             if (wrong != null) field.setError(wrong); else asked.dismiss();
         });
-        field.requestFocus();
+        Keys.open(field, Motion.SHEET);
     }
 
     // What the post should be set to
@@ -581,7 +581,7 @@ final class ArticleDraft {
             link.dismiss();
             replace(start, end, new DraftText.Edit(source, source.length()));
         });
-        (words.length() == 0 ? words : url).requestFocus();
+        Keys.open(words.length() == 0 ? words : url, Motion.SHEET);
     }
 
     private void labelled(LinearLayout box, String label, EditText field) {
@@ -849,11 +849,12 @@ final class ArticleDraft {
 
     boolean editing() { return page.isShowing(); }
 
-    void show() {
+    /** Opened again after an interruption, the editor leaves the keyboard for a tap. */
+    void show(boolean asked) {
         if (!live.getAsBoolean() || over || page.isShowing()) return;
         page.show();
         if (dirty) main.postDelayed(save, 500);
-        if (blank()) title.requestFocus();
+        if (asked && blank()) Keys.open(title, Motion.PAGE);
         picked();
     }
 

@@ -1136,9 +1136,9 @@ public final class MainActivity extends ComponentActivity {
             state.edit().remove("reply").apply();
             reader.notice("Reopen the conversation to continue your private draft.");
         }
-        if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0));
+        if (state.getBoolean("article", false)) writeArticle(state.getInt("articleIndex", 0), false);
         else if (draft != null && state.getBoolean("note", false)) {
-            draft.edit(null);
+            draft.resume();
             if (draft.editing()) state.edit().remove("note").apply();
         }
     }
@@ -1301,19 +1301,19 @@ public final class MainActivity extends ComponentActivity {
         return ownProfile && isProfile(path) && observedScope != null && current(generation);
     }
 
-    void writeArticle() { writeArticle(-1); }
+    void writeArticle() { writeArticle(-1, true); }
 
-    private void writeArticle(int index) {
+    private void writeArticle(int index, boolean asked) {
         String owner = observedScope;
         long ticket = generation;
         if (owner == null || !current(ticket)) return;
         // Wait behind any previous editor save before reading its preferences.
         worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket, index);
+            if (current(ticket) && owner.equals(observedScope)) openArticleDraft(owner, ticket, index, asked);
         }));
     }
 
-    private void openArticleDraft(String owner, long ticket, int index) {
+    private void openArticleDraft(String owner, long ticket, int index, boolean asked) {
         session.accountScope("main").whenCompleteAsync((scope, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
@@ -1324,21 +1324,21 @@ public final class MainActivity extends ComponentActivity {
                 if (free < 0) {
                     reader.notice("All five article drafts are in use. Delete one to start another.");
                     showDrafts(1);
-                } else openArticleDraft(owner, ticket, free);
+                } else openArticleDraft(owner, ticket, free, asked);
                 return;
             }
             if (articleDraft == null || articleDraft.index != index || articleDraft.finished()) {
                 articleDraft = new ArticleDraft(this, reader, index, storage, worker, () -> failedDraft = owner,
                     () -> current(ticket) && owner.equals(observedScope));
             }
-            articleDraft.show();
+            articleDraft.show(asked);
             if (articleDraft.editing()) interruption(owner).edit().remove("article").apply();
         }, main);
     }
 
     /** Words whose last save failed wait in memory, and the editor opens with them. */
     void reopenArticle() {
-        if (articleDraft != null && !heldBack()) writeArticle(articleDraft.index);
+        if (articleDraft != null && !heldBack()) writeArticle(articleDraft.index, true);
     }
 
     /** Notes and articles that wait on this phone. */
@@ -1357,7 +1357,7 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    void openArticle(int index) { writeArticle(index); }
+    void openArticle(int index) { writeArticle(index, true); }
 
     /** The words are already the working copy when this runs. */
     void openNote() { writeNote(); }

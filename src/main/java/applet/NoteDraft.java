@@ -250,6 +250,15 @@ final class NoteDraft {
         }, main);
     }
 
+    /** Opens the editor again after an interruption. Nobody pressed anything, so the keyboard waits for a tap. */
+    void resume() {
+        resumed = true;
+        edit(null);
+        resumed = false;
+    }
+
+    private boolean resumed;
+
     private void open(String add) {
         editor = new Editor();
         dialog = editor.page;
@@ -261,7 +270,7 @@ final class NoteDraft {
             editor.input.setSelection(fresh ? 0 : editor.input.length());
         }
         dialog.show();
-        editor.input.requestFocus();
+        if (!resumed) Keys.open(editor.input, Motion.PAGE);
     }
 
     /** Every pause in typing is written to the phone. A proof change flushes the first owner's words. */
@@ -313,7 +322,7 @@ final class NoteDraft {
             // Large text leaves little room, so these rows scroll with the note instead of squeezing it.
             if (kit.large()) paper.addView(late);
             android.widget.ScrollView scroll = kit.scroll(paper);
-            scroll.setOnClickListener(v -> input.requestFocus());
+            scroll.setOnClickListener(v -> Keys.open(input, 0));
             body.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
             status.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(8));
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -439,7 +448,7 @@ final class NoteDraft {
             shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Description")
                 .header(kit.header("Description", () -> shown[0].cancel(), done)).setView(kit.scroll(box)).create();
             shown[0].show();
-            words.requestFocus();
+            Keys.open(words, Motion.PAGE);
         }
 
         private void poll() {
@@ -448,7 +457,7 @@ final class NoteDraft {
                 plan(new NotePlan(plan.photo(), plan.about(), List.of("", ""), plan.days(), plan.time(), plan.who()));
                 choices();
             }
-            ballot.post(() -> { if (ballot.findViewWithTag("choice") instanceof EditText first) first.requestFocus(); });
+            ballot.post(() -> { if (ballot.findViewWithTag("choice") instanceof EditText first) Keys.open(first, 0); });
         }
 
         private void choose(List<String> choices) { plan(new NotePlan(plan.photo(), plan.about(), choices, plan.days(), plan.time(), plan.who())); }

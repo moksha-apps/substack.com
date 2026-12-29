@@ -518,6 +518,6 @@ final class Talk {
         };
         editor.show();
         if (held != null) input.postDelayed(save, 450);
-        input.requestFocus();
+        Keys.open(input, Motion.PAGE);
     }
 }

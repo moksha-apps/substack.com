@@ -601,10 +601,7 @@ final class Saved {
     }
 
     private void focus(EditText field) {
-        field.requestFocus();
-        field.postDelayed(() -> {
-            if (field.isAttachedToWindow()) app.getSystemService(android.view.inputmethod.InputMethodManager.class).showSoftInput(field, 0);
-        }, Motion.SHEET);
+        Keys.open(field, Motion.SHEET);
     }
 
     static void changed(EditText field, Consumer<String> action) {
@@ -947,7 +944,7 @@ final class Saved {
         field.setImeOptions(field.getImeOptions() | android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         field.setOnEditorActionListener((v, id, event) -> {
             if (!unproven() && !field.getText().toString().isBlank()) recent.record(field.getText().toString().trim());
-            app.getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+            Keys.close(field);
             return true;
         });
         focus(field);

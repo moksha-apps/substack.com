@@ -56,7 +56,7 @@ final class Search {
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(0, -2, 1);
         wide.setMarginStart(kit.dp(10));
         field.addView(query, wide);
-        ImageButton clear = kit.icon("x", "Clear search", kit.p.muted, () -> { query.setText(""); query.requestFocus(); });
+        ImageButton clear = kit.icon("x", "Clear search", kit.p.muted, () -> { query.setText(""); Keys.open(query, 0); });
         clear.setVisibility(View.GONE);
         field.addView(clear);
         head.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
@@ -90,11 +90,7 @@ final class Search {
         }
         history();
         panel = reader.contents = reader.readerDialog().kind(Panel.Kind.PAGE).header(head).setView(kit.scroll(body)).show();
-        query.requestFocus();
-        query.postDelayed(() -> {
-            var keys = reader.app.getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (query.isAttachedToWindow()) keys.showSoftInput(query, 0);
-        }, 120);
+        Keys.open(query);
     }
 
     private void submit(int scope) {

@@ -6,7 +6,6 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -222,10 +221,13 @@ final class Bars {
             kit.icon("text", "Text", kit.p.ink, reader::appearance), save, menu};
     }
 
+    /** Set while a press on search waits for its field. */
+    private boolean typing;
+
     /** Finds words in what is already loaded, as they are typed. */
     void find() {
         if (reader.page == null && !reader.confirmed) { reader.notice("Search opens once this page has loaded"); return; }
-        searching = true;
+        searching = typing = true;
         headerKey = "";
         header();
         strip();
@@ -234,8 +236,7 @@ final class Bars {
     boolean leaveSearch() {
         if (!seeking()) return false;
         searching = false;
-        InputMethodManager keys = app.getSystemService(InputMethodManager.class);
-        keys.hideSoftInputFromWindow(header.getWindowToken(), 0);
+        Keys.close(header);
         boolean narrowed = widen();
         if (!reader.localQuery.isEmpty() || narrowed) { reader.localQuery = ""; reader.refreshFilter(); }
         header();
@@ -312,10 +313,9 @@ final class Bars {
                 reader.refreshFilter();
             }
         });
-        words.post(() -> {
-            words.requestFocus();
-            app.getSystemService(InputMethodManager.class).showSoftInput(words, 0);
-        });
+        // The field also comes back with its page after a check, and then nobody asked for the keyboard.
+        if (typing) Keys.open(words, 0);
+        typing = false;
         return bar;
     }
 

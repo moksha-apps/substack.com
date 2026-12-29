@@ -9,7 +9,6 @@ import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import androidx.activity.BackEventCompat;
 import androidx.activity.ComponentActivity;
@@ -405,9 +404,8 @@ final class Panel {
         if (!showing || leaving) return;
         leaving = true;
         back.remove();
-        InputMethodManager keys = kit.context.getSystemService(InputMethodManager.class);
         View focus = body.findFocus();
-        if (keys != null && focus instanceof EditText) keys.hideSoftInputFromWindow(body.getWindowToken(), 0);
+        if (focus instanceof EditText) Keys.close(body);
         // What is on its way out can still be seen, but takes no keys and no accessibility actions.
         layer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (focus != null) focus.clearFocus();
@@ -493,6 +491,15 @@ final class Panel {
         if (under instanceof ViewGroup group && old.keys() >= 0) group.setDescendantFocusability(old.keys());
         View focus = old.focus().get();
         if (focus != null && focus.isAttachedToWindow() && focus.isShown() && under.getRootView().findFocus() == null) focus.requestFocus();
+    }
+
+    /** Whether a view belongs to what is in front: the highest panel that stays, or the page when there is none. */
+    static boolean front(View view) {
+        if (!view.isAttachedToWindow()) return false;
+        Layer mine = null, top = null;
+        for (Object at = view; at instanceof View one && mine == null; at = one.getParent()) if (one instanceof Layer layer) mine = layer;
+        for (Panel panel : open) if (!panel.leaving) top = panel.layer;
+        return mine == top;
     }
 
     /** Whether a view sits in a panel that is on its way out. A service can still reach a button it found before. */

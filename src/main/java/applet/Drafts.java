@@ -110,7 +110,7 @@ final class Drafts {
             field.addTextChangedListener(new Typed(words -> { query = words; draw(); }));
             bar.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
             top.addView(bar, -1, -2);
-            field.requestFocus();
+            Keys.open(field, 0);
             return;
         }
         LinearLayout whole = kit.column();

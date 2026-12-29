@@ -6,7 +6,6 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
@@ -615,12 +614,7 @@ final class Place {
         draw();
         list.setSelection(0);
         Motion.fadeIn(list);
-        InputMethodManager keys = reader.app.getSystemService(InputMethodManager.class);
-        if (!searching) keys.hideSoftInputFromWindow(list.getWindowToken(), 0);
-        else {
-            field.requestFocus();
-            field.postDelayed(() -> { if (field.isAttachedToWindow()) keys.showSoftInput(field, 0); }, 120);
-        }
+        if (searching) Keys.open(field); else Keys.close(list);
     }
 
     private void head(View next) {
@@ -670,7 +664,7 @@ final class Place {
         field.setOnEditorActionListener((v, id, event) -> {
             if (!Kit.entered(id, event)) return false;
             find();
-            reader.app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+            Keys.close(field);
             return true;
         });
         return head;

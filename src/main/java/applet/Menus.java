@@ -317,7 +317,7 @@ final class Menus {
             sheet.dismiss();
             done.accept(url);
         });
-        address.requestFocus();
+        Keys.open(address, Motion.SHEET);
     }
 
     // Publications

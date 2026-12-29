@@ -17,7 +17,6 @@ import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -731,14 +730,13 @@ final class Story {
         reader.top.addView(box, -1, -2);
         reader.header.setVisibility(View.GONE);
         Motion.fadeIn(box);
-        field.requestFocus();
-        field.post(() -> app.getSystemService(InputMethodManager.class).showSoftInput(field, 0));
+        Keys.open(field, 0);
         step(0);
     }
 
     void closeFinder(boolean redraw) {
         if (finder == null) return;
-        app.getSystemService(InputMethodManager.class).hideSoftInputFromWindow(finder.getWindowToken(), 0);
+        Keys.close(finder);
         reader.top.removeView(finder);
         reader.header.setVisibility(View.VISIBLE);
         finder = null;

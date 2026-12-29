@@ -66,9 +66,8 @@ final class Words {
             title.setVisibility(find ? View.GONE : View.VISIBLE);
             search.setImageDrawable(new Glyph(find ? "x" : "search", p.onNight, kit.dp(21)));
             search.setContentDescription(find ? "Close search" : "Find words");
-            var keys = app.getSystemService(android.view.inputmethod.InputMethodManager.class);
-            if (find) { field.requestFocus(); keys.showSoftInput(field, 0); }
-            else { keys.hideSoftInputFromWindow(field.getWindowToken(), 0); field.setText(""); }
+            if (find) Keys.open(field, 0);
+            else { Keys.close(field); field.setText(""); }
         });
         head.addView(search);
         field.addTextChangedListener(new android.text.TextWatcher() {
