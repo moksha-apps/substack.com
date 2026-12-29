@@ -51,7 +51,6 @@ final class Reader {
     final Menus menus;
     final Places places = new Places(this);
     final You you;
-    final int slot;
     Kit kit;
     int theme, ink, muted, accent, paper, size, spacing;
     boolean warm;
@@ -105,7 +104,6 @@ final class Reader {
         app = activity;
         prefs = settings;
         remember();
-        slot = activity.slot;
         size = prefs.getInt("size", 19);
         spacing = Math.max(0, Math.min(2, prefs.getInt("spacing", 1)));
         screen = column();

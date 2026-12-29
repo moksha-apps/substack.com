@@ -75,7 +75,7 @@ final class You {
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(14), 0, 0, 0);
         words.addView(kit.roomy(kit.text(!reader.myName().equals("You") ? reader.myName() : known ? reader.myPath().substring(2)
-            : "Account " + reader.slot, 18, 700, kit.p.heading), 2));
+            : "Account " + app.slot, 18, 700, kit.p.heading), 2));
         words.addView(kit.text(known ? "See your profile" : checking ? "Checking your account" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
         me.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         me.addView(kit.chevron());
@@ -92,7 +92,7 @@ final class You {
         box.addView(kit.line("news", "Subscriptions", null, kit.chevron(),
             () -> leave(() -> { if (known) app.visit(reader.myPath() + "/reads", false); else app.manageSubscriptions(); })));
         box.addView(kit.line("gear", "Settings", null, kit.chevron(), this::settings));
-        int other = reader.slot == 1 ? 2 : 1;
+        int other = app.slot == 1 ? 2 : 1;
         box.addView(kit.line("swap", "Switch to account " + other, "Each account has its own sign-in", kit.chevron(), () -> leave(() -> app.switchAccount(other))));
         box.addView(kit.line("help", "Help from Substack", null, kit.chevron(), () -> leave(() -> app.link("https://support.substack.com/"))));
         if (app.owner() != null) box.addView(kit.line(kit.glyph("logout", kit.p.red, 21), "Sign out",
@@ -117,13 +117,14 @@ final class You {
     void firstUse(String owner) {
         String key = "welcome-" + owner;
         if (reader.prefs.getBoolean(key, false) || reader.contents != null && reader.contents.isShowing()) return;
-        reader.prefs.edit().putBoolean(key, true).apply();
+        // It counts as seen once the person answers it. When it closes by itself, it comes again.
+        Runnable seen = () -> reader.prefs.edit().putBoolean(key, true).apply();
         reader.contents = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Make Substack yours")
-            .item("spark", "Choose interests", "On Substack", null, false, reader.topics::interests)
-            .item("search", "Find publications", () -> app.navigate("/explore"))
-            .item("user", "People to follow", () -> app.navigate(Topics.PEOPLE))
-            .item("bell", "Alerts", "By email, from Substack", null, false, this::alerts)
-            .setNegativeButton("Not now", null).show();
+            .item("spark", "Choose interests", "On Substack", null, false, () -> { seen.run(); reader.topics.interests(); })
+            .item("search", "Find publications", () -> { seen.run(); app.navigate("/explore"); })
+            .item("user", "People to follow", () -> { seen.run(); app.navigate(Topics.PEOPLE); })
+            .item("bell", "Alerts", "By email, from Substack", null, false, () -> { seen.run(); alerts(); })
+            .setNegativeButton("Not now", (d, i) -> seen.run()).setOnCancelListener(seen).show();
     }
 
     // Profiles

@@ -697,15 +697,12 @@ final class Playback implements Tape.Screen {
         reader.notice(words, "Restore sound", this::restoreSound);
     }
 
-    /** Changes the browser's sound. Unless it is confirmed to be back, it counts as muted, also after a restart. */
+    /** Changes the browser's sound. Unless it is confirmed to be back, it counts as muted. Every session starts muted anew. */
     private void setQuiet(boolean muted, String words, Consumer<Boolean> restored) {
         int ticket = ++soundTicket;
         muteConfirmed = false;
         muting = muted;
-        if (muted) {
-            quiet = true;
-            Prefs.of(app, "sound").edit().putBoolean("quiet-" + app.slot, true).apply();
-        }
+        if (muted) quiet = true;
         Session client = app.session;
         if (client == null) return; // The next session of this slot opens muted.
         client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
@@ -720,10 +717,7 @@ final class Playback implements Tape.Screen {
                 answered(confirmed);
                 return;
             }
-            if (confirmed) {
-                quiet = false;
-                Prefs.of(app, "sound").edit().remove("quiet-" + app.slot).apply();
-            }
+            if (confirmed) quiet = false;
             restored.accept(confirmed);
         }, app.main);
     }
@@ -923,12 +917,12 @@ final class Playback implements Tape.Screen {
     /** Only a verified replacement retires the previous page's players. */
     void pageReplaced() { if (player == null) exposedMedia = false; }
 
-    /** A slot that was muted when it closed opens muted. */
+    /** A new session opens muted. */
     void connected() {
         pausing = false; // The pages of the session before are gone.
         unheard.clear();
         sheet = "";
-        if (!PAGES || Prefs.of(app, "sound").getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
+        setQuiet(true, "", null);
     }
 
     void refreshMetrics() { if (player != null) player.refreshMetrics(); }

@@ -385,11 +385,12 @@ public final class MainActivity extends ComponentActivity {
         if (slot == 0) {
             // No account is open, so nothing below may read, write or connect.
             switching = true;
+            setup = Accounts.untouched(this, prefs);
             setContentView(root);
-            root.addView(Accounts.chooser(this, reader, prefs));
+            root.addView(setup ? reader.screen : Accounts.chooser(this, reader, prefs));
             return;
         }
-        String key = "profile-" + slot, stored = prefs.getString(key, null), profile = stored == null ? Accounts.fresh() : stored;
+        String profile = prefs.getString("profile-" + slot, "");
         if (saved != null && saved.getInt("slot") == slot) {
             String before = saved.getString("route");
             var routes = saved.getStringArrayList("history");
@@ -411,25 +412,34 @@ public final class MainActivity extends ComponentActivity {
         }
         root.addView(reader.screen);
         setContentView(root);
-        for (int i = 1; i <= 9; i++) if (prefs.contains("leaving-" + i)) prefs.edit().remove("leaving-" + i).apply();
-        worker.execute(() -> dropShares(shared(), 86_400_000L));
         // Read into memory only, so the first page after the proof doesn't wait for the phone's storage.
         String known = keeper();
         if (!known.isEmpty()) worker.execute(() -> {
             for (String name : new String[]{"reading-marks-", "saved-looks-", "downloads-"}) Prefs.of(getApplicationContext(), name + known).getAll();
         });
-        String handle = profile;
-        CompletableFuture.supplyAsync(() -> {
-            if (prefs.contains(key) && prefs.contains("slot")) return true;
-            if (prefs.edit().putString(key, handle).putInt("slot", slot).commit()) return true;
-            if (stored == null) prefs.edit().remove(key).commit();
-            return false;
-        }, worker)
-            .whenCompleteAsync((written, error) -> {
-                if (isDestroyed() || switching) return;
-                if (error != null || !written) disconnect();
-                else connect(handle);
-            }, main);
+        main.execute(() -> { if (!isDestroyed() && !switching) connect(profile); });
+    }
+
+    /** The first screen is open on a phone where nothing was ever written. The person's own tap makes the first sign-in. */
+    private boolean setup;
+
+    private void begin(String route) {
+        setup = false;
+        reader.message("Opening Substack…", false);
+        SharedPreferences prefs = prefs();
+        CompletableFuture.supplyAsync(() -> Accounts.choose(getApplicationContext(), prefs, 1), worker).whenCompleteAsync((ok, error) -> {
+            if (isDestroyed()) return;
+            if (error != null || !ok) {
+                setup = true;
+                reader.welcome();
+                reader.notice("The phone couldn't write that down. Nothing was opened.");
+                return;
+            }
+            slot = 1;
+            switching = false;
+            if (started) startupVisit = route;
+            connect(prefs.getString("profile-1", ""));
+        }, main);
     }
 
     private String startupVisit, handle;
@@ -488,6 +498,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void startVisit(String route) {
+        if (setup && started) { begin(route); return; }
         if (!started || disconnected || switching || website) return;
         if (session != null) site(route);
         else {
@@ -1056,6 +1067,7 @@ public final class MainActivity extends ComponentActivity {
                         if (firstProof) {
                             if (shelf != null) shelf.close();
                             remember(owner);
+                            tidy();
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                         }
                         if (firstProof) reader.frame();
@@ -1427,6 +1439,12 @@ public final class MainActivity extends ComponentActivity {
         // It named whoever was here before. That name stays readable for a repair.
         Accounts.aside(edit, prefs.getAll(), "keeper-" + slot, String.class);
         edit.apply();
+    }
+
+    /** Old marks of this account and old shared pictures go once its owner is proved. Another account's marks stay. */
+    private void tidy() {
+        if (prefs().contains("leaving-" + slot)) prefs().edit().remove("leaving-" + slot).apply();
+        worker.execute(() -> dropShares(shared(), 86_400_000L));
     }
 
     /** The person opened Saved themselves while no account was proved. A visit to the site or an answer from it ends that. */
@@ -1873,12 +1891,7 @@ public final class MainActivity extends ComponentActivity {
         if (episodeFiles != null) episodeFiles.close();
         switching = true;
         int previous = this.slot;
-        CompletableFuture.supplyAsync(() -> {
-            SharedPreferences prefs = prefs();
-            if (prefs.edit().putInt("slot", slot).putInt("from", previous).commit()) return true;
-            prefs.edit().putInt("slot", previous).commit();
-            return false;
-        }, worker)
+        CompletableFuture.supplyAsync(() -> Accounts.move(getApplicationContext(), prefs(), slot, previous), worker)
             .whenCompleteAsync((ok, error) -> {
                 if (isDestroyed()) return;
                 if (error != null || !ok) { switching = false; disconnect(); }
