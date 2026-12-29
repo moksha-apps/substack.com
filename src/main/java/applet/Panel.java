@@ -138,12 +138,14 @@ final class Panel {
         Builder item(String icon, CharSequence label, Runnable action) { return item(icon, label, null, null, false, action); }
         Builder line(View line) { lines.add(line); return this; }
 
-        /** Ends the wait of a line, when another one is picked instead. */
-        private Runnable unwait;
+        /** The line that waits, and what takes its word back when another one is picked. */
+        private Choice waits;
+        private Runnable unsay;
 
         /**
          * A menu line that needs the account. While that is still being checked the menu stays and the line says so. Once
          * the same account has answered it goes on, unless the menu was closed, is covered, or something else was picked.
+         * One that can't go on any more says that too, and may be pressed again.
          */
         Builder proved(MainActivity main, String icon, CharSequence label, CharSequence detail, Runnable action) {
             TextView says = kit.note("");
@@ -151,23 +153,22 @@ final class Panel {
             says.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             View[] mine = new View[1];
             Runnable go = () -> {
-                if (current == null || current.leaving || !front(mine[0])) return;
+                if (current == null || current.leaving) return;
+                if (!front(mine[0])) { says.setText("Press again"); return; }
                 current.dismiss();
                 action.run();
             };
-            Runnable late = () -> { main.giveUp(go); says.setText("No answer yet"); };
             mine[0] = kit.line(kit.glyph(icon, kit.p.muted, 21), label, detail, says, kit.p.ink, () -> {
                 if (current == null || current.leaving) return;
-                if (unwait != null) unwait.run();
-                unwait = null;
-                main.whenProved(null);
+                main.unask();
+                if (unsay != null) unsay.run();
+                waits = null;
+                unsay = () -> says.setVisibility(View.GONE);
                 if (main.settled() || !main.expected()) { go.run(); return; }
                 says.setVisibility(View.VISIBLE);
                 if (!main.checking()) { says.setText(main.offline() ? "You’re offline" : "No answer yet"); return; }
                 says.setText("Checking…");
-                says.postDelayed(late, 15000);
-                unwait = () -> { says.removeCallbacks(late); says.setVisibility(View.GONE); };
-                main.whenProved(go);
+                waits = main.await(null, go, chosen -> says.setText(chosen ? "Press again" : "No answer yet"));
             });
             lines.add(mine[0]);
             return this;
@@ -470,6 +471,7 @@ final class Panel {
     private void leave(double speed) {
         if (!showing || leaving) return;
         leaving = true;
+        forget();
         Halt.settle(host);
         back.remove();
         View focus = body.findFocus();
@@ -533,8 +535,12 @@ final class Panel {
 
     static boolean layer(View view) { return view instanceof Layer; }
 
+    /** A line of a menu that closes waits for nothing any more. */
+    private void forget() { if (spec.app instanceof MainActivity main) main.drop(spec.waits); }
+
     private void finish() {
         if (!showing) return;
+        forget();
         spring.stop();
         recede(0);
         showing = false;

@@ -617,6 +617,7 @@ final class Reader {
 
     void pick(String choice) {
         if (choice.equals(category)) { toTop(); return; }
+        app.unask();
         rememberAnchor();
         opened.clear();
         category = choice;
@@ -743,6 +744,7 @@ final class Reader {
     }
 
     void toTop() {
+        app.unask();
         if (pendingHome != null) { showNew(); return; }
         settleOrder();
         if (!opened.isEmpty() && inbox() && !preview) {

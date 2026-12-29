@@ -613,6 +613,7 @@ public final class MainActivity extends ComponentActivity {
         playback.lapse();
         arriving = false;
         if (lost) { askOnceMore(!stopping); return; }
+        Choice ended = take(); // It counted on the proof that has just gone.
         // Between two pages nobody is proved yet. The load goes on, but nothing of the page before it stays.
         carried = null;
         Snack.clear(this);
@@ -620,6 +621,7 @@ public final class MainActivity extends ComponentActivity {
         if (reader.opensCopy()) return; // A post kept on this phone needs no proof.
         reader.wipe();
         reader.message("Checking your account…", false);
+        if (ended != null) ended.over().accept(false);
     }
 
     /**
@@ -629,12 +631,12 @@ public final class MainActivity extends ComponentActivity {
      */
     private void askOnceMore(boolean now) {
         rememberEditor();
-        Again next = again;
+        Choice ended = take();
         loseProof(now);
-        if (now) again = next;
         long ticket = generation;
         reader.message("Checking your account…", false);
         if (!now) return; // The next start asks again.
+        if (ended != null) ended.over().accept(false);
         // Mostly the next document answers at once. One that keeps changing gets more time after each loss.
         if (++proofAttempts <= 4)
             handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), proofAttempts == 1 ? 100 : proofAttempts == 2 ? 400 : 800);
@@ -709,7 +711,7 @@ public final class MainActivity extends ComponentActivity {
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
-        again = null;
+        unask();
         ownProfile = false;
         composeOnHome = quoted = null;
         // A question about one account's files or changes ends with its proof. The next proof asks again.
@@ -733,9 +735,7 @@ public final class MainActivity extends ComponentActivity {
         if (++recoveryAttempts > 2) return;
         handler.postDelayed(() -> {
             if (!current(ticket) || reader.hasRows() && !reader.preview) return;
-            Again next = again;
             read(true);
-            again = next;
         }, 1200);
     }
 
@@ -915,9 +915,43 @@ public final class MainActivity extends ComponentActivity {
     void back() { back.handleOnBackPressed(); }
     void reload() { reader.hush(); proofAttempts = recoveryAttempts = 0; read(true); }
 
-    /** Chat or Activity, asked for again while nobody was proved, and who had agreed to open it. Any other page ends it. */
-    private record Again(String owner, String target) {}
-    private Again again;
+    /** The one choice that waits for the account. Any later press, another page and a lost proof end it. */
+    private Choice waiting;
+
+    Choice await(String section, Runnable then, java.util.function.Consumer<Boolean> over) {
+        unask();
+        Choice next = waiting = new Choice(lastOwner, section, then, over);
+        handler.postDelayed(() -> { if (waiting == next) expire(); }, Choice.LIMIT);
+        return next;
+    }
+
+    /** Ends the wait without a word to anyone. */
+    private Choice take() {
+        Choice next = waiting;
+        waiting = null;
+        return next;
+    }
+
+    /** The person did something else. */
+    void unask() {
+        Choice ended = take();
+        if (ended != null) ended.over().accept(true);
+    }
+
+    /** It can't happen any more, and the person did nothing about that. */
+    private void expire() {
+        Choice ended = take();
+        if (ended != null) ended.over().accept(false);
+    }
+
+    /** Ends one choice and leaves a later one alone. */
+    void drop(Choice one) { if (one != null && waiting == one) waiting = null; }
+
+    private void waitFor(String section) {
+        await(section, () -> reader.menus.askSection(section), chosen -> {
+            if (!chosen) reader.notice((section.equals("/chat") ? "Chat" : "Activity") + " didn’t open. Press it again.");
+        });
+    }
 
     /**
      * Try again, under a page that didn't open. Loading Chat or Activity marks things as read, and nobody is proved
@@ -928,38 +962,31 @@ public final class MainActivity extends ComponentActivity {
         if (observedScope != null) { reader.openSection(path); return; }
         if (offline()) { reader.notice("You're still offline"); return; }
         if (!expected()) { navigate("/"); return; }
-        Again next = new Again(lastOwner, path);
+        String section = path;
         navigate("/");
-        again = next;
+        waitFor(section);
         reader.notice("Checking your account first");
     }
 
     /** Chat or Activity, picked while the page here is still being checked. It opens once the same account has answered. */
     boolean later(String target) {
         if (!expected() || offline()) return false;
-        Again next = new Again(lastOwner, target);
         if (!checking()) navigate("/"); // The check here has ended without an answer.
-        again = next;
+        waitFor(target);
         return true;
     }
 
     /** Whether the account that was open is being asked for right now. */
     boolean checking() { return expected() && !offline() && !reader.stuck(); }
 
-    void unask() { again = null; }
-
-    /** What a menu line waits to do. The menu decides whether it still may. */
-    private Runnable proved;
-    void whenProved(Runnable next) { proved = next; }
-    void giveUp(Runnable next) { if (proved == next) proved = null; }
-
     /** Whether the account has answered and its files can be reached, or were closed on purpose. */
     boolean settled() { return observedScope != null && (shelf != null || Erasure.closed(observedScope)); }
 
+    /** The account has answered. Whether the choice was meant for it, and is still wanted, is asked once more here. */
     private void goOn() {
-        Runnable next = proved;
-        proved = null;
-        if (next != null) next.run();
+        Choice next = take();
+        if (next == null) return;
+        if (next.live(observedScope)) next.next().run(); else next.over().accept(false);
     }
 
     private void read(boolean load) { read(load, false); }
@@ -1131,15 +1158,14 @@ public final class MainActivity extends ComponentActivity {
                 history.clear();
                 away = due = null;
                 lastOwner = scope.get();
-                Again next = again;
-                display("/");
-                again = next; // Someone else answered, so they are asked.
+                display("/"); // Someone else answered. What the last person chose isn't for them.
                 return;
             }
             lastOwner = carried = scope.get();
             if (resume(lastOwner)) return;
-            if (again != null && again.owner.equals(lastOwner) && prefs().getBoolean("opens-" + lastOwner + again.target, false)) {
-                openConfirmed(again.target);
+            if (waiting != null && waiting.target() != null && waiting.live(lastOwner)
+                && prefs().getBoolean("opens-" + lastOwner + waiting.target(), false)) {
+                openConfirmed(waiting.target());
                 return;
             }
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
@@ -1282,6 +1308,7 @@ public final class MainActivity extends ComponentActivity {
                     ownProfile = false;
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
+                    expire();
                     recoverRoute(ticket);
                     return;
                 }
@@ -1339,15 +1366,12 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                             if (!unsaved) offerReopen(owner);
-                            Again next = again;
-                            again = null;
-                            if (next != null) reader.menus.askSection(next.target);
+                            goOn();
                             askAgain();
                             oldChange();
                             copySaves();
-                            goOn();
                         });
-                        if (firstProof && shut) { askAgain(); goOn(); }
+                        if (firstProof && shut) { goOn(); askAgain(); }
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {

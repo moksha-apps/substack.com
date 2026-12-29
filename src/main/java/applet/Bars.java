@@ -480,6 +480,7 @@ final class Bars {
             int index = i;
             cell.setOnClickListener(v -> {
                 if (Panel.left(v)) return;
+                app.unask(); // Every press here is a new choice, also one on the same tab.
                 if (route.equals(reader.destination)) reader.toTop();
                 else if (tab(reader.destination) == index && index < 3) app.navigate(route);
                 else reader.openSection(route);
