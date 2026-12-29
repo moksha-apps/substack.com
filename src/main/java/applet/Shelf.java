@@ -181,10 +181,22 @@ final class Shelf {
 
     /** Keeps a title and publication that came with Substack's own word that the post is open to everyone. */
     static void name(Library.Item item, JSONObject post) {
-        if (!post.optBoolean("openTitle")) return;
-        String title = post.optString("headline").strip(), pub = post.optBoolean("openPub") ? post.optString("pub").strip() : "";
-        item.title = title.substring(0, Math.min(500, title.length()));
-        item.pub = item.title.isEmpty() ? "" : pub.substring(0, Math.min(200, pub.length()));
+        Name now = Name.of(post);
+        if (now == null) return;
+        item.title = now.title();
+        item.pub = now.pub();
+    }
+
+    /** The title and publication Substack shows to everyone, cut to what a saved post holds. */
+    record Name(String title, String pub) {
+        static Name of(JSONObject post) {
+            String title = post.optBoolean("openTitle") ? cut(post.optString("headline"), 500) : "";
+            return title.isEmpty() ? null : new Name(title, post.optBoolean("openPub") ? cut(post.optString("pub"), 200) : "");
+        }
+
+        private static String cut(String words, int most) { return words.strip().substring(0, Math.min(most, words.strip().length())); }
+
+        boolean of(Library.Item item) { return title.equals(item.title) && pub.equals(item.pub); }
     }
 
     /** A saved title may date from a looser test or from a restored file, so the links that passed this one are listed apart. */
@@ -205,15 +217,73 @@ final class Shelf {
         reader.prefs.edit().putStringSet("open-titles-" + owner, now).apply();
     }
 
-    /** Takes a saved post's title again when Substack shows it as open to everyone. */
+    /**
+     * Notes what Substack shows for a saved post now. The saved post stays as the person saved it: a title that
+     * still fits is marked as open, and another one is written down beside the list until the person takes it.
+     */
     void seen(JSONObject post, String link) {
-        if (post == null || !post.optBoolean("openTitle") || !ready() || !mine()) return;
+        if (post == null || !opened() || !mine()) return;
         Library.Item item = book.items.get(link.isEmpty() ? link(post) : link);
-        if (item == null) return;
-        String before = print(item);
-        name(item, post);
+        Name now = item == null ? null : Name.of(post);
+        if (now == null) return;
+        if (now.of(item)) {
+            confirm(item);
+            if (names().remove(item.link) != null) keepNames();
+        } else if (!now.equals(names().put(item.link, now))) keepNames();
+    }
+
+    /** Titles that Substack shows now for saved posts that carry another one, by link. */
+    private Map<String, Name> names;
+
+    private Map<String, Name> names() {
+        if (names != null) return names;
+        names = new HashMap<>();
+        try {
+            JSONObject kept = new JSONObject(reader.prefs.getString("new-titles-" + owner, "{}"));
+            for (Iterator<String> links = kept.keys(); links.hasNext();) {
+                String link = links.next();
+                JSONObject one = kept.optJSONObject(link);
+                if (one != null && !one.optString("title").isEmpty()) names.put(link, new Name(one.optString("title"), one.optString("pub")));
+            }
+        } catch (org.json.JSONException damaged) { names.clear(); }
+        return names;
+    }
+
+    private void keepNames() {
+        names.keySet().retainAll(book.items.keySet());
+        JSONObject kept = new JSONObject();
+        try { for (var one : names.entrySet()) kept.put(one.getKey(), new JSONObject().put("title", one.getValue().title()).put("pub", one.getValue().pub())); }
+        catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
+        reader.prefs.edit().putString("new-titles-" + owner, kept.toString()).apply();
+    }
+
+    /** The title Substack shows now, when it differs from the saved one. */
+    Name newer(Library.Item item) {
+        Name now = names().get(item.link);
+        return now == null || now.of(item) ? null : now;
+    }
+
+    /** Takes the title Substack shows now. Only the person's own choice may run this. */
+    void rename(String link) {
+        if (!editable() || !has(link)) return;
+        Library.Item old = book.items.get(link);
+        Name now = newer(old);
+        if (now == null) return;
+        String[] words = old.text.split("\\n", 2);
+        // The saved words begin with the title for most posts. Words of the person's own choosing stay as they are.
+        boolean titled = !old.title.isEmpty() && words[0].strip().equals(old.title);
+        String text = titled ? now.title() + (words.length > 1 ? "\n" + words[1] : "") : old.text;
+        Library.Item item = new Library.Item(old.link, old.author, text.substring(0, Math.min(4000, text.length())), old.saved);
+        item.note = old.note;
+        item.tags.addAll(old.tags);
+        item.title = now.title();
+        item.pub = now.pub();
+        book.items.put(link, item);
         confirm(item);
-        if (!before.equals(print(item))) changed();
+        names().remove(link);
+        keepNames();
+        changed();
+        tell("Title updated", null, null);
     }
 
     /** Whether Substack just confirmed that this list belongs to the person holding the phone. */
