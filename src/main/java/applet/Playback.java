@@ -537,7 +537,14 @@ final class Playback implements Tape.Screen {
         tape.owner(owner, owner.equals(app.owner()));
         tape.show(this);
         tape.restore();
+        int waiting = tape.unclaimed();
+        if (waiting == offered) return;
+        offered = waiting;
+        if (waiting > 0) reader.notice("Downloads played here before your account was confirmed", "Review", reader::downloads);
     }
+
+    /** How many unclaimed places the person was told about, so each lot is offered once. The list of downloads keeps the offer. */
+    private int offered;
 
     /** Substack can't say who is here, whether or not a page is open. */
     void lapse() { tape.lapse(); }

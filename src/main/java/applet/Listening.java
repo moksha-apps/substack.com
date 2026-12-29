@@ -33,7 +33,7 @@ final class Listening {
         String[] shown = {null};
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {
-            StringBuilder sign = new StringBuilder().append(reader.proven());
+            StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.playback.tape.unclaimed());
             for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id);
             for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row));
             // Progress changes the numbers only, so a row under a finger stays where it is.
@@ -54,6 +54,9 @@ final class Listening {
 
     private void fill(LinearLayout box, Map<Downloads.Job, TextView> amounts) {
         box.removeAllViews();
+        int waiting = reader.proven() ? app.playback.tape.unclaimed() : 0;
+        if (waiting > 0) box.addView(kit.banner("clock", (waiting == 1 ? "1 episode" : waiting + " episodes")
+            + " played here before your account was confirmed. Those places are kept apart from yours.", "Review", this::claim));
         List<JSONObject> kept = store.list();
         List<JSONObject> played = new ArrayList<>();
         for (JSONObject row : kept) if (reader.played(row)) played.add(row);
@@ -88,6 +91,23 @@ final class Listening {
             box.addView(kit.line(art, title(row), detail, kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)),
                 kit.p.ink, () -> { Panel.closeAll(); reader.play(row); }));
         }
+    }
+
+    /** The person decides whether what was heard without a confirmed account was theirs. */
+    private void claim() {
+        int waiting = app.playback.tape.unclaimed();
+        if (waiting == 0 || !reader.confirmed()) return;
+        reader.readerDialog().setTitle("Was this you?")
+            .setMessage((waiting == 1 ? "1 downloaded episode" : waiting + " downloaded episodes")
+                + " played while Substack couldn't confirm your account. If it was you, those places replace your own in the same episodes.")
+            .setPositiveButton("Use them", (d, i) -> settle(true)).setNegativeButton("Forget them", (d, i) -> settle(false)).show();
+    }
+
+    private void settle(boolean mine) {
+        if (!reader.confirmed() || app.playback.tape.unclaimed() == 0) return;
+        app.playback.tape.claim(mine);
+        if (store.watcher != null) store.watcher.run();
+        reader.notice(mine ? "Those places are yours now" : "Those places are gone. Yours didn't change.");
     }
 
     private void ask(List<JSONObject> played) {

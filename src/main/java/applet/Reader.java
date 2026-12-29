@@ -322,7 +322,7 @@ final class Reader {
     /** Marks and listening history show and change only while Substack confirms whose they are. */
     boolean proven() { return anchorOwner != null && anchorOwner.equals(app.owner()); }
 
-    private boolean confirmed() {
+    boolean confirmed() {
         if (!proven()) notice(Shelf.UNCONFIRMED);
         return proven();
     }

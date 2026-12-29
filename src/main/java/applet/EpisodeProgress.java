@@ -67,6 +67,18 @@ final class EpisodeProgress {
         return played ? remember(post.group(1), length, length, true) : positions.remove(post.group(1)) != null;
     }
 
+    int size() { return positions.size(); }
+
+    void clear() { positions.clear(); }
+
+    /** Takes over every place the other one holds. */
+    boolean join(EpisodeProgress other) {
+        boolean changed = false;
+        for (var one : other.positions.entrySet())
+            changed |= remember(one.getKey(), one.getValue().elapsed(), one.getValue().duration(), one.getValue().ended());
+        return changed;
+    }
+
     String snapshot() {
         StringBuilder saved = new StringBuilder();
         positions.forEach((id,mark) -> saved.append(id).append(' ').append(mark.elapsed()).append(' ')

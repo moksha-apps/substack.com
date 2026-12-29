@@ -90,13 +90,15 @@ final class Tape {
     private boolean off = true;
     private String owner;
     private Positions places;
+    /** The places of downloads that played while the owner was not proved. The owner's own never mix with them. */
+    private Positions aside;
     /** Started while no account was proved. It then neither shows nor changes what was heard before or waits in Up next. */
     private boolean apart;
     /** Whether the owner is still proved. Without it what plays may finish, but Up next, positions and marks wait. */
     private boolean proven;
     /** Another page is on its way and has not said who is here. Nothing of the owner's is used or changed meanwhile. */
     private boolean unsure;
-    /** A download that started without a connection. Its place is kept on this phone for the account that downloaded it. */
+    /** A download that started while the owner was not proved. Its place is kept apart from the owner's. */
     private boolean kept;
     /** This episode began while the owner was not proved, so it still has to leave Up next. */
     private boolean owed;
@@ -146,6 +148,7 @@ final class Tape {
             leave();
             owner = next;
             places = Positions.of(context, next);
+            aside = Positions.aside(context, next);
         }
         if (!sure) { lapse(); return; }
         proven = true;
@@ -181,9 +184,25 @@ final class Tape {
         if (over && wants(plays)) next(asked); else report();
     }
 
+    /** Episodes with a place that nobody has claimed yet, once the owner is proved. */
+    int unclaimed() { return proven && !unsure && aside != null ? aside.size() : 0; }
+
+    /** The owner takes those places, or lets them go. What plays now follows the same answer. */
+    void claim(boolean mine) {
+        if (unclaimed() == 0) return;
+        if (mine) places.join(aside); else aside.clear();
+        if (!on() || !apart || !kept) return;
+        kept = false;
+        if (!mine) return;
+        apart = false;
+        if (begun) leaveQueue(Downloads.id(row));
+        report();
+    }
+
     private boolean personal() { return proven && !unsure && !apart; }
     /** Whether the place in this episode may be read and written down. */
     private boolean remembers() { return personal() || apart && kept; }
+    private Positions mine() { return apart ? aside : places; }
     /** What follows belongs to an owner who is not proved now. A list started without an account has none. */
     private boolean locked() { return (!proven || unsure) && !apart; }
     /** The place in the episode is hidden. A page that is only being replaced doesn't do that. */
@@ -196,7 +215,7 @@ final class Tape {
         page = List.of();
         parted = null;
         owner = null;
-        places = null;
+        places = aside = null;
         proven = unsure = false;
     }
 
@@ -299,7 +318,7 @@ final class Tape {
         turn = java.util.UUID.randomUUID().toString();
         begun = broken = away = owed = over = false;
         stored = file != null;
-        kept = stored && apart && offline();
+        kept = stored && apart;
         open = false;
         page = List.of();
         this.asked = asked;
@@ -415,7 +434,7 @@ final class Tape {
     }
 
     private void load(String source) {
-        EpisodeProgress.Position at = remembers() ? places.get(row) : null;
+        EpisodeProgress.Position at = remembers() ? mine().get(row) : null;
         if (from < 0) from = at == null || at.ended() ? 0 : at.elapsed();
         try { audio = new LocalAudio(context, source, from, rate(), beat, this::focused); }
         catch (IOException unreadable) { broke(); return; }
@@ -573,6 +592,7 @@ final class Tape {
         if (audio != null) audio.close();
         audio = null;
         if (places != null) places.save();
+        if (aside != null) aside.save();
     }
 
     /** Takes the player down and keeps the sleep timer, for when a page plays on. */
@@ -641,7 +661,7 @@ final class Tape {
                 .put("duration", ready ? audio.duration() : row.optInt("seconds"));
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
         if (ended) finish = remembers() ? null : state;
-        if (begun && ready && remembers()) places.observe(row.optString("target"), key(), state);
+        if (begun && ready && remembers()) mine().observe(row.optString("target"), key(), state);
         if (ended) return;
         this.state = state;
         if (screen != null) screen.heard(state);
