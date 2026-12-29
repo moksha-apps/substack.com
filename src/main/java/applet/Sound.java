@@ -42,6 +42,7 @@ final class Sound {
     /** Preparing makes no sound. Closing lasts until silence is confirmed, and stuck means that it wasn't. */
     enum State { IDLE, PREPARING, OPEN, CLOSING, STUCK }
 
+    static final String WAITS = "The next episode waits for Play, because the sound was interrupted";
     static final String UNSURE = "The last sound may still be on. Press Stop first.";
     /** So often silence is asked for again. */
     private static final int AGAIN = 2_000;
@@ -70,6 +71,11 @@ final class Sound {
     private volatile Start start;
     /** The press has the phone's sound to itself, also while its episode gets ready. */
     private volatile boolean holding;
+    /**
+     * Held only for the moment in which the sound changes hands or is lost, so one of the two always sees the other.
+     * Nothing else is locked under it, and nobody who holds it asks a player for anything.
+     */
+    private final Object grip = new Object();
     private Output output;
     /** Players that were let go and haven't confirmed that they are silent. */
     private final Set<Output> loose = new LinkedHashSet<>();
@@ -104,7 +110,8 @@ final class Sound {
 
     /**
      * Gives the phone's sound to this press, before anything of it is ready, so a call that comes before the first word
-     * ends the press as well. Says why not, or nothing. An episode that follows another keeps what that one had.
+     * ends the press as well. Says why not, or nothing. An episode that follows another gets what that one had, and only
+     * if it was never lost in between. The phone is asked for its sound only when the person pressed.
      */
     String take(Start next, Holder who) {
         if (!shut()) { retry(); return UNSURE; }
@@ -112,11 +119,21 @@ final class Sound {
         if (unsure()) return UNSURE;
         boolean kept;
         synchronized (this) {
-            kept = holding && requested && holder == who;
-            start = next;
-            holder = who;
-            state = State.PREPARING;
-            holding = true; // A loss that comes right after the answer must find it.
+            synchronized (grip) {
+                kept = holding && requested && holder == who;
+                if (kept || next.pressed) {
+                    start = next;
+                    holding = true; // A loss that comes right after the answer must find it.
+                }
+            }
+            if (kept || next.pressed) {
+                holder = who;
+                state = State.PREPARING;
+            }
+        }
+        if (!kept && !next.pressed) {
+            leave(who, Start.Result.CANCELLED);
+            return WAITS;
         }
         listen(true);
         if (!kept) {
@@ -187,9 +204,12 @@ final class Sound {
 
     /** Ends the press and the sound on the spot, on whatever thread notices. The rest follows on the main one. */
     private Start cut(Start.Result how) {
-        Start last = start;
-        holding = false;
-        if (last != null) last.end(how);
+        Start last;
+        synchronized (grip) {
+            last = start;
+            holding = false;
+            if (last != null) last.end(how);
+        }
         shut();
         return last;
     }
@@ -226,9 +246,11 @@ final class Sound {
     private void release() {
         synchronized (this) {
             output = null;
-            start = null;
             holder = null;
-            holding = false;
+            synchronized (grip) {
+                start = null;
+                holding = false;
+            }
             state = State.IDLE;
         }
         handler.removeCallbacks(again);

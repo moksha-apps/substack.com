@@ -17,6 +17,8 @@ final class Start {
 
     final String owner, episode, turn;
     final int slot, press;
+    /** The person pressed for this very episode. Otherwise it only follows another one, and may not ask for the phone's sound. */
+    final boolean pressed;
     private final long until;
     private volatile boolean heard;
     /** Another app or a pulled plug can end it on a thread of its own, however busy the window is. The first one counts. */
@@ -24,16 +26,17 @@ final class Start {
     private boolean followed;
 
     Start(String owner, int slot, String episode, String turn, int press) {
-        this(owner, slot, episode, turn, press, SystemClock.elapsedRealtime() + LIMIT);
+        this(owner, slot, episode, turn, press, SystemClock.elapsedRealtime() + LIMIT, true);
     }
 
-    private Start(String owner, int slot, String episode, String turn, int press, long until) {
+    private Start(String owner, int slot, String episode, String turn, int press, long until, boolean pressed) {
         this.owner = owner;
         this.slot = slot;
         this.episode = episode;
         this.turn = turn;
         this.press = press;
         this.until = until;
+        this.pressed = pressed;
     }
 
     /** Whether the press still counts. */
@@ -75,6 +78,6 @@ final class Start {
     Start next(String episode, String turn) {
         if (over != Result.COMPLETED || followed) return null;
         followed = true;
-        return new Start(owner, slot, episode, turn, press);
+        return new Start(owner, slot, episode, turn, press, SystemClock.elapsedRealtime() + LIMIT, false);
     }
 }
