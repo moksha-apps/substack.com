@@ -99,6 +99,7 @@ final class Reader {
     ReadingMarks readHere, archived, hidden;
     private Positions positions;
     private String myFace = "", myName = "", myPath = "";
+    private JSONObject myPublication;
 
     Reader(MainActivity activity, SharedPreferences settings) {
         app = activity;
@@ -233,6 +234,10 @@ final class Reader {
     String myFace() { return myFace; }
     String myName() { return myName.isEmpty() ? "You" : myName; }
     String myPath() { return myPath; }
+    /** The publication Substack names on this account's own profile, once it has said so. */
+    JSONObject myPublication() { return proven() ? myPublication : null; }
+    /** Whether an episode's words show while it plays. */
+    boolean captions() { return prefs.getBoolean("captions", true); }
 
     boolean own() {
         return !myPath.isEmpty() && MainActivity.isProfile(destination) &&
@@ -245,6 +250,7 @@ final class Reader {
         if (MainActivity.isProfile(profile)) myPath = "/" + profile.split("/")[1];
         if (me == null) return;
         if (!me.optString("face").isEmpty()) myFace = me.optString("face");
+        if (me.has("home")) myPublication = me.optString("home").isEmpty() ? null : me;
         if (!me.optString("name").isEmpty()) myName = me.optString("name");
     }
 
@@ -276,6 +282,7 @@ final class Reader {
         position = offset = articlePosition = articleOffset = 0;
         listPath = gone = asked = unreadable = "";
         myFace = myName = myPath = "";
+        myPublication = null;
         bars.forget();
         artwork.clear();
         artwork.from(null);

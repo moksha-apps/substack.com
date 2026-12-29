@@ -1010,7 +1010,8 @@ function extract(doc: Document, profile: string, visible: number) {
   // proof before opening any local draft, including on a profile with no posts.
   if (person && '/' + path.split('/')[1] === profile) Object.assign(data, {ownProfile: true});
   const self = personOf(profile.slice(2));
-  if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face}});
+  if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face,
+    ...(self.home === undefined ? {} : {pub: self.pub, logo: self.logo, home: self.home, subscribers: self.subscribers})}});
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {

@@ -189,6 +189,17 @@ final class Words {
         back.setVisibility(away ? View.VISIBLE : View.GONE);
     }
 
+    /** Which line is spoken at this second. */
+    static int at(List<Episode.Line> lines, int elapsed) {
+        int low = 0, high = lines.size() - 1;
+        while (low < high) {
+            int middle = (low + high + 1) / 2;
+            if (lines.get(middle).from() <= elapsed + .5) low = middle;
+            else high = middle - 1;
+        }
+        return low;
+    }
+
     void update(JSONObject state) {
         if (page == null) return;
         if (state.optBoolean("veiled")) { // No account is proved, so the text doesn't tell how far it got.
@@ -199,12 +210,7 @@ final class Words {
         int elapsed = state.optInt("elapsed"), length = state.optInt("duration");
         progress.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
         if (lines == null || state.optBoolean("loading")) return;
-        int low = 0, high = lines.size() - 1;
-        while (low < high) {
-            int middle = (low + high + 1) / 2;
-            if (lines.get(middle).from() <= elapsed + .5) low = middle;
-            else high = middle - 1;
-        }
+        int low = at(lines, elapsed);
         if (low == now) return;
         now = low;
         adapter.notifyDataSetChanged();

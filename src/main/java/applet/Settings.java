@@ -10,6 +10,7 @@ import computer.nirvana.moksha.runtime.MokshaSettings;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import org.json.JSONObject;
 
 /** Every setting on one page. What Substack keeps opens there; what this phone keeps changes here. */
 final class Settings {
@@ -154,10 +155,19 @@ final class Settings {
 
     private void publication() {
         LinearLayout box = kit.column();
+        JSONObject mine = reader.myPublication();
+        Publication home = mine == null ? null : Publication.from(mine.optString("home"));
+        if (home != null) box.addView(kit.line("globe", mine.optString("pub").isEmpty() ? home.host : mine.optString("pub"), subscribers(mine), kit.chevron(),
+            () -> { if (reader.myPublication() != null) reader.places.open(home, mine.optString("pub"), mine.optString("logo"), null); }));
         if (!reader.myPath().isEmpty()) box.addView(kit.line("news", "Posts", null, kit.chevron(), () -> leave(() -> app.visit(reader.myPath() + "/posts", true))));
         if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "On this phone", kit.count(Drafts.count(app, app.owner())), () -> app.showDrafts(1)));
-        box.addView(kit.line("globe", "Subscribers, money and design", "On Substack's page", kit.chevron(), there("Choose your publication")));
+        box.addView(kit.line("gear", "Subscribers, money and design", "On Substack's page", kit.chevron(), there("Choose your publication")));
         page("Your publication", box);
+    }
+
+    private static String subscribers(JSONObject mine) {
+        String many = mine.optString("subscribers");
+        return many.isEmpty() ? null : many.toLowerCase(Locale.ROOT).contains("subscriber") ? many : many + (many.equals("1") ? " subscriber" : " subscribers");
     }
 
     private void alerts() {
@@ -228,24 +238,27 @@ final class Settings {
         box.addView(speed);
         box.addView(kit.toggle(null, "Download automatically", "Free episodes you add to Up next, on an unmetered connection", reader.prefs.getBoolean("autoDownload", false),
             on -> reader.prefs.edit().putBoolean("autoDownload", on).apply()));
+        box.addView(kit.toggle(null, "Show captions", "The words of an episode while it plays, if it has them", reader.captions(),
+            on -> reader.prefs.edit().putBoolean("captions", on).apply()));
         page("Reading and playback", box);
     }
 
     private void storage() {
         LinearLayout box = kit.column();
         Runnable[] draw = new Runnable[1];
-        draw[0] = () -> app.savedBytes(saved -> {
+        draw[0] = () -> app.savedBytes((saved, posts) -> {
             box.removeAllViews();
             long episodes = app.shelf == null ? 0 : app.shelf.downloads.bytes(), pictures = reader.artwork.cachedBytes();
-            TextView total = kit.title(size(episodes + saved + pictures));
+            TextView total = kit.title(size(episodes + saved + posts));
             total.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), 0);
             box.addView(total);
-            TextView under = kit.note("used on this phone");
+            TextView under = kit.note("used by saved posts and downloads on this phone");
             under.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(16));
             box.addView(under);
             box.addView(kit.line((String) null, "Downloads", null, kit.count(size(episodes)), reader::downloads));
+            box.addView(kit.line((String) null, "Kept posts", "Copies that open without a connection", kit.count(size(posts)), null));
             box.addView(kit.line((String) null, "Saved and categories", null, kit.count(size(saved)), () -> { if (app.shelf != null) app.shelf.browse(); }));
-            View temporary = kit.line((String) null, "Temporary files", "Pictures loaded while you read", kit.count(size(pictures)), () -> clear(pictures, draw[0]));
+            View temporary = kit.line((String) null, "Temporary files", "Pictures held while you read. They go when the applet closes.", kit.count(size(pictures)), () -> clear(pictures, draw[0]));
             Kit.enable(temporary, pictures > 0);
             box.addView(temporary);
         });

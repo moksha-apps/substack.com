@@ -38,6 +38,9 @@ final class Player extends LinearLayout {
     private TextView title, source, show;
     private FrameLayout art;
     private Words transcript;
+    /** The words of the episode that plays, read once its full player is open. Null until they arrive. */
+    private java.util.List<Episode.Line> spoken;
+    private String spokenOf = "", captioned = "";
     boolean compact, changingSize, started, settled;
 
     /** The bar for a page's own player, or for a downloaded episode when there is no page behind it. */
@@ -138,6 +141,22 @@ final class Player extends LinearLayout {
 
     /** A free episode can have a transcript. Others only have what the page's player shows. */
     private boolean readable() { return !Downloads.id(story).isEmpty() && !story.optString("sound").isEmpty(); }
+
+    /** The line that is spoken now. */
+    private String caption(JSONObject next) {
+        String episode = Downloads.id(story);
+        if (!reader.captions() || next.optBoolean("veiled") || next.optString("key").isEmpty()) return "";
+        if (!episode.equals(spokenOf)) {
+            spokenOf = episode;
+            spoken = null;
+            Episode.find(episode, found -> {
+                if (episode.equals(spokenOf) && showing() && !found.words().isEmpty()) Wire.words(found.words(), read -> { if (episode.equals(spokenOf)) spoken = read; });
+            });
+        }
+        if (spoken == null || spoken.isEmpty() || next.optBoolean("loading")) return "";
+        Episode.Line line = spoken.get(Words.at(spoken, next.optInt("elapsed")));
+        return line.from() <= next.optInt("elapsed") + .5 ? line.words() : "";
+    }
 
     private void toggle() { app.playback.mediaCommand(state.optBoolean("paused", true) ? "resume" : "pause"); }
 
@@ -403,7 +422,13 @@ final class Player extends LinearLayout {
                 seek.setProgress(next.optInt("elapsed"));
             }
             hint.setVisibility(bound || large ? GONE : VISIBLE);
-            words.setText(next.optString("caption"));
+            // Substack's own player starts without its words. They are turned on once; "Hide words" then stays.
+            if (!readable() && bound && next.optBoolean("available") && !key.equals(captioned)) {
+                captioned = key;
+                if (reader.captions() && !next.optBoolean("captions")) app.playback.mediaCommand("captions");
+            }
+            String line = readable() ? large ? caption(next) : "" : next.optString("caption");
+            if (!line.contentEquals(words.getText())) words.setText(line);
             words.setVisibility(words.length() > 0 ? VISIBLE : GONE);
             captions.setVisibility(readable() || next.optBoolean("available") ? VISIBLE : GONE);
             captions.setText(!readable() && next.optBoolean("captions") ? "Hide words" : "Words");

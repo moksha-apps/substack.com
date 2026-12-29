@@ -1544,13 +1544,13 @@ public final class MainActivity extends ComponentActivity {
 
     boolean shut(String owner) { return Erasure.closed(owner); }
 
-    /** Looks at the files behind the page, and answers only while the same account's files are open. */
-    void savedBytes(java.util.function.Consumer<Long> done) {
+    /** How much the list of saved posts and the kept posts take. Looks at the files behind the page, and answers only while the same account's files are open. */
+    void savedBytes(java.util.function.BiConsumer<Long, Long> done) {
         Shelf open = shelf;
-        if (open == null) { done.accept(0L); return; }
+        if (open == null) { done.accept(0L, 0L); return; }
         java.io.File list = new java.io.File(getNoBackupFilesDir(), "shelf-" + open.owner);
-        CompletableFuture.supplyAsync(() -> list.length() + open.copies.bytes(), worker)
-            .whenCompleteAsync((size, failure) -> { if (shelf == open) done.accept(failure == null ? size : 0L); }, main);
+        CompletableFuture.supplyAsync(() -> new long[]{list.length(), open.copies.bytes()}, worker)
+            .whenCompleteAsync((size, failure) -> { if (shelf == open) done.accept(failure == null ? size[0] : 0L, failure == null ? size[1] : 0L); }, main);
     }
 
     void manageSubscriptions() {
