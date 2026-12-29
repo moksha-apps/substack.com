@@ -7,7 +7,6 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -51,9 +50,20 @@ final class Copies {
     /** Where an earlier copy waits until the one that replaced it was read back. */
     private static File spare(File place) { return new File(place.getPath() + ".old"); }
 
+    /** The article of a copy. Earlier versions kept the whole page they read, and of that only the article is taken. */
     private static JSONObject words(File place) throws IOException, JSONException {
-        return open(new JSONObject(new String(Files.readAllBytes(new File(place, WORDS).toPath()), StandardCharsets.UTF_8)));
+        try { return words(place, WORDS); }
+        catch (IOException | JSONException damaged) {
+            if (!new File(place, OLD_WORDS).isFile()) throw damaged;
+            return words(place, OLD_WORDS);
+        }
     }
+
+    private static JSONObject words(File place, String name) throws IOException, JSONException {
+        return open(new JSONObject(new String(Files.readAllBytes(new File(place, name).toPath()), StandardCharsets.UTF_8)));
+    }
+
+    private static boolean holds(File place) { return new File(place, WORDS).isFile() || new File(place, OLD_WORDS).isFile(); }
 
     /** Whether this copy was read back and holds an article. */
     private static boolean sound(File place) {
@@ -83,7 +93,7 @@ final class Copies {
 
     boolean has(String link) {
         File place = place(link);
-        return place != null && (new File(place, WORDS).isFile() || new File(spare(place), WORDS).isFile());
+        return place != null && (holds(place) || holds(spare(place)));
     }
 
     boolean busy(String link) {
@@ -138,7 +148,9 @@ final class Copies {
             try {
                 synchronized (Copies.class) {
                     if (job.cancelled) return;
-                    delete(part);
+                    // What earlier writes of this post left half done goes with it.
+                    File[] halves = folder.listFiles((at, name) -> name.endsWith(".part") && post(new File(at, name)).equals(place));
+                    if (halves != null) for (File half : halves) delete(half);
                     if (!part.mkdirs()) throw new IOException("No room");
                 }
                 for (String src : pictures) {
@@ -201,14 +213,13 @@ final class Copies {
 
     /**
      * Decides between a copy and the spare an interrupted write left beside it. The spare goes only when the copy
-     * reads well, and takes its place when only the spare does. When neither reads, both stay as they are.
+     * reads well, and takes its place when only the spare does. When neither reads, both stay as they are. It runs only
+     * when the person keeps this post again. Until then {@link #read} looks at both.
      */
     private static void repair(File place) {
         File spare = spare(place);
-        narrow(place);
         if (!spare.exists()) return;
         if (sound(place)) { delete(spare); return; }
-        narrow(spare);
         if (place.exists() && sound(spare)) delete(place);
         if (!place.exists()) spare.renameTo(place);
     }
@@ -218,8 +229,10 @@ final class Copies {
         File place = place(link);
         worker.execute(() -> {
             JSONObject page = null;
-            try { page = words(sound(place) ? place : spare(place)); }
+            File from = sound(place) ? place : spare(place);
+            try { page = words(from); }
             catch (IOException | JSONException damaged) { /* Null says so. */ }
+            if (page != null) shown.put(place, from);
             JSONObject found = page;
             handler.post(() -> done.accept(found));
         });
@@ -235,7 +248,13 @@ final class Copies {
 
     boolean unmarked(String link) { return unmarked.contains(id(link)); }
 
-    File pictures(String link) { return place(link); }
+    /** The folder each copy was last read from, which can be the spare of an interrupted write. */
+    private final Map<File, File> shown = new java.util.concurrent.ConcurrentHashMap<>();
+
+    File pictures(String link) {
+        File place = place(link);
+        return place == null ? null : shown.getOrDefault(place, place);
+    }
 
     /** Marks this moment. A copy that starts later is a new one. */
     int now() { synchronized (Copies.class) { return writes; } }
@@ -306,23 +325,6 @@ final class Copies {
         if (job != null) job.cancelled = true;
     }
 
-    /** Ends what an interrupted write left behind. A copy that no saved post asks for stays, as the list may be what is missing. */
-    void repair(Set<String> links) {
-        Set<String> names = names(links);
-        int moment = now();
-        worker.execute(() -> {
-            synchronized (Copies.class) {
-                File[] places = folder.listFiles();
-                if (places != null) for (File at : places) {
-                    File place = post(at);
-                    if (LEAVING.containsKey(place.getPath()) || newer(place, moment) || JOBS.containsKey(place.getPath())) continue;
-                    if (at.getName().endsWith(".part")) delete(at);
-                    else if (names.contains(place.getName())) repair(place);
-                }
-            }
-        });
-    }
-
     private static Set<String> names(Set<String> links) {
         Set<String> names = new LinkedHashSet<>();
         for (String link : links) names.add(id(link));
@@ -331,7 +333,7 @@ final class Copies {
 
     private boolean unlisted(File at, Set<String> names) {
         File place = post(at);
-        return !at.getName().endsWith(".part") && !names.contains(place.getName()) && !LEAVING.containsKey(place.getPath()) && !JOBS.containsKey(place.getPath());
+        return (at.getName().endsWith(".part") || !names.contains(place.getName())) && !LEAVING.containsKey(place.getPath()) && !JOBS.containsKey(place.getPath());
     }
 
     /** The files of copies no saved post asked for, as they were counted. */
@@ -343,7 +345,7 @@ final class Copies {
         Swept and(Swept other) { return compareTo(other) < 0 ? other : this; }
     }
 
-    /** Looks for copies no saved post asks for. The answer is null when the phone can't list them. */
+    /** Looks for copies no saved post asks for, and for what an interrupted write left half done. The answer is null when the phone can't list them. */
     void unlisted(Set<String> links, Consumer<Leftovers> done) {
         Set<String> names = names(links);
         worker.execute(() -> {
@@ -377,26 +379,6 @@ final class Copies {
             Swept swept = all;
             handler.post(() -> done.accept(swept));
         });
-    }
-
-    /**
-     * Earlier versions kept the whole page they read. Rewrites such a copy with the article alone. The page may be
-     * the only copy there is, so it goes once the article was read back from the phone. Until then it is not shown,
-     * and the next tidy tries again.
-     */
-    private static void narrow(File place) {
-        File old = new File(place, OLD_WORDS), next = new File(place, WORDS + ".new"), words = new File(place, WORDS);
-        if (!old.isFile()) return;
-        try {
-            byte[] post = open(new JSONObject(new String(Files.readAllBytes(old.toPath()), StandardCharsets.UTF_8)))
-                .toString().getBytes(StandardCharsets.UTF_8);
-            try (FileOutputStream out = new FileOutputStream(next)) {
-                out.write(post);
-                out.getFD().sync();
-            }
-            if (!Arrays.equals(post, Files.readAllBytes(next.toPath())) || !next.renameTo(words)) throw new IOException("Not written");
-            if (Arrays.equals(post, Files.readAllBytes(words.toPath()))) old.delete();
-        } catch (IOException | JSONException unfinished) { next.delete(); }
     }
 
     /** Stops every write for this account and removes its copies. True when nothing is left. */

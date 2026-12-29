@@ -938,7 +938,7 @@ final class Saved {
                 if (sounds > 0) what.add(sounds == 1 ? "1 recording" : sounds + " recordings");
                 leftovers.addView(kit.line(kit.glyph("trash", kit.p.red, 21), "Delete leftover files", String.join(" and ", what) + " that none of your lists hold", null, kit.p.red,
                     () -> sheet(reader.readerDialog().setTitle("Delete leftover files?").setMessage(String.join(" and ", what)
-                        + " on this phone belong to no saved post or download. Saving a post again brings its copy back. Deleting can't be undone.").danger()
+                        + " on this phone are left over from posts and downloads that are gone or never finished. Saving a post again brings its copy back. Deleting can't be undone.").danger()
                         .setNegativeButton("Keep them", null).setPositiveButton("Delete", (d, i) -> shelf.dropUnlisted(copies, recordings)))));
             });
             TextView foot = kit.note("Saved on this phone, in the Substack applet's own library. Uninstalling the applet deletes it, so save a copy first.");

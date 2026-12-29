@@ -121,6 +121,9 @@ final class Menus {
         if (app.shelf == null) return;
         Downloads store = app.shelf.downloads;
         if (store.has(row)) {
+            // The record on the phone changes only for this one, and only now.
+            if (app.shelf.mine() && store.nameless(Downloads.id(row)))
+                sheet.item("check", "Keep this name", "So it also shows without a connection", null, false, () -> store.keepName(Downloads.id(row)));
             if (app.shelf.mine()) sheet.item("trash", "Remove download", () -> { if (app.shelf != null) app.shelf.drop(java.util.List.of(row)); });
         }
         else if (store.busy(row)) sheet.item("download", "Downloading", "See how far it is", null, false, reader::downloads);

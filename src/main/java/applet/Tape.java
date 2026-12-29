@@ -417,7 +417,7 @@ final class Tape {
      */
     private void establish(String id) {
         boolean before = Access.marked(row), gate = apart;
-        String file = Downloads.file(context, owner, id).getPath(), sound = row.optString("sound");
+        String file = Downloads.sound(context, owner, id).getPath(), sound = row.optString("sound");
         if (offline()) {
             open = before;
             if (!gate || open) load(file); else refuse();
@@ -433,7 +433,7 @@ final class Tape {
             if (same) {
                 try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, found.row().get(name)); }
                 catch (JSONException impossible) { throw new AssertionError(impossible); }
-                Downloads.confirm(context, owner, id, found.row());
+                Downloads.confirm(owner, id, found.row());
             } else if (found.ends(sound)) {
                 // An answer that leaves something out or contradicts itself takes nothing away.
                 row.remove(Access.MARK);

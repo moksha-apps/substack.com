@@ -23,6 +23,7 @@ import org.json.JSONObject;
  */
 final class Downloads {
     private static final long LARGEST = 600L << 20, SPARE = 100L << 20;
+    private static final String UNKEPT_NAME = "This phone couldn't keep the name";
     private static final String UNKEPT = "This phone couldn't keep the episode";
 
     /** One download, waiting or running. */
@@ -59,6 +60,12 @@ final class Downloads {
     /** Redraws whatever shows the list. */
     Runnable watcher;
 
+    /**
+     * What Substack said since the applet started about recordings whose record doesn't say that they are open to
+     * everyone. It is only known here until the person keeps the name.
+     */
+    private static final Map<String, JSONObject> SAID = new java.util.HashMap<>();
+
     /** The index and its files are compared on a worker. Until then nothing counts as downloaded. */
     Downloads(Reader reader, String owner, Executor worker) {
         this.reader = reader;
@@ -69,14 +76,11 @@ final class Downloads {
         worker.execute(() -> {
             LinkedHashMap<String, JSONObject> found = new LinkedHashMap<>();
             synchronized (Downloads.class) {
-                File[] spares = folder.listFiles((at, name) -> name.endsWith(".audio.old"));
-                if (spares != null) for (File spare : spares) settle(spare.getName().substring(0, spare.getName().length() - 10));
-                for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
-                    JSONObject row = new JSONObject((String) entry.getValue());
-                    if (fits(row, file(entry.getKey()))) found.put(entry.getKey(), row);
-                } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
-                File[] parts = folder.listFiles((at, name) -> name.endsWith(".part"));
-                if (parts != null) for (File part : parts) if (!WRITING.contains(part.getPath())) part.delete();
+                // Opening only reads. An entry that can't be read or fits no file is left out, and stays as it is.
+                for (String id : index.getAll().keySet()) {
+                    JSONObject row = find(reader.app, owner, id);
+                    if (row != null) found.put(id, row);
+                }
             }
             handler.post(() -> {
                 if (closed) return;
@@ -96,7 +100,7 @@ final class Downloads {
         String id = ids.remove(0);
         Episode.find(id, found -> {
             if (closed) return;
-            if (kept.containsKey(id) && confirm(reader.app, owner, id, found.row())) {
+            if (kept.containsKey(id) && confirm(owner, id, found.row())) {
                 JSONObject row = find(reader.app, owner, id);
                 if (row != null) kept.put(id, row);
                 reader.downloaded();
@@ -106,26 +110,39 @@ final class Downloads {
         });
     }
 
-    /** Names a kept recording after Substack confirmed that this same one is open to everyone. */
-    static boolean confirm(android.content.Context app, String owner, String id, JSONObject said) {
-        synchronized (Downloads.class) {
-            JSONObject row = find(app, owner, id);
-            if (row == null || said == null || !said.optString("sound").equals(row.optString("sound")) || Access.marked(row)) return false;
-            try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, said.get(name)); }
-            catch (JSONException impossible) { throw new AssertionError(impossible); }
-            app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
-            return true;
-        }
+    /** Notes that Substack names this recording to everyone now. The record on the phone stays as it is. */
+    static boolean confirm(String owner, String id, JSONObject said) {
+        if (said == null) return false;
+        synchronized (Downloads.class) { SAID.put(owner + "/" + id, said); }
+        return true;
     }
 
     /** Substack answered that this recording is no longer open to everyone, so it stays with its proved owner. */
     static void withdraw(android.content.Context app, String owner, String id) {
         synchronized (Downloads.class) {
-            JSONObject row = find(app, owner, id);
+            SAID.remove(owner + "/" + id);
+            JSONObject row = stored(app, owner, id);
             if (row == null || !Access.marked(row)) return;
             row.remove(Access.MARK);
             app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
         }
+    }
+
+    /** Whether Substack confirmed a name that the record on the phone doesn't have yet. */
+    boolean nameless(String id) {
+        synchronized (Downloads.class) {
+            JSONObject row = kept.containsKey(id) ? stored(reader.app, owner, id) : null;
+            return row != null && !Access.marked(row) && Access.marked(kept.get(id));
+        }
+    }
+
+    /** Writes that name down for one recording. Only the person's own choice may run this. */
+    void keepName(String id) {
+        synchronized (Downloads.class) {
+            JSONObject row = nameless(id) ? find(reader.app, owner, id) : null;
+            if (row == null || !index.edit().putString(id, row.toString()).commit()) { reader.notice(UNKEPT_NAME); return; }
+        }
+        reader.notice("The name is kept with the download");
     }
 
     /** Takes the record of one recording again after it changed while it played. */
@@ -140,10 +157,17 @@ final class Downloads {
     /** Whether the file is as long as its record says. A shorter or longer one is damaged or belongs to something else. */
     private static boolean fits(JSONObject row, File at) { return row.optLong("bytes") > 0 && row.optLong("bytes") == at.length(); }
 
-    /** Recordings here that the list doesn't name, or names with another size. They stay until the person deletes them, as the list may be what is missing. */
+    /**
+     * Files here that no record stands for: recordings that the list doesn't name or names with another size, and
+     * what an interrupted download left. They stay until the person deletes them, as the list may be what is missing.
+     */
     private boolean unlisted(File at) {
         String name = at.getName();
-        return name.endsWith(".audio") && find(reader.app, owner, name.substring(0, name.length() - 6)) == null;
+        if (name.endsWith(".part")) return !WRITING.contains(at.getPath());
+        int end = name.indexOf(".audio");
+        if (end < 0) return false;
+        String id = name.substring(0, end);
+        return find(reader.app, owner, id) == null || !sound(reader.app, owner, id).equals(at);
     }
 
     /** Tells one file from another that took its name. */
@@ -193,7 +217,8 @@ final class Downloads {
 
     /** Whether the recording is there, its record can be read and names exactly this many bytes. An empty file is no recording. */
     private boolean whole(String id) {
-        return find(reader.app, owner, id) != null;
+        JSONObject row = stored(reader.app, owner, id);
+        return row != null && fits(row, file(id));
     }
 
     /** Ends a replacement. The earlier recording goes only once the new one is whole. Otherwise it takes its place back. */
@@ -201,6 +226,7 @@ final class Downloads {
         File spare = spare(id);
         if (!spare.isFile()) return true;
         if (whole(id)) return spare.delete();
+        if (find(reader.app, owner, id) != null) return !file(id).exists() && spare.renameTo(file(id)); // The record is for the earlier one.
         // The record goes first, so it never names the earlier recording.
         if (index.contains(id) && !index.edit().remove(id).commit()) return false;
         return spare.renameTo(file(id));
@@ -219,18 +245,36 @@ final class Downloads {
         return listed != null && listed.optString("job").equals(job.row.optString("job")) && whole(job.id);
     }
 
-    static File file(android.content.Context app, String owner, String id) {
+    private static File file(android.content.Context app, String owner, String id) {
         return new File(new File(app.getNoBackupFilesDir(), "episodes-" + owner), id + ".audio");
+    }
+
+    /** The file that the record of an episode stands for. An interrupted replacement can have left it beside its place. */
+    static File sound(android.content.Context app, String owner, String id) {
+        File at = file(app, owner, id), spare = new File(at.getPath() + ".old");
+        JSONObject row = stored(app, owner, id);
+        return row != null && !fits(row, at) && fits(row, spare) ? spare : at;
+    }
+
+    private static JSONObject stored(android.content.Context app, String owner, String id) {
+        try {
+            String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
+            return saved == null ? null : new JSONObject(saved);
+        } catch (JSONException | ClassCastException damaged) { return null; }
     }
 
     /** One finished download, looked up on the phone itself so it can be played while no page is open. */
     static JSONObject find(android.content.Context app, String owner, String id) {
-        if (id.isEmpty()) return null;
-        try {
-            String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
-            JSONObject row = saved == null ? null : new JSONObject(saved);
-            return row != null && fits(row, file(app, owner, id)) ? row : null;
-        } catch (JSONException | ClassCastException damaged) { return null; }
+        JSONObject row = id.isEmpty() ? null : stored(app, owner, id);
+        if (row == null || !fits(row, sound(app, owner, id))) return null;
+        if (Access.marked(row)) return row;
+        synchronized (Downloads.class) {
+            JSONObject said = SAID.get(owner + "/" + id);
+            if (said == null || !Access.marked(said) || !said.optString("sound").equals(row.optString("sound"))) return row;
+            try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, said.get(name)); }
+            catch (JSONException impossible) { throw new AssertionError(impossible); }
+        }
+        return row;
     }
 
     boolean has(JSONObject row) { return kept.containsKey(id(row)); }
@@ -290,6 +334,7 @@ final class Downloads {
                 String id = id(row);
                 kept.remove(id);
                 index.edit().remove(id).apply();
+                SAID.remove(owner + "/" + id);
                 spare(id).delete();
                 file(id).delete();
             }
@@ -391,6 +436,9 @@ final class Downloads {
             synchronized (Downloads.class) {
                 if (job.stopped) return "";
                 if (!folder.isDirectory() && !folder.mkdirs()) return "This phone couldn't make room for the episode";
+                // What an earlier try at this episode left half done goes with this one.
+                File[] halves = folder.listFiles((at, name) -> name.startsWith(job.id + "-") && name.endsWith(".part"));
+                if (halves != null) for (File half : halves) if (!WRITING.contains(half.getPath())) half.delete();
                 WRITING.add(part.getPath());
             }
             URL url = new URL(Access.source(job.sound));

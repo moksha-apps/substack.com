@@ -55,10 +55,10 @@ final class Shelf {
                 handler.post(() -> {
                     if (closed) return;
                     book = result;
-                    copies.repair(book.items.keySet());
+                    // Opening only reads. What began leaves Up next here, and the file follows with the next change.
+                    book.queue.removeAll(started());
                     answer(true);
                     if (closed) return;
-                    began();
                     tell();
                     app.libraryReady(this, owner, result.checkAtLaunch);
                 });
@@ -124,6 +124,9 @@ final class Shelf {
     private void persist(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
         int ticket = ++write;
         Library snapshot = book.snapshot();
+        // Marks of episodes that this list no longer holds have done their work once it is written.
+        Set<String> settled = new HashSet<>(started());
+        settled.removeAll(snapshot.queue);
         worker.execute(() -> {
             FileOutputStream out = null;
             try {
@@ -136,6 +139,7 @@ final class Shelf {
                 if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
                     throw new IOException("Not replaced");
                 written = true;
+                if (!settled.isEmpty()) app.main.execute(() -> forgetStarted(settled));
                 boolean gone = clean == null || clean.getAsBoolean();
                 if (then != null) app.main.execute(() -> then.accept(gone));
             } catch (IOException failure) {
@@ -231,8 +235,8 @@ final class Shelf {
         withhold(item.link, false);
         if (now.of(item)) {
             confirm(item);
-            if (names().remove(item.link) != null) keepNames();
-        } else if (!now.equals(names().put(item.link, now))) keepNames();
+            names().remove(item.link);
+        } else names().put(item.link, now);
     }
 
     /** Whether Substack said that this saved post is no longer open to everyone. Without a proved account it then stays shut. */
@@ -246,7 +250,10 @@ final class Shelf {
         reader.prefs.edit().putStringSet("withheld-" + owner, now).apply();
     }
 
-    /** Titles that Substack shows now for saved posts that carry another one, by link. */
+    /**
+     * Titles that Substack shows now for saved posts that carry another one, by link. What an earlier version wrote
+     * down is read one by one, and stays as it is until the person takes that title or removes that post.
+     */
     private Map<String, Name> names;
 
     private Map<String, Name> names() {
@@ -259,16 +266,17 @@ final class Shelf {
                 JSONObject one = kept.optJSONObject(link);
                 if (one != null && !one.optString("title").isEmpty()) names.put(link, new Name(one.optString("title"), one.optString("pub")));
             }
-        } catch (org.json.JSONException damaged) { names.clear(); }
+        } catch (org.json.JSONException | ClassCastException damaged) { /* It stays, and nothing is offered from it. */ }
         return names;
     }
 
-    private void keepNames() {
-        names.keySet().retainAll(book.items.keySet());
-        JSONObject kept = new JSONObject();
-        try { for (var one : names.entrySet()) kept.put(one.getKey(), new JSONObject().put("title", one.getValue().title()).put("pub", one.getValue().pub())); }
-        catch (org.json.JSONException impossible) { throw new AssertionError(impossible); }
-        reader.prefs.edit().putString("new-titles-" + owner, kept.toString()).apply();
+    /** Takes one written title away. The others keep what they hold, and a record that can't be read stays as it is. */
+    private void forgetName(String link) {
+        names().remove(link);
+        try {
+            JSONObject kept = new JSONObject(reader.prefs.getString("new-titles-" + owner, "{}"));
+            if (kept.remove(link) != null) reader.prefs.edit().putString("new-titles-" + owner, kept.toString()).apply();
+        } catch (org.json.JSONException | ClassCastException damaged) { /* Left as it is. */ }
     }
 
     /** The title Substack shows now, when it differs from the saved one. */
@@ -294,8 +302,7 @@ final class Shelf {
         item.pub = now.pub();
         book.items.put(link, item);
         confirm(item);
-        names().remove(link);
-        keepNames();
+        forgetName(link);
         changed();
         tell("Title updated", null, null);
     }
@@ -357,7 +364,11 @@ final class Shelf {
         List<String> left = new ArrayList<>();
         for (Library.Item item : gone) left.add(item.link);
         Object leaving = copies.leave(left);
-        Runnable lapsed = () -> copies.remove(left, leaving);
+        Runnable lapsed = () -> {
+            copies.remove(left, leaving);
+            Shelf now = app.shelf;
+            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) forgetName(link);
+        };
         Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
             Shelf now = app.shelf;
@@ -405,6 +416,8 @@ final class Shelf {
         book.importTag = book.defaultTag = "";
         int before = copies.now();
         changed(() -> copies.clear(before), gone -> {
+            reader.prefs.edit().remove("new-titles-" + owner).apply();
+            names = null;
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
             if (gone) reader.notice("Everything saved on this phone was deleted");
             else if (!closed) copies.unlisted(Set.of(), left -> { if (!closed) reader.notice("Your saved list is empty, but some offline copies are still on this phone",
@@ -513,12 +526,12 @@ final class Shelf {
         return Prefs.of(app, "reading-marks-" + owner);
     }
 
-    /** Episodes that began leave Up next, also those that began while the list was closed. */
+    /** An episode that begins leaves Up next. */
     void began() {
-        Set<String> started = Set.copyOf(marks().getStringSet("started", Set.of()));
-        if (started.isEmpty() || !opened()) return;
-        if (book.queue.removeAll(started)) changed(null, done -> forgetStarted(started)); else forgetStarted(started);
+        if (opened() && book.queue.removeAll(started())) changed();
     }
+
+    private Set<String> started() { return Set.copyOf(marks().getStringSet("started", Set.of())); }
 
     private void forgetStarted(Set<String> links) {
         Set<String> left = new HashSet<>(marks().getStringSet("started", Set.of()));
