@@ -830,7 +830,7 @@ final class Reader {
     void toTop() {
         app.unask();
         arrive();
-        if (pendingHome != null) { showNew(true); return; }
+        if (pendingHome != null) showNew(true);
         settleOrder();
         if (!opened.isEmpty() && inbox() && !preview) {
             opened.clear();
