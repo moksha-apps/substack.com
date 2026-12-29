@@ -35,7 +35,7 @@ final class PictureSpan extends ReplacementSpan {
         words.setColor(kit.p.muted);
         words.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 14, host.getResources().getDisplayMetrics()));
         String said = this.under.isEmpty() ? "Picture" : "Picture. " + this.under;
-        if (android.os.Build.VERSION.SDK_INT >= 29) setContentDescription(said);
+        if (android.os.Build.VERSION.SDK_INT >= 30) setContentDescription(said);
         if (size != null) Pictures.load(file, 1080, drawn -> {
             picture = drawn;
             Editable text = host.getText();

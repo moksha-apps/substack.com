@@ -44,7 +44,11 @@ record NotePlan(String photo, String about, List<String> choices, int days, Stri
     }
 
     /** The choices with words in them. */
-    List<String> answers() { return choices.stream().map(String::strip).filter(words -> !words.isEmpty()).toList(); }
+    List<String> answers() {
+        List<String> found = new ArrayList<>();
+        for (String choice : choices) if (!choice.isBlank()) found.add(choice.strip());
+        return found;
+    }
 
     /** A time or an audience alone makes no note. */
     boolean bare() { return photo.isEmpty() && answers().isEmpty(); }

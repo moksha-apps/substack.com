@@ -98,7 +98,12 @@ final class DraftText {
 
     /** The words to paste elsewhere, with a place marked where each picture goes. */
     static String portable(String value) {
-        return PICTURE.matcher(value).replaceAll(found -> Matcher.quoteReplacement(found.group(2) == null ? "[Picture]" : "[Picture: " + found.group(2) + "]"));
+        Matcher found = PICTURE.matcher(value);
+        StringBuilder made = new StringBuilder();
+        int from = 0;
+        for (; found.find(); from = found.end())
+            made.append(value, from, found.start()).append(found.group(2) == null ? "[Picture]" : "[Picture: " + found.group(2) + "]");
+        return made.append(value, from, value.length()).toString();
     }
 
     static String picture(String id, String under) { return "[Picture " + id + (under.isBlank() ? "" : ": " + under.strip()) + "]"; }
