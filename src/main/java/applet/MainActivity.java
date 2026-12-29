@@ -519,25 +519,36 @@ public final class MainActivity extends ComponentActivity {
                 else {
                     session = client;
                     root.removeAllViews();
-                    signals = client.onSignal(this::signal);
-                    client.mount("main", root, reader.screen, reader.paper,
-                        new SiteOptions(false, phone ? null : new DesktopPage()), fault -> {
-                            playback.lost();
-                            fail(generation);
-                        });
-                    // The session has loaded nothing yet, so this comes before its first page.
-                    playback.connected();
-                    String visit = startupVisit;
-                    startupVisit = null;
-                    Runnable next = mounted;
-                    mounted = null;
-                    if (visit != null && started) site(visit);
-                    else if (next != null) next.run();
-                    else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
-                        prove(generation,SystemClock.elapsedRealtime() + 14000);
-                    else read(false);
+                    try {
+                        signals = client.onSignal(this::signal);
+                        // Mounting starts Home at once. The wish for silence is queued first, so it is the next thing
+                        // the main thread does, before any document can begin there. A no closes the session.
+                        playback.connected();
+                        client.mount("main", root, reader.screen, reader.paper,
+                            new SiteOptions(false, phone ? null : new DesktopPage()), fault -> {
+                                if (fault.equals("contextReplaced")) playback.lost();
+                                fail(generation);
+                            });
+                    } catch (RuntimeException unavailable) {
+                        disconnect();
+                        return;
+                    }
+                    playback.silent(quiet -> { if (quiet && session == client) opened(); });
                 }
             }, main);
+    }
+
+    /** The page is there and surely silent. */
+    private void opened() {
+        String visit = startupVisit;
+        startupVisit = null;
+        Runnable next = mounted;
+        mounted = null;
+        if (visit != null && started) site(visit);
+        else if (next != null) next.run();
+        else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
+            prove(generation, SystemClock.elapsedRealtime() + 14000);
+        else read(false);
     }
 
     private void signal(SessionSignal signal) {
@@ -891,17 +902,18 @@ public final class MainActivity extends ComponentActivity {
             reader.message("Opening Substack…", false);
         }
         boolean loads = dirty;
-        if (loads) playback.loading();
-        CompletableFuture<Boolean> ready = loads ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
-        ready.whenCompleteAsync((ok, error) -> {
+        // No page of Substack's loads or is read before the browser said that it is silent.
+        playback.silent(quiet -> {
             if (!current(ticket)) return;
-            if (error != null || !ok) fail(ticket);
-            else {
-                if (loads) playback.loaded();
+            if (!quiet) { fail(ticket); return; }
+            CompletableFuture<Boolean> ready = loads ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
+            ready.whenCompleteAsync((ok, error) -> {
+                if (!current(ticket)) return;
+                if (error != null || !ok) fail(ticket);
                 // The page before this one could still answer until now, and its proof says nothing about this one.
-                prove(ticket, SystemClock.elapsedRealtime() + 14000);
-            }
-        }, main);
+                else prove(ticket, SystemClock.elapsedRealtime() + 14000);
+            }, main);
+        });
     }
 
     private String keptRoute;
@@ -1902,10 +1914,10 @@ public final class MainActivity extends ComponentActivity {
         boolean entering = "/sign-in".equals(target);
         long ticket = generation;
         playback.silent(quiet -> {
+            // Nothing was loaded or shown, so nobody can have signed out there.
+            if (!quiet && leave != null && leaving == leave) leaving = null;
             if (!current(ticket)) return;
             if (!quiet) {
-                // Nothing was loaded or shown, so nobody can have signed out there.
-                if (leave != null && leaving == leave) leaving = null;
                 read(true);
                 playback.unmuted(leave == null ? () -> site(target, detail, null, shown) : null);
                 return;
@@ -1977,9 +1989,9 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** This browser can't mute its pages, and a page behind the reader must never sound. So the page goes. */
-    void unsilenced() {
+    void unsilenced(boolean refused) {
         disconnect();
-        if (disconnected) reader.loud();
+        if (disconnected && refused) reader.loud();
     }
 
     private void disconnect() {

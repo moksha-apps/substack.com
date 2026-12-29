@@ -649,20 +649,10 @@ final class Playback implements Tape.Screen {
 
     /** The browser was asked to be silent and hasn't answered yet. */
     private boolean muting;
-    /** A page was loaded in this session, so a view is there to answer. Before that a no only means it isn't ready. */
-    private boolean viewed;
+    /** The view crashed, so no page is left to make a sound. Only then does a no say nothing about the browser. */
+    private boolean gone;
 
-    /** A page of Substack's is about to load behind the reader. The browser is asked to be silent before that. */
-    void loading() { if (quiet && !muteConfirmed && !muting) setQuiet(true, "", null); }
-
-    /** The page was asked for in a view that is there. If the browser never confirmed the silence, it is asked again. */
-    void loaded() {
-        viewed = true;
-        loading();
-    }
-
-    /** The view is lost. A no from now on says nothing about the browser. */
-    void lost() { viewed = false; }
+    void lost() { gone = true; }
 
     /** Pages that wait to be shown until the browser said whether it is silent. */
     private final List<Consumer<Boolean>> unheard = new ArrayList<>();
@@ -717,30 +707,24 @@ final class Playback implements Tape.Screen {
         if (muted) quiet = true;
         Session client = app.session;
         if (client == null) return; // The next session of this slot opens muted.
-        ask(client, ticket, muted, words, restored, 0);
+        ask(client, ticket, muted, words, restored);
     }
 
     /**
-     * The browser gives the same no when it can't mute, when its view isn't there yet and when the view is lost. So it
-     * is asked three times, and only a no from a view that is there closes the page.
+     * A page is there from the moment its session mounts, so one no is enough to close it. Asking again later would let
+     * that page run in the meantime.
      */
-    private void ask(Session client, int ticket, boolean muted, String words, Consumer<Boolean> restored, int tried) {
+    private void ask(Session client, int ticket, boolean muted, String words, Consumer<Boolean> restored) {
         if (app.session != client || soundTicket != ticket || app.isDestroyed()) return;
         client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
             if (app.session != client || soundTicket != ticket || app.isDestroyed()) return;
             boolean confirmed = error == null && Boolean.TRUE.equals(ok);
-            // A page that is already in front goes behind the reader again.
-            if (muted && !confirmed && app.website) client.showWebsite("main", false);
-            if (muted && !confirmed && tried < 2) {
-                app.handler.postDelayed(() -> ask(client, ticket, true, words, restored, tried + 1), tried == 0 ? 250 : 900);
-                return;
-            }
             muting = false;
             if (muted) {
                 muteConfirmed = confirmed;
-                if (words.isEmpty()) soundNotice(); else soundNotice(words);
+                if (!confirmed && (error != null || !gone)) app.unsilenced(error == null);
+                else if (words.isEmpty()) soundNotice(); else soundNotice(words);
                 answered(confirmed);
-                if (!confirmed && viewed && error == null && app.session == client) app.unsilenced();
                 return;
             }
             if (confirmed) quiet = false;
@@ -945,7 +929,7 @@ final class Playback implements Tape.Screen {
 
     /** A new session opens muted. */
     void connected() {
-        pausing = viewed = false; // The pages of the session before are gone.
+        pausing = gone = false; // The pages of the session before are gone.
         unheard.clear();
         sheet = "";
         setQuiet(true, "", null);
