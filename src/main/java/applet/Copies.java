@@ -26,7 +26,7 @@ import org.json.JSONObject;
 final class Copies {
     private static final int PICTURES = 40;
     private static final String WORDS = "post", OLD_WORDS = "page";
-    private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied", "everyone"},
+    private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied", Access.MARK},
         ABOUT = {"headline", "text", "deck", "author", "by", "avatar", "face", "pub", "home", "logo", "cover", "date", "minutes", "seconds"},
         ROW = {"kind", "text", "rich", "anchors", "src", "alt", "ratio", "author", "avatar", "when", "stamp"};
 
@@ -64,11 +64,11 @@ final class Copies {
     private static File folder(File home, String owner) { return new File(home, "copies-" + owner); }
 
     static boolean allowed(JSONObject page) {
-        return page != null && !page.optString("offlineText").isBlank() && !page.optBoolean("truncated");
+        return page != null && Access.everyone(page.optJSONObject("about")) && !page.optString("offlineText").isBlank() && !page.optBoolean("truncated");
     }
 
-    /** Whether the copy itself says its post was open to everyone. One from before that was noted doesn't. */
-    static boolean everyone(JSONObject copy) { return copy.optBoolean("everyone"); }
+    /** Whether the copy itself says its post was open to everyone. Without that word it opens only for its proved owner. */
+    static boolean everyone(JSONObject copy) { return Access.marked(copy); }
 
     private File place(String link) {
         String id = id(link);
@@ -129,10 +129,7 @@ final class Copies {
             JSONArray rows = post.getJSONArray("rows");
             for (int i = 0; i < rows.length() && pictures.size() < PICTURES; i++)
                 for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
-            // The page alone may look free. Without Substack's own word for this post, the copy opens only for its proved owner.
-            JSONObject said = page.optJSONObject("about");
-            boolean everyone = said != null && said.optBoolean("everyone") && !said.optBoolean("paid");
-            words = post.put("copied", System.currentTimeMillis()).put("everyone", everyone).toString().getBytes(StandardCharsets.UTF_8);
+            words = post.put("copied", System.currentTimeMillis()).put(Access.MARK, true).toString().getBytes(StandardCharsets.UTF_8);
             pictures.remove("");
         } catch (JSONException damaged) { finish(place, job); done.accept(false); return; }
         // Pictures come over the network, so they never hold up the line that writes saved posts.

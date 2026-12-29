@@ -117,7 +117,7 @@ final class Saved {
 
     /** The name a row may show now. */
     private String label(Library.Item item) {
-        return !unproven() ? headline(item) : item.title.isEmpty() ? "Saved post" : item.title;
+        return !unproven() ? headline(item) : !shelf.open(item) ? "Saved post" : item.title;
     }
 
     // Home
@@ -216,8 +216,8 @@ final class Saved {
     }
 
     /** Before the account is proved a search only finds public titles. A match on hidden words would tell what they say. */
-    private static boolean finds(Library.Item item, String words) {
-        return (item.title + "\n" + item.pub).toLowerCase(Locale.ROOT).contains(words.toLowerCase(Locale.ROOT));
+    private boolean finds(Library.Item item, String words) {
+        return shelf.open(item) && (item.title + "\n" + item.pub).toLowerCase(Locale.ROOT).contains(words.toLowerCase(Locale.ROOT));
     }
 
     private static boolean note(Library.Item item) { return item.link.contains("/note/"); }

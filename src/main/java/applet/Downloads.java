@@ -83,8 +83,38 @@ final class Downloads {
                 loaded = true;
                 if (!found.isEmpty()) reader.downloaded();
                 changed();
+                ask(new ArrayList<>(found.keySet()));
             });
         });
+    }
+
+    /** Names kept on less than Substack's full word stay hidden. Each is asked about again, one at a time. */
+    private void ask(List<String> ids) {
+        while (!ids.isEmpty() && (!kept.containsKey(ids.get(0)) || Access.marked(kept.get(ids.get(0))))) ids.remove(0);
+        if (closed || ids.isEmpty() || reader.app.offline()) return;
+        String id = ids.remove(0);
+        Episode.find(id, found -> {
+            if (closed) return;
+            if (kept.containsKey(id) && confirm(reader.app, owner, id, found.row())) {
+                JSONObject row = find(reader.app, owner, id);
+                if (row != null) kept.put(id, row);
+                reader.downloaded();
+                changed();
+            }
+            if (found.reached()) ask(ids);
+        });
+    }
+
+    /** Names a kept recording after Substack confirmed that this same one is open to everyone. */
+    static boolean confirm(android.content.Context app, String owner, String id, JSONObject said) {
+        synchronized (Downloads.class) {
+            JSONObject row = find(app, owner, id);
+            if (row == null || said == null || !said.optString("sound").equals(row.optString("sound")) || Access.marked(row)) return false;
+            try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, said.get(name)); }
+            catch (JSONException impossible) { throw new AssertionError(impossible); }
+            app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
+            return true;
+        }
     }
 
     /** Recordings here that the list doesn't name. They stay until the person deletes them, as the list may be what is missing. */
@@ -267,7 +297,7 @@ final class Downloads {
                 return;
             }
             // The name and the recording come from the same answer. What the list said about it is not kept.
-            try { job.row = found.row().put("target", job.row.optString("target")).put("everyone", true).put("whole", true); }
+            try { job.row = found.row().put("target", job.row.optString("target")); }
             catch (JSONException impossible) { throw new AssertionError(impossible); }
             job.sound = job.row.optString("sound");
             new Thread(() -> {

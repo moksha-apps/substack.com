@@ -320,7 +320,7 @@ final class Reader {
 
     /** Whether the name of this episode may show. Without an account a kept one needs Substack's own word that it is open. */
     boolean named(JSONObject row) {
-        if (proven() || row.optBoolean("everyone") && row.optBoolean("whole")) return true;
+        if (proven() || Access.marked(row)) return true;
         Tape tape = app.playback.tape;
         boolean playing = tape.playing(Downloads.id(row));
         return playing ? tape.open() : app.shelf == null || !app.shelf.downloads.has(row);
@@ -1102,6 +1102,10 @@ final class Reader {
         if (!data.has("copied")) {
             learnMe(data);
             keep(data);
+            if (app.shelf != null) {
+                app.shelf.seen(data.optJSONObject("about"), "https://substack.com" + data.optString("path"));
+                for (int i = 0; i < rows.length(); i++) app.shelf.seen(rows.optJSONObject(i), "");
+            }
             health.put(part(data.optString("path")), "Working");
             artwork.from(null);
             gone = asked = "";

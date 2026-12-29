@@ -142,7 +142,7 @@ final class Erasure {
                 SharedPreferences store = app.getSharedPreferences(name + owner, Context.MODE_PRIVATE);
                 clean &= store.edit().clear().commit() && store.getAll().isEmpty() && app.deleteSharedPreferences(name + owner);
             }
-            clean &= prefs.edit().remove("welcome-" + owner).remove("ask-" + owner).commit();
+            clean &= prefs.edit().remove("welcome-" + owner).remove("ask-" + owner).remove("open-titles-" + owner).commit();
         } catch (RuntimeException refused) { clean = false; }
         return clean && clear(prefs, owner);
     }

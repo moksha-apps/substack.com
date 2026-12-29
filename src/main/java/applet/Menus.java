@@ -407,7 +407,7 @@ final class Menus {
             });
         } else if (app.shelf != null && app.shelf.mine() && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
         download(sheet, row);
-        if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
+        if (Copies.allowed(reader.page))
             sheet.item("download", "Save as a file", "A text file you choose where to put", null, false, this::offlineFile);
         if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub, row));
         show(sheet.item("globe", "Open original page", () -> app.site(null))
@@ -416,7 +416,7 @@ final class Menus {
 
     private void offlineFile() {
         JSONObject selected = reader.page;
-        if (selected == null || reader.note || !reader.article || selected.optBoolean("truncated")) return;
+        if (selected == null || reader.note || !reader.article || !Copies.allowed(selected)) return;
         String source = selected.optString("source"), text = selected.optString("offlineText");
         if (!Library.allowed(source) || text.isBlank()) return;
         show(reader.readerDialog().setTitle("Keep a text copy?")

@@ -187,6 +187,35 @@ final class Shelf {
         item.pub = item.title.isEmpty() ? "" : pub.substring(0, Math.min(200, pub.length()));
     }
 
+    /** A saved title may date from a looser test or from a restored file, so the links that passed this one are listed apart. */
+    boolean open(Library.Item item) { return !item.title.isEmpty() && titles().contains(print(item)); }
+
+    private static String print(Library.Item item) {
+        return item.link + "|" + Integer.toHexString((item.title + "\n" + item.pub).hashCode());
+    }
+
+    private Set<String> titles() { return reader.prefs.getStringSet("open-titles-" + owner, Set.of()); }
+
+    private void confirm(Library.Item item) {
+        if (item.title.isEmpty() || open(item)) return;
+        // Entries of posts that were removed or renamed since go at the same time.
+        Set<String> now = new java.util.HashSet<>();
+        for (Library.Item one : book.items.values()) if (open(one)) now.add(print(one));
+        now.add(print(item));
+        reader.prefs.edit().putStringSet("open-titles-" + owner, now).apply();
+    }
+
+    /** Takes a saved post's title again when Substack shows it as open to everyone. */
+    void seen(JSONObject post, String link) {
+        if (post == null || !post.optBoolean("openTitle") || !ready() || !mine()) return;
+        Library.Item item = book.items.get(link.isEmpty() ? link(post) : link);
+        if (item == null) return;
+        String before = print(item);
+        name(item, post);
+        confirm(item);
+        if (!before.equals(print(item))) changed();
+    }
+
     /** Whether Substack just confirmed that this list belongs to the person holding the phone. */
     boolean mine() { return owner.equals(app.owner()); }
 
@@ -225,6 +254,7 @@ final class Shelf {
             reader.notice(book.items.size() >= Library.LIMIT ? "Saved holds " + Library.LIMIT + " posts. Remove some first." : "This page can't be saved.");
             return false;
         }
+        confirm(item);
         changed();
         return true;
     }

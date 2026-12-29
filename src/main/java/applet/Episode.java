@@ -32,7 +32,7 @@ final class Episode {
         // Names and recordings are only taken from the episode that was asked for.
         if (!id.equals(String.valueOf(post.opt("id"))) || !"podcast".equals(post.optString("type"))) return new Found(null, "", true);
         Matcher sound = SOUND.matcher(Place.text(post, "podcast_url"));
-        if (!"everyone".equals(post.optString("audience")) || pub != null && pub.optBoolean("invite_only") || !sound.matches()) return new Found(null, "", true);
+        if (!Access.everyone(post, pub) || !sound.matches()) return new Found(null, "", true);
         String cover = Place.text(post, "podcast_episode_image_url"), words = "";
         if (cover.isEmpty()) cover = Place.text(post, "cover_image");
         for (JSONObject from : new JSONObject[]{post.optJSONObject("podcastUpload"), inner(post.optJSONObject("videoUpload"), "extractedAudio")}) {
@@ -40,9 +40,9 @@ final class Episode {
             if (words.isEmpty() && text != null && "transcribed".equals(text.optString("status"))) words = Place.text(text, "cdn_url");
         }
         try {
-            JSONObject row = new JSONObject().put("kind", "episode").put("target", "/home/post/p-" + id)
+            JSONObject row = new JSONObject().put("kind", "episode").put("target", "/home/post/p-" + id).put(Access.MARK, true)
                 .put("headline", Place.text(post, "title")).put("text", Place.text(post, "title")).put("sound", sound.group(1))
-                .put("seconds", (int) post.optDouble("podcast_duration", 0)).put("pub", pub == null ? "" : Place.text(pub, "name"))
+                .put("seconds", (int) post.optDouble("podcast_duration", 0)).put("pub", Place.text(pub, "name"))
                 .put("cover", cover.isEmpty() ? "" : Place.picture(cover, 640));
             try { row.put("stamp", java.time.Instant.parse(Place.text(post, "post_date")).toEpochMilli()); }
             catch (java.time.DateTimeException undated) { /* The date is left out. */ }

@@ -525,7 +525,7 @@ function outdated(fact: Fact, name: string, sent: number) {
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
-const stated = ['open', 'everyone', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
+const stated = ['everyone', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
 
 /** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
@@ -544,7 +544,7 @@ function remember(store: Map<string, Fact>, key: string, next: Record<string, st
   }
   if (!older) fact.at = readAt;
   // A recording is only offered while its post is known to be open to everyone.
-  if (fact.open !== true) delete fact.sound;
+  if (fact.everyone !== true) delete fact.sound;
   store.delete(key);
   store.set(key, fact);
   if (store.size > 600) store.delete(store.keys().next().value!);
@@ -566,20 +566,22 @@ function learnPost(post: Json, publication: Json | undefined) {
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
   const length = count(post.wordcount);
   const audio = count(post.podcast_duration);
-  const mine = publication && publication.id === post.publication_id ? publication : undefined;
-  // A publication can be for invited readers only, whatever its posts say. Such a post is never open.
-  const open = post.audience === 'everyone' && mine?.invite_only !== true;
-  const everyone = open && mine?.invite_only === false;
+  // Two missing numbers are not a match. Another publication's name or word never stands in for this one's.
+  const mine = publication && Number.isInteger(post.publication_id) && post.publication_id > 0 &&
+    publication.id === post.publication_id ? publication : undefined;
+  const other = !mine && !!post.publication_id && !!publication?.id;
+  // A publication can be for invited readers only, whatever its posts say. Unless both say so, a post is not open.
+  const everyone = post.audience === 'everyone' && mine?.invite_only === false;
   remember(facts, 'p-' + post.id, {
-    headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(publication),
+    headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(other ? undefined : publication),
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
     // Only the address of a recording that everyone may hear. A paid one is never passed on.
-    open: post.audience ? open : undefined, everyone: everyone || undefined,
+    everyone: everyone || undefined,
     // Whether this very answer gave the title and the name of a post it calls open to everyone. Neither is put together from two.
     openTitle: everyone && !!words(post.title, 240) || undefined,
     openPub: everyone && !!words(post.title, 240) && !!publicationFact(mine).pub || undefined,
-    sound: open && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
+    sound: everyone && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
     date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),
