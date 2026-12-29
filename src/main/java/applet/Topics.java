@@ -82,28 +82,7 @@ final class Topics {
     void head(LinearLayout box, String route, JSONObject page) {
         Kit kit = reader.kit;
         if (route.equals("/explore")) {
-            LinearLayout field = kit.row();
-            field.setGravity(Gravity.CENTER_VERTICAL);
-            field.setPadding(kit.dp(14), 0, kit.dp(14), 0);
-            field.setMinimumHeight(kit.dp(48));
-            field.addView(kit.glyph("search", kit.p.muted, 18), kit.dp(18), kit.dp(18));
-            TextView hint = kit.text("Posts, people, publications", 16, 400, kit.p.muted);
-            hint.setPadding(kit.dp(10), 0, 0, 0);
-            field.addView(hint);
-            field.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
-            field.setContentDescription("Search Substack");
-            Kit.role(field, android.widget.Button.class);
-            kit.tap(field, reader::search);
-            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
-            place.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
-            box.addView(field, place);
-            View[] chips = new View[9];
-            for (int i = 0; i < 8; i++) {
-                Topic topic = ALL[i];
-                chips[i] = kit.chip(topic.name, false, false, () -> app.navigate("/home/category/" + topic.id));
-            }
-            chips[8] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
-            box.addView(kit.chips(chips));
+            finder(box);
             ranked = kit.column();
             box.addView(ranked);
             bestsellers();
@@ -121,6 +100,33 @@ final class Topics {
             box.addView(kit.chips(kit.chip(topic == null ? "All topics" : "Change topic", false, true,
                 () -> all("Topic", next -> app.navigate(next == null ? EVERY : "/leaderboard/" + next.slug + end)))));
         } else if (feed(route) && page != null && page.optJSONArray("people") != null) people(box, page.optJSONArray("people"));
+    }
+
+    /** The search field and the topics. They need nothing from the page, so they stand while it loads. */
+    void finder(LinearLayout box) {
+        Kit kit = reader.kit;
+        LinearLayout field = kit.row();
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setPadding(kit.dp(14), 0, kit.dp(14), 0);
+        field.setMinimumHeight(kit.dp(48));
+        field.addView(kit.glyph("search", kit.p.muted, 18), kit.dp(18), kit.dp(18));
+        TextView hint = kit.text("Posts, people, publications", 16, 400, kit.p.muted);
+        hint.setPadding(kit.dp(10), 0, 0, 0);
+        field.addView(hint);
+        field.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
+        field.setContentDescription("Search Substack");
+        Kit.role(field, android.widget.Button.class);
+        kit.tap(field, reader::search);
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(-1, -2);
+        place.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
+        box.addView(field, place);
+        View[] chips = new View[9];
+        for (int i = 0; i < 8; i++) {
+            Topic topic = ALL[i];
+            chips[i] = kit.chip(topic.name, false, false, () -> app.navigate("/home/category/" + topic.id));
+        }
+        chips[8] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
+        box.addView(kit.chips(chips));
     }
 
     /** Three from one topic, since only a topic's list can be read without the account. */

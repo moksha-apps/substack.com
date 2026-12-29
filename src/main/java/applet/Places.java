@@ -13,18 +13,21 @@ final class Places {
     /** Opens the publication a row names. A row of the reader's own list says what they get from it. */
     void open(Publication pub, String name, JSONObject row) {
         boolean theirs = reader.subscriptions();
-        open(pub, name, row.optString("logo", row.optString("src")), theirs ? true : null, theirs ? row.optString("plan") : "");
+        open(pub, name, row.optString("logo", row.optString("src")), theirs ? true : null, theirs ? row.optString("plan") : "", 0);
     }
 
-    void open(Publication pub, String name, String logo) { open(pub, name, logo, null, ""); }
+    void open(Publication pub, String name, String logo) { open(pub, name, logo, null, "", 0); }
 
-    private void open(Publication pub, String name, String logo, Boolean subscribed, String plan) {
+    void archive(Publication pub, String name, String logo) { open(pub, name, logo, null, "", Place.ARCHIVE); }
+
+    private void open(Publication pub, String name, String logo, Boolean subscribed, String plan, int tab) {
         JSONObject about = reader.page == null ? null : reader.page.optJSONObject("about");
         if (about != null && subscribed == null && about.has("subscribed")) {
             Publication here = Publication.from(about.optString("home") + (about.optString("home").endsWith("/") ? "" : "/"));
             if (here != null && here.host.equals(pub.host)) subscribed = about.optBoolean("subscribed");
         }
-        Place place = new Place(reader, pub, name, logo, subscribed, plan);
+        if (subscribed == null) subscribed = yours(pub);
+        Place place = new Place(reader, pub, name, logo, subscribed, plan, tab);
         if (open.size() == 8) open.removeFirst();
         open.addLast(place);
         place.show();
@@ -46,6 +49,16 @@ final class Places {
     private org.json.JSONArray subscriptions = new org.json.JSONArray();
 
     void subscribed(org.json.JSONArray rows) { subscriptions = rows; }
+
+    /** True when the reader's own list holds it. Null when that isn't known, since the list may not have been read. */
+    Boolean yours(Publication pub) {
+        for (int i = 0; reader.proven() && pub != null && i < subscriptions.length(); i++) {
+            JSONObject row = subscriptions.optJSONObject(i);
+            Publication one = row == null ? null : Publication.from(row.optString("target"));
+            if (one != null && one.host.equals(pub.host)) return true;
+        }
+        return null;
+    }
 
     /** Up to three of them whose name holds these words. */
     java.util.List<JSONObject> matching(String words) {

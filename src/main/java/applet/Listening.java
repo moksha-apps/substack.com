@@ -88,9 +88,16 @@ final class Listening {
             String cover = named ? row.optString("cover", row.optString("src")) : "";
             View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(44));
             if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(44), kit.dp(44)));
-            box.addView(kit.line(art, title(row), detail, kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)),
+            box.addView(kit.line(art, title(row), detail, ends(row),
                 kit.p.ink, () -> { Panel.closeAll(); reader.play(row); }));
         }
+    }
+
+    private View ends(JSONObject row) {
+        LinearLayout ends = kit.row();
+        ends.addView(kit.icon("play", "Play " + title(row), kit.p.accent, () -> { Panel.closeAll(); reader.play(row); }));
+        ends.addView(kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)));
+        return ends;
     }
 
     /** The person decides whether what was heard without a confirmed account was theirs. */

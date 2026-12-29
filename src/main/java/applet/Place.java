@@ -30,7 +30,7 @@ import org.json.JSONObject;
 /** A publication: its posts, notes, archive, recordings and story, from what it shows to everyone. */
 final class Place {
     private static final String[] TABS = {"Posts", "Notes", "Archive", "Listen", "About"};
-    private static final int POSTS = 0, NOTES = 1, ARCHIVE = 2, LISTEN = 3, ABOUT = 4, FOUND = 5;
+    static final int POSTS = 0, NOTES = 1, ARCHIVE = 2, LISTEN = 3, ABOUT = 4, FOUND = 5;
     private static final String[] ORDERS = {"Newest", "Top", "Most discussed"}, SORTS = {"new", "top", "community"};
     private static final int PAGE = 20;
 
@@ -63,11 +63,12 @@ final class Place {
     /** The page this one was left for. Back from there comes back here. */
     private String away;
 
-    Place(Reader reader, Publication pub, String name, String logo, Boolean subscribed, String plan) {
+    Place(Reader reader, Publication pub, String name, String logo, Boolean subscribed, String plan, int tab) {
         this.reader = reader;
         this.pub = pub;
         this.subscribed = subscribed;
         this.plan = plan;
+        this.tab = tab;
         kit = reader.kit;
         this.name = name == null || name.isBlank() ? pub.host : name;
         this.logo = logo == null ? "" : logo;

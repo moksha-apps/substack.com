@@ -117,19 +117,23 @@ final class Story {
     }
 
     private View poll(JSONObject row) {
+        return poll(row.optJSONArray("options"), row.optBoolean("closed"), () -> app.verifiedVisit(null, "Tap your choice on the note to vote"));
+    }
+
+    /** The choices. A tap goes on to the note, since only Substack's own page takes a vote. */
+    View poll(JSONArray options, boolean closed, Runnable vote) {
         Kit kit = reader.kit;
         LinearLayout poll = kit.column();
-        JSONArray options = row.optJSONArray("options");
         for (int i = 0; options != null && i < options.length(); i++) {
             TextView choice = kit.text(options.optString(i), 15, 500, kit.p.ink);
             choice.setPadding(kit.dp(14), kit.dp(12), kit.dp(14), kit.dp(12));
             choice.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
-            if (!row.optBoolean("closed")) kit.tap(choice, () -> app.verifiedVisit(null, "Tap your choice on the note to vote"));
+            if (!closed) kit.tap(choice, vote);
             LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
             at.bottomMargin = kit.dp(8);
             poll.addView(choice, at);
         }
-        poll.addView(kit.note(row.optBoolean("closed") ? "This poll is closed." : "Voting happens on Substack's own page."));
+        poll.addView(kit.note(closed ? "This poll is closed." : "Voting happens on Substack's own page."));
         return poll;
     }
 
@@ -198,7 +202,7 @@ final class Story {
         kit.tap(line, () -> reader.cards.openPerson(row, photo));
         if (article) {
             Publication pub = Publication.from(reader.page.optString("source"));
-            if (pub != null) line.addView(kit.button("Publication", null, Kit.Look.OUTLINED, true, () -> reader.publication(pub)));
+            if (pub != null) line.addView(kit.button(reader.places.yours(pub) != null ? "Subscribed" : "Publication", null, Kit.Look.OUTLINED, true, () -> reader.publication(pub)));
         }
         return line;
     }
@@ -460,9 +464,12 @@ final class Story {
         row.setPadding(0, kit.dp(16), 0, 0);
         TextView talk = kit.button("Comments", "comment", Kit.Look.OUTLINED, false, reader::comments);
         TextView share = kit.button("Share", "share", Kit.Look.OUTLINED, false, () -> reader.shareRow(self));
-        row.addView(talk, new LinearLayout.LayoutParams(0, -2, 1));
-        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(0, -2, 1);
-        at.setMarginStart(kit.dp(10));
+        // Large text gives each button its own line, so no word breaks.
+        boolean stacked = kit.large();
+        row.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        row.addView(talk, new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1);
+        if (stacked) at.topMargin = kit.dp(10); else at.setMarginStart(kit.dp(10));
         row.addView(share, at);
         box.addView(row);
         Publication pub = Publication.from(reader.page.optString("source"));
@@ -470,7 +477,7 @@ final class Story {
             JSONObject about = about();
             String name = about.optString("pub", pub.host);
             View more = kit.line(reader.cards.face(about.optString("logo"), name, 44, false), name, "More from this publication",
-                kit.chevron(), kit.p.ink, () -> reader.publication(pub));
+                stacked ? kit.chevron() : kit.button("Archive", null, Kit.Look.QUIET, true, () -> reader.places.archive(pub, name, about.optString("logo"))), kit.p.ink, () -> reader.publication(pub));
             LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
             under.topMargin = kit.dp(18);
             box.addView(more, under);
@@ -508,7 +515,10 @@ final class Story {
             if (shown.contains(target) || !address.isEmpty() && shown.contains(address)) continue;
             shown.add(target);
             shown.add(address);
-            box.addView(kit.line((View) null, post.optString("title"), Place.when(Place.day(post.optString("post_date"))),
+            String cover = post.isNull("cover_image") ? "" : post.optString("cover_image"), deck = post.isNull("subtitle") ? "" : post.optString("subtitle");
+            View art = cover.isEmpty() ? null : reader.cards.picture(Place.picture(cover, 160), "", 3, kit.dp(56));
+            if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
+            box.addView(kit.line(art, post.optString("title"), Cards.join(Place.when(Place.day(post.optString("post_date"))), deck),
                 kit.chevron(), kit.p.ink, () -> app.navigate(target)));
         }
     }

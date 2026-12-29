@@ -908,8 +908,11 @@ final class Reader {
         TextView episodes = app.shelf == null || app.shelf.downloads.list().isEmpty() ? null
             : kit.button("Open Downloads", "download", Kit.Look.OUTLINED, false, this::downloads);
         View[] actions = verified && !words[2].isEmpty() ? blankActions(words[2]) :
-            account ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")), saved, site} :
-            offline ? new View[]{again, saved, episodes} : new View[]{again, site, app.owner() == null ? saved : null};
+            account ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")),
+                status.equals(UNFINISHED) ? kit.button("Look around first", Kit.Look.OUTLINED, () -> app.startVisit("/explore")) : null, saved, site} :
+            offline ? new View[]{again, saved, episodes} : new View[]{again,
+                Topics.branch(destination) ? kit.button("Search", "search", Kit.Look.OUTLINED, false, this::search) : null,
+                podcasts() ? episodes : null, podcasts() || destination.equals("/chat") ? null : saved, site};
         LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
         LinearLayout whole = kit.column();
         if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::reload));
@@ -922,6 +925,9 @@ final class Reader {
     private View[] blankActions(String kind) {
         return switch (kind) {
             case "explore" -> new View[]{kit.button("Explore", "search", Kit.Look.FILLED, false, () -> app.navigate("/explore"))};
+            case "podcasts" -> new View[]{kit.button("Find podcasts", "search", Kit.Look.FILLED, false, () -> app.navigate("/explore"))};
+            case "saved" -> new View[]{kit.button("Open Saved", "bookmark", Kit.Look.FILLED, false, app::openSaved),
+                kit.button("Check on Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site(null))};
             case "write" -> new View[]{kit.button("Write a note", "edit", Kit.Look.FILLED, false, () -> app.writeNote())};
             case "message" -> new View[]{kit.button("New message", "compose", Kit.Look.FILLED, false, menus::newMessage)};
             case "people" -> new View[]{kit.button("Find people", "user", Kit.Look.FILLED, false, () -> app.navigate(Topics.PEOPLE))};
@@ -930,12 +936,16 @@ final class Reader {
         };
     }
 
+    private boolean podcasts() { return destination.startsWith("/inbox/podcasts") || MainActivity.isPodcastList(destination); }
+
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
         if (offline && !held(status)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
-            if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
-            if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
+            if (destination.equals("/inbox/podcasts/saved")) return new String[]{"Nothing saved yet", "Save an episode on Substack to come back to it here.", "podcasts"};
+            if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
+            if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
+            if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", app.hasKept() ? "saved" : "site"};
             if (destination.equals(Topics.FOLLOWING)) return new String[]{"Nothing from people you follow yet", "Follow a few writers and their notes show here.", "people"};
             if (destination.equals("/inbox/paid")) return new String[]{"No paid posts yet", "Posts from publications you pay for show here.", "explore"};
             if (destination.equals("/inbox/history")) return new String[]{"Nothing read yet", "Posts you open show here.", "explore"};
@@ -957,7 +967,8 @@ final class Reader {
         if (destination.equals("/chat") && !confirmed) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
-        if (MainActivity.isPodcastList(destination)) return new String[]{"Podcasts didn't load", "Episodes you downloaded still play.", ""};
+        if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
+        if (podcasts()) return new String[]{"Podcasts didn't load", "Episodes you downloaded still play.", ""};
         if (status.startsWith("Waiting") || status.startsWith("Still") || status.startsWith("Couldn"))
             return new String[]{"Substack didn't answer", "Try again, or open the original page.", ""};
         return new String[]{status, "", ""};
@@ -967,6 +978,7 @@ final class Reader {
     private View waiting() {
         LinearLayout box = kit.column();
         box.setBackgroundColor(paper);
+        if (destination.equals("/explore")) topics.finder(box);
         box.addView(kit.skeleton(article ? 5 : 7, !article || note, destination.startsWith("/inbox")), -1, -2);
         return kit.scroll(box);
     }

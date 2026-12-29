@@ -164,7 +164,13 @@ final class Cards {
         }
         media(words, row, 12);
         attachment(words, row);
-        if (row.optBoolean("poll")) {
+        JSONArray choices = row.optJSONArray("choices");
+        if (choices != null && choices.length() > 0) {
+            View poll = reader.story.poll(choices, row.optBoolean("ended"), () -> open(row, null));
+            poll.setPadding(0, kit.dp(4), kit.dp(12), kit.dp(4));
+            words.addView(poll);
+        }
+        else if (row.optBoolean("poll")) {
             TextView poll = kit.button("See the poll", "poll", Kit.Look.OUTLINED, true, () -> open(row, null));
             LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-2, -2);
             at.bottomMargin = kit.dp(8);
@@ -405,9 +411,10 @@ final class Cards {
         Kit kit = reader.kit;
         String kind = row.optString("category"), title = row.optString("title");
         boolean person = "profile".equals(kind);
-        Publication pub = row.optInt("rank") > 0 ? Publication.from(row.optString("target")) : null;
+        Publication pub = !person && !reader.subscriptions() ? Publication.from(row.optString("target")) : null;
         View end = row.has("person") ? followButton(row)
-            : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
+            : pub != null && app.getResources().getConfiguration().fontScale <= 1.3f ? reader.places.yours(pub) != null
+                ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, () -> openPlace(row)) : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe"))
             : kind.equals("topic") || kind.equals("collection") ? kit.chevron()
             : kit.icon("dots", "Options for " + title, kit.p.muted, () -> reader.placeMenu(row));
         View line = kit.line(face(row.optString("avatar", row.optString("src", row.optString("logo"))), title, 46, person),

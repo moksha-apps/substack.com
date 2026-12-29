@@ -1144,7 +1144,7 @@ function extract(doc: Document, profile: string, visible: number) {
       const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
         /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
         ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
-      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key), target, text: lines.join('\n').slice(0,600)});
+      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, ...(poll ? {choices: poll.options, ended: poll.closed} : {}), source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key), target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
