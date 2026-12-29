@@ -793,8 +793,17 @@ type Part = {list: string; first: string; next: string; page: number; seen: Set<
   people: Map<string, string>; feed?: {read: boolean; end: boolean}};
 let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined;
 
-/** What an address asks for, as far as it says which page this is. */
-const place = ({pathname, search}: Location) => pathname + search;
+// These only say where a visit came from. The page is the same without them.
+const visitNames = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']);
+/**
+ * What an address asks for. Only two things may differ without making it another page: the forms Substack has for one
+ * post by its number, and the names above. Anything else counts as another page, also when it may be harmless.
+ */
+function place({pathname, search}: Location) {
+  const post = pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
+  const asked = search.replace(/^\?/, '').split('&').filter(part => part && !visitNames.has(part.split('=')[0]));
+  return (post ? '/post/' + post : pathname) + (asked.length ? '?' + asked.join('&') : '');
+}
 
 /**
  * The address this document came with, and how often it has shown another one since. It is kept as long as the document,
@@ -1627,7 +1636,7 @@ startAgent(definePageModule({
           else if (timer === undefined) timer = window.setTimeout(publish, 180);
         }
         here.heard.add(follow);
-        const article = /^\/(home|inbox)\/post\//.test(here.first);
+        const article = here.first.startsWith('/post/');
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
           // A running player updates its clock even when the article stays still.
