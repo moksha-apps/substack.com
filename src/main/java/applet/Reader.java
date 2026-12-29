@@ -568,27 +568,33 @@ final class Reader {
     // Filters
 
     private void filterRows() {
-        JSONArray source = rows();
+        Listed now = filtered(rows());
+        visibleRows = now.rows;
+        begun = now.begun;
+    }
+
+    /** What the filters, the order and the search of this list leave of some rows. */
+    private Listed filtered(JSONArray source) {
         if (source != null && note && (newest || category.equals("Oldest"))) {
             List<JSONObject> replies = new ArrayList<>();
-            visibleRows = new JSONArray();
+            JSONArray sorted = new JSONArray();
             for (int i = 0; i < source.length(); i++) {
                 JSONObject block = source.optJSONObject(i);
                 if ("reply".equals(block.optString("kind"))) replies.add(block);
-                else visibleRows.put(block);
+                else sorted.put(block);
             }
             Talk.sortThreads(replies, !newest);
-            for (JSONObject reply : replies) visibleRows.put(reply);
-            return;
+            for (JSONObject reply : replies) sorted.put(reply);
+            return new Listed(sorted, 0);
         }
         boolean inInbox = inbox(), home = Topics.feed(destination);
         String query = localQuery.toLowerCase(Locale.ROOT);
-        if (source != null && subscriptions()) { if (proven()) places.subscribed(source); visibleRows = subscribed(source, query); return; }
+        if (source != null && subscriptions()) { if (proven()) places.subscribed(source); return new Listed(subscribed(source, query), 0); }
         if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest && !destination.startsWith("/inbox/podcasts")) {
-            visibleRows = source;
-            return;
+            return new Listed(source, 0);
         }
         ArrayList<JSONObject> matches = new ArrayList<>();
+        int going = 0;
         for (int i = 0; i < source.length(); i++) {
             JSONObject row = source.optJSONObject(i);
             if (inInbox || home) {
@@ -627,10 +633,11 @@ final class Reader {
             if (query.isEmpty()) matches.removeIf(Reader::directory);
             ArrayList<JSONObject> begun = new ArrayList<>(), others = new ArrayList<>();
             for (JSONObject row : matches) (started(row) ? begun : others).add(row);
+            going = begun.size();
             begun.addAll(others);
             matches = begun;
         }
-        visibleRows = new JSONArray(matches);
+        return new Listed(new JSONArray(matches), going);
     }
 
     private static boolean directory(JSONObject row) { return "directory".equals(row.optString("kind")); }
@@ -669,15 +676,18 @@ final class Reader {
     private boolean fresh(JSONObject row) { return row.optBoolean("unread", inbox()) && (!inbox() || unreadHere(row)); }
 
     /** Shows the loaded items again after a filter changed, from the top. */
-    void refreshFilter() {
+    void refreshFilter() { refreshFilter(true); }
+
+    private void refreshFilter(boolean latest) {
         if (page == null || adapter == null) return;
         if (!MainActivity.sensitive(destination)) {
             previous.remove(destination);
             previous.put(destination, new Filters(localQuery, category, newest));
             trim(previous, 25);
         }
-        takePending();
+        if (latest) takePending();
         filterRows();
+        if (pendingHome != null) offerNew(visibleRows, filtered(pendingHome.optJSONArray("rows")).rows);
         adapter.notifyDataSetChanged();
         fillEpisodes();
         fillPicks();
@@ -687,10 +697,10 @@ final class Reader {
         bars.strip();
     }
 
-    /** The same, but the reader stays where they were. */
+    /** The same after the person marked or put away a row, but they stay where they were. A list that waits goes on waiting. */
     private void refilter() {
         rememberAnchor();
-        refreshFilter();
+        refreshFilter(false);
         resolveAnchor(destination);
         restoreListPosition();
     }
@@ -989,6 +999,7 @@ final class Reader {
         BaseAdapter adapter;
         JSONObject page, pending;
         JSONArray rows;
+        int begun;
         TextView more, pill;
         FrameLayout blank;
         LinearLayout episodes;
@@ -1037,6 +1048,7 @@ final class Reader {
         one.page = page;
         one.pending = pendingHome;
         one.rows = visibleRows;
+        one.begun = begun;
         one.more = more;
         one.pill = pill;
         one.blank = blank;
@@ -1078,6 +1090,7 @@ final class Reader {
         list = one.list;
         adapter = one.adapter;
         visibleRows = one.rows;
+        begun = one.begun;
         more = one.more;
         pill = one.pill;
         blank = one.blank;
@@ -1109,7 +1122,13 @@ final class Reader {
         boolean restore = !scrolling && list.getChildCount() > 0;
         if (restore) rememberAnchor();
         JSONArray before = visibleRows;
-        filterRows();
+        int going = begun;
+        Listed now = filtered(rows());
+        // Rows the person put away are gone at once. Any other change on screen waits like one that Substack sends.
+        if (before != null && !fits(now) && !fewer(before, now.rows)) {
+            if (pendingHome == null) pendingHome = page;
+            offerNew(before, filtered(pendingHome.optJSONArray("rows")).rows);
+        } else { visibleRows = now.rows; begun = now.begun; }
         if (!alike(before, visibleRows)) {
             adapter.notifyDataSetChanged();
             fillEpisodes();
@@ -1117,9 +1136,17 @@ final class Reader {
             if (restore) { resolveAnchor(page.optString("path")); restoreListPosition(); }
         } else {
             visibleRows = before;
+            begun = going;
             if (stale()) adapter.notifyDataSetChanged();
         }
         if (destination.equals("/explore")) topics.again();
+    }
+
+    /** Whether a list is an earlier one without some of its rows. */
+    private static boolean fewer(JSONArray before, JSONArray now) {
+        int next = 0;
+        for (int i = 0; i < before.length() && next < now.length(); i++) if (before.opt(i) == now.opt(next)) next++;
+        return next == now.length();
     }
 
     private static boolean alike(JSONArray one, JSONArray other) {
@@ -1140,7 +1167,7 @@ final class Reader {
 
     /** Drops the page. What is on stage stays there until the next page takes its place. */
     void clear() {
-        coming = null;
+        coming = lacking = null;
         capturePosition();
         talk.clear();
         stopVoice();
@@ -1531,9 +1558,19 @@ final class Reader {
 
     private void tapMore() {
         if (page == null) return;
-        // An earlier copy that shares nothing with Substack's list now has no more of it to show.
-        JSONArray next = pendingHome == null ? null : pendingHome.optJSONArray("rows");
-        if (next != null && apart(destination, next, arrived(destination, next, rows()))) { showNew(false); return; }
+        // More of the list is more of Substack's latest one, so that one goes in first. The row on top stays there.
+        if (pendingHome != null) {
+            if (java.util.Collections.disjoint(keys(visibleRows), keys(pendingHome.optJSONArray("rows")))) { showNew(false); return; }
+            rememberAnchor();
+            takePending();
+            filterRows();
+            adapter.notifyDataSetChanged();
+            fillEpisodes();
+            fillPicks();
+            settleMore();
+            resolveAnchor(destination);
+            restoreListPosition();
+        }
         if (page.optBoolean("more")) app.showMore(); else app.site(null);
     }
 
@@ -1664,24 +1701,32 @@ final class Reader {
 
     /** New content for the page already on screen. */
     private void update(String path, JSONObject data, JSONArray rows) {
-        // New rows wait behind a button with their number, so none pushes down what a person can see. A list that shows no
-        // row takes the new content as it is.
-        List<Integer> fresh = waits(path) && visibleRows != null && visibleRows.length() > 0 ? arrived(path, rows, rows()) : List.of();
-        if (fresh.isEmpty()) {
-            pendingHome = null;
-            hidePill();
-        } else {
-            pendingHome = data;
-            offerNew(path, fresh.size());
-            if (apart(path, rows, fresh)) { // Nothing on screen is in it, so the rows stay as they are.
+        // Rows on screen, and those above them, change only when the person asks. An answer that would move one waits whole
+        // behind a button. A list that shows no row takes the new content as it is.
+        Listed next = article || visibleRows == null || visibleRows.length() == 0 ? null : filtered(rows);
+        if (next != null && lacksEpisodes(path, rows, next)) {
+            if (picks != null) picks.fill(rows);
+            settleMore();
+            lacking = data;
+            JSONObject came = data;
+            list.postDelayed(() -> { if (lacking == came && page != null && path.equals(page.optString("path"))) unread(); }, 4000);
+            return;
+        }
+        lacking = null;
+        boolean held = next != null && !fits(next);
+        pendingHome = held ? data : null;
+        if (!held) hidePill();
+        else {
+            JSONObject joined = joined(data, rows);
+            offerNew(joined == null ? visibleRows : filtered(joined.optJSONArray("rows")).rows, next.rows);
+            if (joined == null) { // Not even the known rows can take their new content without moving.
                 if (picks != null) picks.fill(rows);
+                app.restoreExpansion();
+                settleMore();
                 return;
             }
-            // The rest needs no waiting: what changed in the known rows, and what follows them.
-            JSONArray known = new JSONArray();
-            for (int i = 0; i < rows.length(); i++) if (!fresh.contains(i)) known.put(rows.opt(i));
-            data = with(data, known);
-            rows = known;
+            data = joined;
+            rows = joined.optJSONArray("rows");
         }
         if (story.matchRow >= 0) story.relocate(page.optJSONArray("rows"), rows);
         boolean restore = !scrolling && list.getChildCount() > 0;
@@ -1701,36 +1746,78 @@ final class Reader {
         if (article) begin(path);
     }
 
-    /** Lists that Substack fills from the top while they are open. The inbox keeps its own order. */
-    private static boolean waits(String path) {
-        return Topics.feed(path) || path.equals("/explore") || path.startsWith("/inbox/podcasts");
+    /** The rows that a page draws, and how many of them stand under "Carry on". */
+    private record Listed(JSONArray rows, int begun) { }
+
+    /** How many of the drawn rows stand under "Carry on". An episode that is begun meanwhile joins them with the next list. */
+    int begun;
+
+    /** The shows of an answer that came without its episodes, although some are drawn. */
+    private JSONObject lacking;
+
+    private static boolean lacksEpisodes(String path, JSONArray rows, Listed next) {
+        if (!path.equals("/inbox/podcasts") || next.rows.length() > 0) return false;
+        for (int i = 0; i < rows.length(); i++) if (!directory(rows.optJSONObject(i))) return false;
+        return true;
     }
 
-    /** Which rows weren't on the page before. Rows after the last known one only make the list longer. */
-    private static List<Integer> arrived(String path, JSONArray rows, JSONArray before) {
-        java.util.Set<String> known = new java.util.HashSet<>();
-        for (int i = 0; i < before.length(); i++) known.add(before.optJSONObject(i).optString("target"));
-        List<Integer> found = new ArrayList<>(), waiting = new ArrayList<>();
+    /** One name for each row. In the inbox a post keeps its name when its link changes. */
+    private String key(JSONObject row) {
+        Sequence order = page == null ? null : orders.get(page.optString("path"));
+        String target = row.optString("target");
+        if (order != null) return order.key(row);
+        // Several events can lead to one note.
+        return !target.isEmpty() && !destination.equals("/activity") ? target
+            : target + "\n" + row.optString("kind") + "\n" + row.optString("title") + row.optString("text");
+    }
+
+    /** The names of all rows. One that comes twice has its number behind it. */
+    private List<String> keys(JSONArray rows) {
+        List<String> names = new ArrayList<>();
+        java.util.Set<String> taken = new java.util.HashSet<>();
+        for (int i = 0; i < rows.length(); i++) {
+            String name = key(rows.optJSONObject(i)), own = name;
+            for (int again = 2; !taken.add(own); again++) own = name + "#" + again;
+            names.add(own);
+        }
+        return names;
+    }
+
+    /** The last row that can be seen. Before the list was laid out, any of its rows may be the one. */
+    private int lastSeen() {
+        int most = visibleRows.length() - 1;
+        return list.getChildCount() == 0 ? most : Math.min(most, list.getLastVisiblePosition() - list.getHeaderViewsCount());
+    }
+
+    /** Whether other rows can take the place of the drawn ones with nothing on screen, or above it, moving. */
+    private boolean fits(Listed next) {
+        int last = lastSeen();
+        if (next.begun != begun && last >= Math.min(next.begun, begun)) return false; // A heading would come, go or move.
+        return last < 0 || last < next.rows.length() && keys(next.rows).subList(0, last + 1).equals(keys(visibleRows).subList(0, last + 1));
+    }
+
+    /**
+     * The drawn list with what may join it now: the new content of known rows, and the rows that follow the last known one.
+     * Null when the order or the filter of this list would let even that move something.
+     */
+    private JSONObject joined(JSONObject data, JSONArray rows) {
+        LinkedHashMap<String, JSONObject> known = new LinkedHashMap<>();
+        List<String> before = keys(rows()), now = keys(rows);
+        for (int i = 0; i < before.size(); i++) known.put(before.get(i), rows().optJSONObject(i));
+        List<JSONObject> after = new ArrayList<>();
         boolean met = false;
         for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (beside(path, row)) continue;
-            if (!known.contains(row.optString("target"))) { waiting.add(i); continue; }
-            met = true;
-            found.addAll(waiting);
-            waiting.clear();
+            if (known.replace(now.get(i), row) != null) { met = true; after.clear(); } else after.add(row);
         }
-        return met ? found : waiting;
-    }
-
-    /** A show that joins the end of its own row, and moves nothing. */
-    private static boolean beside(String path, JSONObject row) { return path.equals("/inbox/podcasts") && directory(row); }
-
-    /** Whether an answer has nothing but new rows. */
-    private static boolean apart(String path, JSONArray rows, List<Integer> fresh) {
-        int all = 0;
-        for (int i = 0; i < rows.length(); i++) if (!beside(path, rows.optJSONObject(i))) all++;
-        return fresh.size() == all;
+        for (boolean longer : new boolean[]{true, false}) {
+            if (longer && (!met || after.isEmpty())) continue;
+            ArrayList<JSONObject> all = new ArrayList<>(known.values());
+            if (longer) all.addAll(after);
+            JSONArray whole = new JSONArray(all);
+            if (fits(filtered(whole))) return with(data, whole);
+        }
+        return null;
     }
 
     /** The same page with other rows. The first one may still be compared with a later answer, so it stays as it is. */
@@ -1754,11 +1841,40 @@ final class Reader {
             : day.format(java.time.format.DateTimeFormatter.ofPattern(ago < 7 ? "EEEE" : ago < 300 ? "d MMMM" : "d MMMM yyyy")));
     }
 
-    private void offerNew(String path, int count) {
+    /** The button counts only what this list would really draw. Without a new row it just offers Substack's latest list. */
+    private void offerNew(JSONArray drawn, JSONArray next) {
         if (pill == null) return;
-        String one = path.startsWith("/inbox/podcasts") ? "episode" : "note";
-        pill.setText(count == 1 ? "1 new " + one : count + " new " + one + "s");
+        java.util.Set<String> known = new java.util.HashSet<>(keys(drawn));
+        List<String> names = keys(next);
+        int count = 0;
+        String noun = "";
+        for (int i = 0; i < next.length(); i++) {
+            JSONObject row = next.optJSONObject(i);
+            if (known.contains(names.get(i))) continue;
+            count++;
+            String one = noun(row);
+            noun = noun.isEmpty() || noun.equals(one) ? one : "item";
+        }
+        if (count > 0) { offer(count + " new " + noun + (count == 1 ? "" : "s")); return; }
+        // A page that is still loading leaves rows out for a moment.
+        JSONObject waiting = pendingHome;
+        if (pill.getVisibility() == View.VISIBLE) offer("Update the list");
+        else pill.postDelayed(() -> { if (waiting != null && pendingHome == waiting) offer("Update the list"); }, 1500);
+    }
+
+    private void offer(String words) {
+        if (!words.contentEquals(pill.getText())) pill.setText(words);
         if (pill.getVisibility() != View.VISIBLE) { pill.setVisibility(View.VISIBLE); Motion.fadeIn(pill); }
+    }
+
+    private static String noun(JSONObject row) {
+        return switch (row.optString("kind")) {
+            case "note" -> "note";
+            case "episode" -> "episode";
+            case "post", "publication" -> "post";
+            case "directory" -> switch (row.optString("category")) { case "show" -> "show"; case "topic" -> "topic"; default -> "item"; };
+            default -> "item";
+        };
     }
 
     private void hidePill() { if (pill != null) pill.setVisibility(View.GONE); }
@@ -1841,7 +1957,7 @@ final class Reader {
         sheet.setBackgroundColor(paper);
         sheet.addView(view, -1, -1);
         if (Topics.feed(path)) write(sheet);
-        if (waits(path)) pill(sheet, Topics.feed(path));
+        if (!words) pill(sheet, Topics.feed(path));
         stage.show(sheet);
         view.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView of, int state) {

@@ -78,9 +78,7 @@ final class Cards {
             return plan + (reader.page != null && reader.page.optBoolean("more") ? "" : ", " + count);
         }
         if (reader.destination.equals("/inbox/podcasts") && "episode".equals(row.optString("kind"))) {
-            boolean going = reader.started(row);
-            if (before != null && reader.started(before) == going) return "";
-            return going ? "Carry on" : "New episodes";
+            return index == reader.begun ? "New episodes" : index == 0 ? "Carry on" : "";
         }
         if (reader.destination.equals("/activity") && reader.visibleRows.length() > 0 && reader.visibleRows.optJSONObject(0).optBoolean("unread")) {
             boolean unread = row.optBoolean("unread");

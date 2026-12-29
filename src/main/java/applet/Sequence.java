@@ -31,6 +31,12 @@ final class Sequence {
         return !shown.equals(given);
     }
 
+    /** The name of a row that was in one of the answers. */
+    String key(JSONObject row) {
+        String link = Shelf.link(row);
+        return names.getOrDefault(link, link);
+    }
+
     /** Puts the rows of a new answer into the order that was shown. */
     void hold(JSONArray rows) {
         List<String> keys = keys(rows);
