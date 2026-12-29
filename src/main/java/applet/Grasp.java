@@ -5,6 +5,10 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
+import java.lang.ref.WeakReference;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * The whole page: header, tabs, content, actions, footer and the small players. Every finger on them goes through here,
@@ -12,8 +16,12 @@ import android.widget.LinearLayout;
  * Pause stays, because silence needs no account.
  */
 final class Grasp extends LinearLayout {
-    /** The buttons that can only silence. */
-    private static final java.util.Set<View> quiet = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
+    /**
+     * The buttons that can silence, and whether a press on them does only that. Each answer is asked for when it is
+     * needed. The button itself keeps it, so this list holds on to no page.
+     */
+    private static final Map<View, WeakReference<BooleanSupplier>> quiet = new WeakHashMap<>();
+    private static final BooleanSupplier ALWAYS = () -> true;
 
     /** Whether a finger is down here, and whether the rest of its touch counts for nothing any more. */
     private boolean held, deaf;
@@ -23,13 +31,20 @@ final class Grasp extends LinearLayout {
         setOrientation(VERTICAL);
     }
 
-    /** Says whether a press on this button only silences. */
-    static <V extends View> V silences(V button, boolean on) {
-        if (on) quiet.add(button); else quiet.remove(button);
+    /** A press on this button never does anything but silence. */
+    static <V extends View> V silences(V button) { return silences(button, ALWAYS); }
+
+    /** A press on this button silences while that is so. The button has to hold on to what answers. */
+    static <V extends View> V silences(V button, BooleanSupplier now) {
+        quiet.put(button, new WeakReference<>(now));
         return button;
     }
 
-    static boolean silent(View view) { return view != null && quiet.contains(view); }
+    static boolean silent(View view) {
+        WeakReference<BooleanSupplier> kept = view == null ? null : quiet.get(view);
+        BooleanSupplier now = kept == null ? null : kept.get();
+        return now != null && now.getAsBoolean();
+    }
 
     /** Whether a button that only silences is at this point of the group. */
     static boolean silent(ViewGroup group, float x, float y) {
@@ -37,7 +52,7 @@ final class Grasp extends LinearLayout {
             View child = group.getChildAt(i);
             float left = x + group.getScrollX() - child.getX(), top = y + group.getScrollY() - child.getY();
             if (child.getVisibility() != VISIBLE || left < 0 || top < 0 || left >= child.getWidth() || top >= child.getHeight()) continue;
-            if (quiet.contains(child) || child instanceof ViewGroup inner && silent(inner, left, top)) return true;
+            if (silent(child) || child instanceof ViewGroup inner && silent(inner, left, top)) return true;
         }
         return false;
     }
@@ -49,7 +64,7 @@ final class Grasp extends LinearLayout {
      */
     void letGo() {
         View key = findFocus();
-        if (key != null && !quiet.contains(key)) key.setPressed(false); // A key that is down presses nothing when it comes up.
+        if (key != null && !silent(key)) key.setPressed(false); // A key that is down presses nothing when it comes up.
         long now = android.os.SystemClock.uptimeMillis();
         MotionEvent end = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
         if (held && !silencing(this)) {
@@ -63,14 +78,14 @@ final class Grasp extends LinearLayout {
 
     /** Whether a finger is on a button that only silences. */
     private static boolean silencing(View view) {
-        if (quiet.contains(view)) return view.isPressed();
+        if (silent(view)) return view.isPressed();
         if (view instanceof ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) if (silencing(group.getChildAt(i))) return true;
         return false;
     }
 
     /** Ends each press on its own, and the taps that were made but haven't been acted on. */
     private void forget(View view, MotionEvent end) {
-        if (quiet.contains(view)) return;
+        if (silent(view)) return;
         if (view instanceof ViewGroup group && spares(group)) {
             for (int i = 0; i < group.getChildCount(); i++) forget(group.getChildAt(i), end);
             return;
@@ -82,7 +97,7 @@ final class Grasp extends LinearLayout {
     private static boolean spares(ViewGroup group) {
         for (int i = 0; i < group.getChildCount(); i++) {
             View child = group.getChildAt(i);
-            if (quiet.contains(child) || child instanceof ViewGroup inner && spares(inner)) return true;
+            if (silent(child) || child instanceof ViewGroup inner && spares(inner)) return true;
         }
         return false;
     }

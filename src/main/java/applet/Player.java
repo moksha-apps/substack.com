@@ -140,7 +140,7 @@ final class Player extends LinearLayout {
         bar.addView(rewind);
         toggle = toggles(kit.icon("pause", "Pause", p.onNight, () -> { }));
         bar.addView(toggle);
-        end = Grasp.silences(kit.icon("x", "Stop playing", p.nightMuted, app.playback::quit), true);
+        end = Grasp.silences(kit.icon("x", "Stop playing", p.nightMuted, app.playback::quit));
         bar.addView(end);
         cancel = cancel(kit, app.playback::quit);
         cancel.setVisibility(GONE);
@@ -151,7 +151,7 @@ final class Player extends LinearLayout {
     static TextView cancel(Kit kit, Runnable stop) {
         TextView view = kit.button("Cancel", null, Kit.Look.PLAIN, true, stop);
         view.setTextColor(kit.p.onNight);
-        return Grasp.silences(view, true);
+        return Grasp.silences(view);
     }
 
     /** A free episode can have a transcript. Others only have what the page's player shows. */
@@ -409,19 +409,19 @@ final class Player extends LinearLayout {
             options.setPadding(0, kit.dp(large ? 14 : 4), 0, 0);
             for (TextView option : new TextView[]{rate, timer, captions}) options.addView(option, new LayoutParams(0, -2, 1));
             options.addView(large ? option("Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
-                : Grasp.silences(option("Done", app.playback::quit), true), new LayoutParams(0, -2, 1));
+                : Grasp.silences(option("Done", app.playback::quit)), new LayoutParams(0, -2, 1));
             addView(hint, -1, -2);
             addView(words, -1, -2);
             addView(seek, -1, -2);
             addView(clock, -1, -2);
             addView(transport, -1, -2);
-            quit = Grasp.silences(option("Cancel", app.playback::quit), true);
+            quit = Grasp.silences(option("Cancel", app.playback::quit));
             addView(quit, -1, -2);
             sound = option("Restore sound", app.playback::unmute);
             addView(sound, -1, -2);
             addView(options, -1, -2);
             if (large) {
-                halt = Grasp.silences(kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::quit), true);
+                halt = Grasp.silences(kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::quit));
                 halt.setTextColor(p.onNight);
                 halt.setCompoundDrawables(new Glyph("x", p.onNight, kit.dp(16)), null, null, null);
                 addView(halt, -1, -2);
