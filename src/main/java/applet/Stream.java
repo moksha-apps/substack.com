@@ -11,8 +11,9 @@ import javax.net.ssl.HttpsURLConnection;
 
 /**
  * One recording as it comes from Substack. The phone's player reads it only through here, so what it plays is the very
- * recording whose address, host, kind and size were looked at. It is one recording from beginning to end: when a
- * connection is made again, another size or another version ends it.
+ * recording whose address, host, kind and size were looked at. It is one recording from beginning to end. A new
+ * connection only goes on when the server names the very same version, at the same address and with the same size.
+ * Where the server names no version there is one connection for the whole play, and the end of that is the end.
  */
 final class Stream extends MediaDataSource {
     /** What went wrong, in words for the person. Trying again at once wouldn't help. */
@@ -21,6 +22,7 @@ final class Stream extends MediaDataSource {
     }
 
     private static final int PART = 128 * 1024, AHEAD = 16, KEPT = 24, TRIES = 3;
+    private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
 
     /** The recording this is, as Substack names it. */
     final String sound;
@@ -28,6 +30,7 @@ final class Stream extends MediaDataSource {
     private final TreeMap<Integer, byte[]> parts = new TreeMap<>();
     private URL at;
     private long size = -1;
+    /** What the server calls these exact bytes, or null when it gives no name that can be relied on. */
     private String version;
     private volatile HttpsURLConnection line;
     private InputStream in;
@@ -54,6 +57,7 @@ final class Stream extends MediaDataSource {
         for (int hop = 0; ; hop++) {
             int code = ask(url, from);
             if (code == 200 || code == 206) { take(url, code, from); return; }
+            if (code == 412) throw new Refused(CHANGED);
             String next = line.getHeaderField("Location");
             hang();
             if (code < 301 || code > 308 || next == null || hop >= 3) throw new Refused("Substack didn't send this recording (" + code + ").");
@@ -72,7 +76,21 @@ final class Stream extends MediaDataSource {
         next.setReadTimeout(10000);
         next.setRequestProperty("Accept-Encoding", "identity");
         next.setRequestProperty("Range", "bytes=" + from + "-");
+        if (version != null) next.setRequestProperty("If-Range", version);
         return next.getResponseCode();
+    }
+
+    private static final String CHANGED = "Substack changed this recording while it played.";
+
+    /** The name of these exact bytes. One that starts with W/ only means that they are much alike. */
+    private static String strong(String tag) { return tag != null && tag.matches("\"[^\"]+\"") ? tag : null; }
+
+    /** An address that names other uploads and not this one leads to another recording. */
+    private boolean strays(URL url) {
+        var names = NAME.matcher(url.getPath().toLowerCase(Locale.ROOT));
+        boolean named = false;
+        while (names.find()) { if (names.group().equals(sound.toLowerCase(Locale.ROOT))) return false; named = true; }
+        return named;
     }
 
     /** Takes the answer if it is a recording, and the same one as before. */
@@ -80,19 +98,30 @@ final class Stream extends MediaDataSource {
         String kind = String.valueOf(line.getContentType()).toLowerCase(Locale.ROOT);
         if (kind.startsWith("text/") || kind.contains("html") || kind.contains("json") || kind.contains("xml"))
             throw new Refused("Substack sent something that isn't a recording.");
-        long all = -1;
+        String packed = line.getHeaderField("Content-Encoding");
+        if (packed != null && !packed.equalsIgnoreCase("identity")) throw new Refused("Substack sent this recording in a form that can't be checked.");
+        if (strays(url)) throw new Refused("Substack's address leads to another recording.");
+        long all, sent = line.getContentLengthLong();
         if (code == 206) {
             String range = String.valueOf(line.getHeaderField("Content-Range"));
             if (!range.matches("bytes " + from + "-[0-9]{1,15}/[0-9]{1,15}")) throw new Refused("Substack sent another part of the recording.");
             all = Long.parseLong(range.substring(range.indexOf('/') + 1));
-        } else all = line.getContentLengthLong();
+            // Everything up to the end was asked for, so anything less is another answer.
+            long last = Long.parseLong(range.substring(range.indexOf('-') + 1, range.indexOf('/')));
+            if (last != all - 1 || sent >= 0 && sent != all - from) throw new Refused("Substack sent only a part of the recording.");
+        } else all = sent;
         if (all <= 0) throw new Refused("Substack didn't say how long this recording is, so it can't be checked.");
-        String tag = line.getHeaderField("ETag");
+        String tag = strong(line.getHeaderField("ETag"));
         if (size < 0) { size = all; version = tag; }
-        else if (size != all || version != null && tag != null && !version.equals(tag)) throw new Refused("Substack changed this recording while it played.");
+        else if (version == null || !version.equals(tag) || size != all || !at.getHost().equals(url.getHost()) || !at.getPath().equals(url.getPath()))
+            throw new Refused(CHANGED);
         at = url;
         in = line.getInputStream();
         place = code == 206 ? from : 0;
+        skip(from);
+    }
+
+    private void skip(long from) throws IOException {
         byte[] skipped = new byte[16384];
         while (place < from) {
             int n = in.read(skipped, 0, (int) Math.min(skipped.length, from - place));
@@ -103,7 +132,14 @@ final class Stream extends MediaDataSource {
 
     /** Goes on from another place. An address that ran out is asked for again from the start of the trail. */
     private void open(long from) throws IOException {
+        if (version == null) {
+            if (in == null) throw new Refused("The connection broke. Substack doesn't say which version this recording is, so Play starts it again.");
+            if (from < place) throw new Refused("Substack doesn't say which version this recording is, so it can't go back this far. Play starts it again.");
+            skip(from);
+            return;
+        }
         int code = ask(at, from);
+        if (code == 412) throw new Refused(CHANGED);
         if (code == 200 || code == 206) take(at, code, from); else follow(from);
     }
 
