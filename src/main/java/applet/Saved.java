@@ -20,7 +20,7 @@ final class Saved {
     /** One open page. It draws itself again whenever the library changes. */
     private static final class Page {
         Panel panel;
-        FrameLayout top;
+        FrameLayout top, foot;
         FrameLayout body;
         Runnable draw;
     }
@@ -59,8 +59,9 @@ final class Saved {
         Page page = new Page();
         page.top = new FrameLayout(app);
         page.body = new FrameLayout(app);
+        page.foot = new FrameLayout(app);
         page.draw = () -> draw.accept(page);
-        Panel.Builder spec = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle(name).header(page.top).setView(page.body)
+        Panel.Builder spec = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle(name).header(page.top).setView(page.body).footer(page.foot)
             .setOnDismissListener(() -> pages.remove(page));
         if (back != null) spec.setBack(() -> back.test(page));
         page.panel = spec.create();
@@ -136,9 +137,9 @@ final class Saved {
             } else {
                 LinearLayout tiles = kit.row();
                 tiles.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), kit.dp(4));
-                tiles.addView(tile("bookmark", null), new LinearLayout.LayoutParams(0, -1, 1));
+                tiles.addView(tile("bookmark", null), new LinearLayout.LayoutParams(0, -2, 1));
                 tiles.addView(kit.gap(1), kit.dp(10), 1);
-                tiles.addView(tile("inbox", ""), new LinearLayout.LayoutParams(0, -1, 1));
+                tiles.addView(tile("inbox", ""), new LinearLayout.LayoutParams(0, -2, 1));
                 box.addView(tiles);
                 LinearLayout head = kit.row();
                 head.setGravity(Gravity.CENTER_VERTICAL);
@@ -157,7 +158,16 @@ final class Saved {
                 box.addView(kit.line("download", "Saved on Substack", "Posts and notes you saved on the site before", kit.chevron(), this::bring));
             }
             swap(page, box);
+            tabs(page, true);
         }, null);
+    }
+
+    /** The reader's tabs under a list. They leave while posts are being picked. */
+    private void tabs(Page page, boolean on) {
+        page.foot.removeAllViews();
+        boolean show = on && !unproven();
+        page.foot.setBackgroundColor(show ? kit().p.card : 0);
+        if (show) page.foot.addView(reader.bars.copy(), -1, -2);
     }
 
     /** Replaces the page's words and keeps its place. */
@@ -174,11 +184,16 @@ final class Saved {
         LinearLayout tile = kit.column();
         tile.setPadding(kit.dp(14), kit.dp(14), kit.dp(14), kit.dp(14));
         tile.setBackground(kit.outline(kit.p.card, kit.p.line, 3));
-        tile.addView(kit.glyph(icon, kit.p.accent, 21), new LinearLayout.LayoutParams(kit.dp(21), kit.dp(21)));
+        LinearLayout above = kit.row();
+        above.setGravity(Gravity.CENTER_VERTICAL);
+        above.addView(kit.glyph(icon, kit.p.accent, 21), new LinearLayout.LayoutParams(kit.dp(21), kit.dp(21)));
         TextView count = kit.text(String.format(Locale.getDefault(), "%,d", inside(tag)), 24, 700, kit.p.heading);
-        count.setPadding(0, kit.dp(10), 0, kit.dp(2));
-        tile.addView(count);
-        tile.addView(kit.note(tag == null ? "All" : "No category"));
+        count.setGravity(Gravity.END);
+        above.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
+        tile.addView(above);
+        TextView name = kit.text(tag == null ? "All" : "No category", 15, 700, kit.p.ink);
+        name.setPadding(0, kit.dp(8), 0, 0);
+        tile.addView(name);
         Kit.role(tile, android.widget.Button.class);
         kit.tap(tile, () -> list(tag));
         return Motion.press(tile);
@@ -254,7 +269,7 @@ final class Saved {
                 String count = view.picked.isEmpty() ? "Choose posts" : view.picked.size() + " selected";
                 View add = kit.icon("folder", "Add to a category", kit.p.ink, () -> { if (choose == null) choose(new LinkedHashSet<>(view.picked), false); });
                 View share = kit.icon("share", "Share the links", kit.p.ink, () -> share(view.picked));
-                View bin = kit.icon("trash", "Remove from saved", kit.p.ink, () -> removeMany(new LinkedHashSet<>(view.picked), () -> { view.selecting = false; view.picked.clear(); }));
+                View bin = kit.icon("trash", "Remove from saved", kit.p.red, () -> removeMany(new LinkedHashSet<>(view.picked), () -> { view.selecting = false; view.picked.clear(); }));
                 for (View key : List.of(add, share, bin)) Kit.enable(key, !view.picked.isEmpty());
                 LinearLayout head = choose == null ? kit.header(count, () -> page.panel.cancel(), add, share, bin) : kit.header(count, () -> page.panel.cancel());
                 ((android.widget.ImageButton) head.getChildAt(0)).setImageDrawable(new Glyph("x", kit.p.ink, kit.dp(24)));
@@ -290,11 +305,15 @@ final class Saved {
                 fill(page.top, head);
                 bottom.removeAllViews();
             }
+            tabs(page, choose == null);
             boolean none = inside(view.tag) == 0;
             chips.removeAllViews();
-            if (!none && !view.selecting && !unproven()) {
+            if (!none && choose == null && !unproven()) {
                 List<View> choices = new ArrayList<>();
-                choices.add(kit.chip(ORDERS[view.order], false, true, () -> order(view, page)));
+                TextView sort = kit.chip(ORDERS[view.order], false, true, () -> order(view, page));
+                Glyph lines = new Glyph("sort", kit.p.muted, kit.dp(16));
+                sort.setCompoundDrawables(lines, null, sort.getCompoundDrawables()[2], null);
+                choices.add(sort);
                 if (view.tag == null) choices.add(kit.chip(TYPES[view.type], view.type > 0, true, () ->
                     sheet(sheet("Show").options(TYPES, view.type, (d, i) -> { view.type = i; page.draw.run(); }))));
                 choices.add(kit.chip("With notes", view.notes, false, () -> { view.notes = !view.notes; page.draw.run(); }));
@@ -325,10 +344,10 @@ final class Saved {
     }
 
     private void options(Filter view, Page page) {
-        Panel.Builder menu = sheet(name(view.tag)).item("sort", "Sort by", ORDERS[view.order], kit().chevron(), false, () -> order(view, page));
-        if (inside(view.tag) > 0) menu.item("check", "Select posts", () -> { view.selecting = true; page.draw.run(); });
+        Panel.Builder menu = sheet(name(view.tag)).item("sort", "Sort", ORDERS[view.order], kit().chevron(), false, () -> order(view, page));
+        if (inside(view.tag) > 0) menu.item("check", "Select", () -> { view.selecting = true; page.draw.run(); });
         if (view.tag != null && !view.tag.isEmpty()) menu.item("folder", "Category options", () -> category(view.tag));
-        sheet(menu.item("download", "Save a copy as a file", this::export).item("gear", "Saved settings", this::settings));
+        sheet(menu.item("upload", "Save a copy as a file", this::export).item("gear", "Saved settings", this::settings));
     }
 
     private final class Rows extends BaseAdapter {
@@ -371,12 +390,21 @@ final class Saved {
             TextView title = Kit.clamp(kit.text(label(item), note ? 15 : 16, note ? 400 : 700, kit.p.heading), 3);
             title.setLineSpacing(0, 1.15f);
             words.addView(title);
+            String src = "";
             if (mine) {
-                TextView when = kit.note(ago(item.saved) + (note ? " · Note" : ""));
+                JSONObject look = shelf.look(item);
+                src = selecting ? "" : look.optString("src");
+                TextView when = kit.note(Cards.join(ago(item.saved), note ? "Note" : look.optString("length"), look.optBoolean("paid") ? "Paid" : ""));
+                if (look.optBoolean("paid")) {
+                    Glyph lock = new Glyph("lock", kit.p.muted, kit.dp(13));
+                    lock.setBounds(0, 0, kit.dp(13), kit.dp(13));
+                    when.setCompoundDrawablesRelative(lock, null, null, null);
+                    when.setCompoundDrawablePadding(kit.dp(6));
+                }
                 when.setPadding(0, kit.dp(5), 0, 0);
                 words.addView(when);
             }
-            if (mine && !item.tags.isEmpty()) {
+            if (mine && !item.tags.isEmpty() && (view.tag == null || view.tag.isEmpty())) {
                 TextView tags = Kit.clamp(kit.text(String.join(", ", item.tags), 13, 500, kit.p.accent), 1);
                 Glyph mark = new Glyph("folder", kit.p.accent, kit.dp(14));
                 mark.setBounds(0, 0, kit.dp(14), kit.dp(14));
@@ -394,6 +422,13 @@ final class Saved {
                 words.addView(remark, at);
             }
             line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!src.isEmpty()) {
+                View cover = reader.cards.picture(src, "", 3, kit.dp(70));
+                cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(kit.dp(70), kit.dp(70));
+                at.setMarginStart(kit.dp(12));
+                line.addView(cover, at);
+            }
             if (mine && !selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(48), kit.dp(48));
             line.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             kit.tap(line, () -> {
@@ -539,13 +574,13 @@ final class Saved {
         field.setMinLines(4);
         field.setMaxLines(9);
         field.setGravity(Gravity.TOP);
-        box.addView(field);
         LinearLayout below = kit.row();
-        below.setPadding(0, kit.dp(8), 0, 0);
+        below.setPadding(0, 0, 0, kit.dp(6));
         below.addView(kit.note("Only you can see this"), new LinearLayout.LayoutParams(0, -2, 1));
         TextView count = kit.mono(field.length() + "/1,000", kit.p.muted);
         below.addView(count);
         box.addView(below);
+        box.addView(field);
         Runnable save = () -> {
             if (!shelf.ready() || !shelf.has(item.link)) return;
             item.note = field.getText().toString().trim();
@@ -624,7 +659,13 @@ final class Saved {
             for (String tag : order) {
                 if (tag.equalsIgnoreCase(words)) exact = true;
                 if (!tag.toLowerCase(Locale.ROOT).contains(words.toLowerCase(Locale.ROOT))) continue;
-                View end = some.contains(tag) ? kit.glyph("minus", kit.p.accent, 21) : on.contains(tag) ? kit.glyph("check", kit.p.accent, 21) : null;
+                View end = kit.mark(on.contains(tag), true);
+                if (some.contains(tag)) {
+                    FrameLayout part = new FrameLayout(app);
+                    part.addView(end, new FrameLayout.LayoutParams(kit.dp(21), kit.dp(21)));
+                    part.addView(kit.glyph("minus", kit.p.accent, 13), new FrameLayout.LayoutParams(kit.dp(13), kit.dp(13), Gravity.CENTER));
+                    end = part;
+                }
                 int here = 0;
                 for (String link : links) if (book().items.get(link).tags.contains(tag)) here++;
                 LinearLayout line = kit.line(folder(tag, 36), tag, some.contains(tag) ? here + " of " + links.size() + " already here" : inside(tag) + " saved", end, kit.p.ink, () -> {
@@ -647,7 +688,7 @@ final class Saved {
                 list.addView(kit.line("plus", "New category", null, null, () -> edit(null, name -> { on.add(name); draw[0].run(); })));
                 if (one) {
                     Library.Item item = book().items.get(links.iterator().next());
-                    list.addView(kit.line("edit", item.note.isEmpty() ? "Add a note" : "Edit note", item.note.isEmpty() ? "Optional" : item.note, kit.chevron(), () -> note(item, draw[0])));
+                    list.addView(kit.line("edit", item.note.isEmpty() ? "Add a note" : "Edit note", item.note.isEmpty() ? null : item.note, item.note.isEmpty() ? kit.note("Optional") : kit.chevron(), () -> note(item, draw[0])));
                     if (!fresh) list.addView(kit.line(kit.glyph("trash", kit.p.red, 21), "Remove from saved", null, null, kit.p.red, () -> { panel[0].dismiss(); remove(item); }));
                 }
             }
@@ -694,8 +735,7 @@ final class Saved {
         box.addView(wrong);
         box.addView(label("Colour"));
         LinearLayout colors = kit.column();
-        // Six squares of 48 fit side by side on a wide sheet only. A narrow one gets two rows of three.
-        int across = app.getResources().getConfiguration().screenWidthDp >= 380 ? Shelf.TINTS.length : 3;
+        int across = Shelf.TINTS.length;
         int[] color = {old == null ? book().categories.size() % Shelf.TINTS.length : book().colors.get(old)};
         Runnable[] paint = new Runnable[1];
         paint[0] = () -> {
@@ -710,8 +750,11 @@ final class Saved {
                     colors.addView(line, -1, -2);
                 }
                 FrameLayout square = new FrameLayout(app);
-                android.graphics.drawable.GradientDrawable fill = kit.shape(Shelf.TINTS[i], 3);
-                if (on) fill.setStroke(kit.dp(2.5), kit.p.ink);
+                android.graphics.drawable.GradientDrawable frame = kit.outline(kit.p.paper, kit.p.edge, 3);
+                if (on) frame.setStroke(kit.dp(2), kit.p.ink);
+                android.graphics.drawable.LayerDrawable fill = new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{frame, kit.shape(Shelf.TINTS[i], 2)});
+                int inset = kit.dp(6);
+                fill.setLayerInset(1, inset, inset, inset, inset);
                 square.setBackground(fill);
                 if (on) square.addView(kit.glyph("check", i == 2 || i == 5 ? 0xff2a1406 : 0xffffffff, 20), new FrameLayout.LayoutParams(kit.dp(20), kit.dp(20), Gravity.CENTER));
                 square.setContentDescription(Library.COLORS[i]);
@@ -758,7 +801,7 @@ final class Saved {
         Panel.Builder menu = sheet(tag).item("edit", "Rename", () -> edit(tag, null)).item("smile", "Change colour", () -> edit(tag, null));
         if (book().categories.size() > 1) menu.item("sort", "Reorder categories", this::reorder);
         if (inside(tag) > 0 && book().categories.size() > 1) menu.item("folder", "Move everything to another category", () -> move(tag));
-        sheet(menu.item("download", "Save a copy as a file", this::export)
+        sheet(menu.item("upload", "Save a copy as a file", this::export)
             .item("trash", "Delete category", null, null, true, () -> delete(tag)));
     }
 
@@ -772,17 +815,34 @@ final class Saved {
     private void move(String from) {
         List<String> others = new ArrayList<>(book().categories);
         others.remove(from);
-        sheet(sheet("Move all to").setMessage(posts(inside(from)) + " will leave " + from + ".").options(others.toArray(new String[0]), -1, (d, i) -> {
-            String to = others.get(i);
-            Set<Library.Item> moved = new LinkedHashSet<>(), added = new HashSet<>();
-            for (Library.Item item : book().items.values()) if (item.tags.remove(from)) { moved.add(item); if (item.tags.add(to)) added.add(item); }
+        String[] to = {others.get(0)};
+        LinearLayout box = kit().column();
+        Panel[] panel = new Panel[1];
+        Runnable[] draw = new Runnable[1];
+        draw[0] = () -> {
+            box.removeAllViews();
+            for (String tag : others) {
+                View line = kit().line(folder(tag, 36), tag, inside(tag) + " saved", kit().mark(tag.equals(to[0]), false), kit().p.ink, () -> { to[0] = tag; draw[0].run(); });
+                Kit.role(line, android.widget.RadioButton.class);
+                line.setSelected(tag.equals(to[0]));
+                box.addView(line);
+            }
+            if (panel[0] != null) panel[0].getButton(Panel.POSITIVE).setText("Move " + posts(inside(from)) + " to " + to[0]);
+        };
+        draw[0].run();
+        panel[0] = sheet(sheet("Move all to").setView(kit().scroll(box)).setPositiveButton("Move " + posts(inside(from)) + " to " + to[0], (d, i) -> moveAll(from, to[0])));
+    }
+
+    private void moveAll(String from, String to) {
+        if (!shelf.ready() || !book().colors.containsKey(from) || !book().colors.containsKey(to)) return;
+        Set<Library.Item> moved = new LinkedHashSet<>(), added = new HashSet<>();
+        for (Library.Item item : book().items.values()) if (item.tags.remove(from)) { moved.add(item); if (item.tags.add(to)) added.add(item); }
+        shelf.changed();
+        shelf.tell("Moved " + posts(moved.size()) + " to " + to, "Undo", () -> {
+            if (!shelf.ready() || !book().colors.containsKey(from)) return;
+            for (Library.Item item : moved) if (shelf.has(item.link)) { item.tags.add(from); if (added.contains(item)) item.tags.remove(to); }
             shelf.changed();
-            shelf.tell("Moved " + posts(moved.size()) + " to " + to, "Undo", () -> {
-                if (!shelf.ready() || !book().colors.containsKey(from)) return;
-                for (Library.Item item : moved) if (shelf.has(item.link)) { item.tags.add(from); if (added.contains(item)) item.tags.remove(to); }
-                shelf.changed();
-            });
-        }));
+        });
     }
 
     private void reorder() {
@@ -791,7 +851,7 @@ final class Saved {
             fill(page.top, kit.header("Reorder categories", () -> page.panel.cancel(), kit.button("Done", null, Kit.Look.FILLED, true, () -> page.panel.dismiss())));
             List<View> lines = new ArrayList<>();
             for (String tag : book().categories) lines.add(kit.line(folder(tag, 36), tag, posts(inside(tag)),
-                kit.icon("trash", "Delete " + tag, kit.p.muted, () -> delete(tag)), kit.p.ink, null));
+                kit.icon("trash", "Delete " + tag, kit.p.red, () -> delete(tag)), kit.p.ink, null));
             Order order = new Order(kit, lines, new ArrayList<>(book().categories), (from, to) -> {
                 if (!shelf.ready()) return;
                 book().categories.add(to, book().categories.remove(from));
@@ -972,7 +1032,7 @@ final class Saved {
             box.addView(kit.choice("Include notes", "Anyone with the file can read them", notes[0], true, () -> { notes[0] = !notes[0]; draw[0].run(); }));
         };
         draw[0].run();
-        sheet(sheet("Save a copy").setView(kit.scroll(box)).setPositiveButton("Choose where to save", (d, i) -> app.pickLibrary(shelf.owner, kinds[kind[0]][0], notes[0])));
+        sheet(sheet("Save a copy as a file").setView(kit.scroll(box)).setPositiveButton("Choose where to save", (d, i) -> app.pickLibrary(shelf.owner, kinds[kind[0]][0], notes[0])));
     }
 
     void restore(Library backup) {
@@ -1092,6 +1152,17 @@ final class Saved {
                 app.playback.mediaCommand(paused ? "resume" : "pause");
                 page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250);
             }), kit.p.ink, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); }));
+        if (state.optInt("duration") > 0) {
+            android.widget.ProgressBar line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+            line.setMax(state.optInt("duration"));
+            line.setProgress(state.optInt("elapsed"));
+            line.setProgressTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
+            line.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(kit.p.edge));
+            line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, kit.dp(3));
+            at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(8));
+            box.addView(line, at);
+        }
         return box;
     }
 

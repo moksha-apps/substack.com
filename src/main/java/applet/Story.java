@@ -286,6 +286,15 @@ final class Story {
                     at.topMargin = kit.dp(10);
                     box.addView(place, at);
                 }
+                if (walled()) {
+                    LinearLayout paid = kit.row();
+                    paid.setGravity(Gravity.CENTER_VERTICAL);
+                    paid.addView(kit.glyph("lock", kit.p.muted, 15));
+                    TextView who = kit.text("For paid subscribers", 13, 400, kit.p.muted);
+                    who.setPadding(kit.dp(7), 0, 0, 0);
+                    paid.addView(who);
+                    box.addView(paid);
+                }
                 TextView title = words(row, index, Math.max(24, size + 8), 1.12f, 700, kit.p.heading);
                 title.setLetterSpacing(-.02f);
                 title.setPadding(0, kit.dp(6), 0, kit.dp(8));
@@ -336,7 +345,7 @@ final class Story {
             }
             case "lead" -> box.addView(photo(row, true));
             case "embed" -> {
-                if (row.optString("text").equals("Check access on Substack")) box.addView(paywall());
+                if (walled(row)) box.addView(paywall());
                 else if (!row.optString("src").isEmpty()) box.addView(photo(row, false));
                 else box.addView(embedded(row));
             }
@@ -428,23 +437,29 @@ final class Story {
         if (pub != null && pub.hosted) app.outside(pub.home + "subscribe"); else app.site(null);
     }
 
+    private static boolean walled(JSONObject row) { return row != null && row.optString("text").equals("Check access on Substack"); }
+
+    private boolean walled() {
+        JSONArray rows = reader.rows();
+        for (int i = rows == null ? -1 : rows.length() - 1; i >= 0; i--) if (walled(rows.optJSONObject(i))) return true;
+        return false;
+    }
+
     private View paywall() {
         Kit kit = reader.kit;
         LinearLayout card = kit.column();
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(kit.dp(20), kit.dp(24), kit.dp(20), kit.dp(20));
-        card.setBackground(kit.outline(kit.p.card, kit.p.edge, 3));
-        card.addView(kit.glyph("lock", kit.p.accent, 26));
+        card.setPadding(kit.dp(18), kit.dp(18), kit.dp(18), kit.dp(18));
+        card.setBackground(kit.outline(kit.p.cream, kit.p.edge, 3));
         TextView title = kit.text("The rest is for paid subscribers", 18, 700, kit.p.heading);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, kit.dp(12), 0, kit.dp(4));
+        title.setPadding(0, 0, 0, kit.dp(4));
         card.addView(title);
         TextView note = kit.text("Plans open on Substack's page.", 14, 400, kit.p.muted);
-        note.setGravity(Gravity.CENTER);
-        note.setPadding(0, 0, 0, kit.dp(16));
+        note.setPadding(0, 0, 0, kit.dp(14));
         card.addView(note);
-        card.addView(kit.button("See plans", Kit.Look.FILLED, this::plans), -1, -2);
-        card.addView(kit.button("I already pay, check again", Kit.Look.PLAIN, app::reload), -1, -2);
+        card.addView(kit.button("See plans", "open", Kit.Look.FILLED, false, this::plans), -1, -2);
+        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
+        under.topMargin = kit.dp(8);
+        card.addView(kit.button("I already pay, check again", Kit.Look.OUTLINED, app::reload), under);
         LinearLayout holder = kit.column();
         holder.setPadding(0, kit.dp(16), 0, kit.dp(20));
         holder.addView(card);
@@ -454,37 +469,42 @@ final class Story {
     /** The bottom of an article: what readers did with it, then what to do next. */
     View ending() {
         Kit kit = reader.kit;
-        LinearLayout box = kit.column();
+        LinearLayout whole = kit.column(), box = kit.column();
         int side = kit.dp(side());
-        box.setPadding(side, kit.dp(20), side, kit.dp(28));
-        if (reader.page == null) return box;
+        whole.setPadding(0, kit.dp(20), 0, kit.dp(28));
+        box.setPadding(side, 0, side, 0);
+        whole.addView(box);
+        if (reader.page == null) return whole;
         JSONObject self = reader.original();
         box.addView(kit.hairline());
-        View totals = totals(self);
-        if (totals != null) { box.addView(totals); box.addView(kit.hairline()); }
         LinearLayout row = kit.row();
-        row.setPadding(0, kit.dp(16), 0, 0);
-        TextView talk = kit.button("Comments", "comment", Kit.Look.OUTLINED, false, reader::comments);
-        TextView share = kit.button("Share", "share", Kit.Look.OUTLINED, false, () -> reader.shareRow(self));
+        row.setPadding(0, kit.dp(16), 0, kit.dp(14));
+        TextView talk = kit.button("Comment", "comment", Kit.Look.OUTLINED, true, reader::comments);
+        TextView share = kit.button("Share this post", "share", Kit.Look.OUTLINED, true, () -> reader.shareRow(self));
         // Large text gives each button its own line, so no word breaks.
         boolean stacked = kit.large();
         row.setOrientation(stacked ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        row.addView(talk, new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1));
+        row.addView(share, new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1));
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(stacked ? -1 : 0, -2, stacked ? 0 : 1);
         if (stacked) at.topMargin = kit.dp(10); else at.setMarginStart(kit.dp(10));
-        row.addView(share, at);
+        row.addView(talk, at);
         box.addView(row);
+        View totals = totals(self);
+        if (totals != null) { box.addView(kit.hairline()); box.addView(totals); }
         Publication pub = Publication.from(reader.page.optString("source"));
         if (pub != null) {
             JSONObject about = about();
             String name = about.optString("pub", pub.host);
-            View more = kit.line(reader.cards.face(about.optString("logo"), name, 44, false), name, "More from this publication",
-                stacked ? kit.chevron() : kit.button("Archive", null, Kit.Look.QUIET, true, () -> reader.places.archive(pub, name, about.optString("logo"))), kit.p.ink, () -> reader.publication(pub));
+            TextView title = kit.text("More from " + name, 18, 700, kit.p.heading);
+            title.setPadding(0, kit.dp(10), 0, kit.dp(10));
+            ViewCompat.setAccessibilityHeading(title, true);
+            kit.tap(title, () -> reader.publication(pub));
             LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
-            under.topMargin = kit.dp(18);
-            box.addView(more, under);
+            under.topMargin = kit.dp(12);
+            box.addView(kit.beside(title, kit.button("Archive", null, Kit.Look.QUIET, true, () -> reader.places.archive(pub, name, about.optString("logo")))), under);
             LinearLayout posts = kit.column();
-            box.addView(posts);
+            posts.setPadding(Math.max(0, side - kit.dp(16)), 0, Math.max(0, side - kit.dp(16)), 0);
+            whole.addView(posts);
             after = posts;
             if (latestOf.equals(pub.host)) next(posts);
             else {
@@ -500,7 +520,7 @@ final class Story {
                 });
             }
         }
-        return box;
+        return whole;
     }
 
     /** Two other posts by the same publication. The one being read isn't among them. */
@@ -518,10 +538,17 @@ final class Story {
             shown.add(target);
             shown.add(address);
             String cover = post.isNull("cover_image") ? "" : post.optString("cover_image"), deck = post.isNull("subtitle") ? "" : post.optString("subtitle");
-            View art = cover.isEmpty() ? null : reader.cards.picture(Place.picture(cover, 160), "", 3, kit.dp(56));
-            if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
-            box.addView(kit.line(art, post.optString("title"), Cards.join(Place.when(Place.day(post.optString("post_date"))), deck),
-                kit.chevron(), kit.p.ink, () -> app.navigate(target)));
+            String audience = post.optString("audience");
+            JSONObject about = about(), row = new JSONObject();
+            try {
+                row.put("kind", "post").put("target", target).put("article", address).put("headline", post.optString("title")).put("deck", deck)
+                    .put("text", post.optString("title") + "\n" + deck).put("src", cover.isEmpty() ? "" : Place.picture(cover, 640))
+                    .put("pub", about.optString("pub")).put("logo", about.optString("logo"))
+                    .put("date", post.optString("post_date")).put("when", Place.when(Place.day(post.optString("post_date"))));
+                if (!audience.isEmpty()) row.put("paid", !audience.equals("everyone") && !audience.equals("only_free"));
+                if (post.optInt("wordcount") > 0) row.put("minutes", Math.max(1, Math.round(post.optInt("wordcount") / 230f)));
+            } catch (org.json.JSONException unfit) { continue; }
+            box.addView(reader.cards.card(row, null, -1));
         }
     }
 
@@ -629,14 +656,15 @@ final class Story {
         if (rows == null || reader.list == null || reader.note) return;
         Panel.Builder sheet = reader.readerDialog().setTitle("Contents");
         List<String> titles = new ArrayList<>();
-        sheet.item(null, "Beginning", () -> jump(0));
+        String head = reader.original().optString("headline").trim();
+        sheet.item(null, head.isEmpty() ? "Beginning" : head, null, reader.kit.chevron(), false, () -> jump(0));
         for (int i = 0; i < rows.length(); i++) {
             JSONObject block = rows.optJSONObject(i);
             String title = block.optString("text").trim();
             if (!"heading".equals(block.optString("kind")) || title.isEmpty()) continue;
             int at = i;
             titles.add(title);
-            sheet.item(null, title.length() > 120 ? title.substring(0, 119) + "…" : title, () -> {
+            sheet.item(null, title.length() > 120 ? title.substring(0, 119) + "…" : title, null, reader.kit.chevron(), false, () -> {
                 JSONArray now = reader.rows();
                 if (now == null) return;
                 // The page may have grown since the sheet opened. Look for the same words again.
@@ -648,7 +676,7 @@ final class Story {
             });
         }
         if (titles.isEmpty()) sheet.setMessage("This post has no headings.");
-        sheet.item(null, "End", () -> { if (reader.rows() != null) jump(reader.rows().length()); });
+        sheet.item(null, "End", null, reader.kit.chevron(), false, () -> { if (reader.rows() != null) jump(reader.rows().length()); });
         sheet.show();
     }
 

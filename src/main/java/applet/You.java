@@ -104,7 +104,15 @@ final class You {
 
     void settings() { new Settings(reader, app).open(); }
 
-    void alerts() { Settings.phoneAlerts(reader, app); }
+    void alerts() { new Settings(reader, app).alerts(); }
+
+    /** New posts and replies can only be announced by Substack. The applet itself sends nothing. */
+    void told() {
+        reader.contents = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Get told when it matters?")
+            .setMessage("New posts from publications you pick, and replies to you. The applet can't send alerts to this phone. Substack can write to you by email instead.")
+            .setPositiveButton("Choose email alerts", (d, i) -> alerts())
+            .setNegativeButton("Not now", (d, i) -> { reader.prefs.edit().putBoolean("toldAlerts", true).apply(); reader.refreshFilter(); }).show();
+    }
 
     void firstUse(String owner) {
         String key = "welcome-" + owner;
@@ -114,7 +122,7 @@ final class You {
             .item("spark", "Choose interests", "On Substack", null, false, reader.topics::interests)
             .item("search", "Find publications", () -> app.navigate("/explore"))
             .item("user", "People to follow", () -> app.navigate(Topics.PEOPLE))
-            .item("bell", "Alerts on this phone", this::alerts)
+            .item("bell", "Alerts", "By email, from Substack", null, false, this::alerts)
             .setNegativeButton("Not now", null).show();
     }
 
@@ -200,7 +208,10 @@ final class You {
         }
         String counts = "";
         if (about.optInt("followers") > 0) counts = Cards.amount(about.optInt("followers")) + " followers";
-        if (about.optInt("subscribers") > 0) counts += (counts.isEmpty() ? "" : "   ") + Cards.amount(about.optInt("subscribers")) + " subscribers";
+        // Substack gives this number as words, such as "12K+".
+        String readers = about.opt("subscribers") instanceof Number number ? Cards.amount(number.intValue())
+            : about.optString("subscribers").replaceFirst("(?i)\\s*subscribers?$", "").strip();
+        if (!readers.isEmpty() && !readers.equals("0")) counts += (counts.isEmpty() ? "" : "   ") + readers + " subscribers";
         if (!counts.isEmpty()) {
             TextView line = kit.text(counts, 14, 500, kit.p.soft);
             line.setGravity(Gravity.CENTER_VERTICAL);

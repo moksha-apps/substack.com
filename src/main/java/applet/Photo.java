@@ -22,7 +22,7 @@ final class Photo extends FrameLayout {
     private float scale = 1, lastX, lastY, pull;
     private Motion.Spring back;
 
-    static void open(Reader reader, ImageView from, String src, JSONObject row) {
+    static void open(Reader reader, ImageView from, String src, JSONObject row, String caption) {
         if (src == null || src.isEmpty()) return;
         Kit kit = reader.kit;
         LinearLayout page = kit.column();
@@ -33,15 +33,20 @@ final class Photo extends FrameLayout {
         head.addView(kit.icon("x", "Close picture", kit.p.onNight, () -> photo.panel.dismiss()));
         head.addView(new View(reader.app), new LinearLayout.LayoutParams(0, 1, 1));
         head.addView(kit.icon("download", "Save picture", kit.p.onNight, photo::save));
-        if (row != null) head.addView(kit.icon("share", "Share", kit.p.onNight, () -> reader.shareRow(row)));
+        // In a note the picture belongs to the writer, so the writer and the words stand below it.
+        JSONObject of = row == null || reader.article && !reader.note ? null : reader.article ? reader.original() : row;
+        if (of != null) head.addView(kit.icon("share", "Share", kit.p.onNight, () -> reader.shareRow(of)));
         page.addView(head, -1, -2);
         page.addView(photo, new LinearLayout.LayoutParams(-1, 0, 1));
         String words = from == null || from.getContentDescription() == null ? "" : from.getContentDescription().toString();
-        if (!words.isEmpty() && !words.equalsIgnoreCase("Image") && !words.startsWith("Open")) {
-            TextView alt = Kit.clamp(kit.text(words, 14, 400, kit.p.nightMuted), 4);
-            alt.setPadding(kit.dp(20), kit.dp(10), kit.dp(20), kit.dp(16));
-            page.addView(alt);
-        }
+        boolean told = !words.isEmpty() && !words.equalsIgnoreCase("Image") && !words.equals("Picture") && !words.startsWith("Open");
+        String writer = of == null || of.optString("kind").equals("post") ? "" : of.optString("author");
+        String below = !caption.isEmpty() ? caption : !writer.isEmpty() && !of.optString("text").isBlank() ? of.optString("text").strip() : told ? words : "";
+        LinearLayout foot = kit.column();
+        foot.setPadding(kit.dp(20), kit.dp(10), kit.dp(20), kit.dp(16));
+        if (!writer.isEmpty()) foot.addView(kit.text(writer, 15, 700, kit.p.onNight));
+        if (!below.isEmpty()) foot.addView(Kit.clamp(kit.text(below, 14, 400, kit.p.nightMuted), 4));
+        if (foot.getChildCount() > 0) page.addView(foot);
         photo.image.setContentDescription(words.isEmpty() ? "Picture" : words);
         photo.panel = reader.readerDialog().kind(Panel.Kind.PAGE).setView(page).show();
     }

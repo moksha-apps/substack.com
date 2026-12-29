@@ -74,7 +74,7 @@ final class Panel {
         private final Kit kit;
         private Kind kind;
         private CharSequence title, message;
-        private View view, header;
+        private View view, header, footer;
         private Integer tint;
         private final List<View> lines = new ArrayList<>();
         private final String[] labels = new String[3];
@@ -93,6 +93,8 @@ final class Panel {
         Builder setView(View value) { view = value; return this; }
         /** Replaces the plain page header. */
         Builder header(View value) { header = value; return this; }
+        /** What stays at the bottom of a page, down to the edge of the screen. It makes room for the keyboard. */
+        Builder footer(View value) { footer = value; return this; }
         /** A page in its own color, up to the edges of the screen. */
         Builder paper(int color) { tint = color; return this; }
         /** A page that was here before returns in place instead of sliding in. */
@@ -242,6 +244,7 @@ final class Panel {
             page.addView(kit.scroll(list), new LinearLayout.LayoutParams(-1, spec.kind == Kind.PAGE ? 0 : -2, 1));
         }
         addButtons(page);
+        if (spec.footer != null) page.addView(spec.footer, -1, -2);
         return page;
     }
 
@@ -506,7 +509,14 @@ final class Panel {
                 if (spec.kind == Kind.SHEET) {
                     setPadding(edges.left, edges.top, edges.right, keys);
                     body.setPadding(0, 0, 0, keys > 0 ? 0 : edges.bottom);
-                } else if (spec.kind == Kind.PAGE) body.setPadding(edges.left, edges.top, edges.right, bottom);
+                } else if (spec.kind == Kind.PAGE) {
+                    boolean foot = spec.footer != null && keys == 0;
+                    if (spec.footer != null) {
+                        spec.footer.setVisibility(foot ? VISIBLE : GONE);
+                        spec.footer.setPadding(0, 0, 0, edges.bottom);
+                    }
+                    body.setPadding(edges.left, edges.top, edges.right, foot ? 0 : bottom);
+                }
                 else setPadding(edges.left, edges.top, edges.right, bottom);
                 return insets;
             });

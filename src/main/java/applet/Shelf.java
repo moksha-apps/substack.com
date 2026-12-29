@@ -161,6 +161,7 @@ final class Shelf {
     private void changed(java.util.function.BooleanSupplier clean, java.util.function.Consumer<Boolean> then) {
         if (!ready()) return;
         // A post that is saved again keeps its offline copy, however it came back.
+        keepLooks();
         copies.returned(book.items.keySet());
         note();
         persist(clean, then);
@@ -181,7 +182,36 @@ final class Shelf {
         String text = row.optString("text");
         Library.Item item = new Library.Item(link(row), row.optString("author"), text.substring(0, Math.min(4000, text.length())), System.currentTimeMillis());
         name(item, row);
+        item.look = look(row);
         return item;
+    }
+
+    /** The picture and the reading time beside a saved post. */
+    private static String look(JSONObject row) {
+        try {
+            JSONObject look = new JSONObject();
+            String src = row.optString("src", row.optString("cover"));
+            if (!src.isEmpty() && src.length() < 2000) look.put("src", src);
+            int minutes = row.optInt("minutes");
+            String length = minutes > 0 ? minutes + " min" : row.optString("reading");
+            if (!length.isEmpty() && length.length() < 40) look.put("length", length);
+            if (row.optBoolean("paid")) look.put("paid", true);
+            return look.length() == 0 ? "" : look.toString();
+        } catch (org.json.JSONException impossible) { return ""; }
+    }
+
+    /** What is known of a saved post's looks. One saved earlier has none, and then its row does without. */
+    JSONObject look(Library.Item item) {
+        try { return new JSONObject(item.look.isEmpty() ? looks().getString(item.link, "{}") : item.look); }
+        catch (org.json.JSONException damaged) { return new JSONObject(); }
+    }
+
+    private android.content.SharedPreferences looks() { return Prefs.of(app, "saved-looks-" + owner); }
+
+    private void keepLooks() {
+        var edit = looks().edit();
+        for (Library.Item item : book.items.values()) if (!item.look.isEmpty()) { edit.putString(item.link, item.look); item.look = ""; }
+        edit.apply();
     }
 
     /** Keeps a title and publication that came with Substack's own word that the post is open to everyone. */
@@ -393,7 +423,7 @@ final class Shelf {
         Runnable lapsed = () -> {
             copies.remove(left, leaving);
             Shelf now = app.shelf;
-            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) { forgetName(link); forgetTitle(link); }
+            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) { forgetName(link); forgetTitle(link); looks().edit().remove(link).apply(); }
         };
         Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
@@ -443,6 +473,7 @@ final class Shelf {
         int before = copies.now();
         changed(() -> copies.clear(before), gone -> {
             reader.prefs.edit().remove("new-titles-" + owner).apply();
+            looks().edit().clear().apply();
             names = null;
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
             if (gone) reader.notice("Everything saved on this phone was deleted");

@@ -91,27 +91,37 @@ final class Menus {
         boolean named = reader.named(row), mine = reader.proven();
         String title = named ? row.optString("headline", row.optString("articleTitle", "Post")) : "Downloaded episode";
         Panel.Builder sheet = sheet(title.isEmpty() ? "Post" : title);
-        saveLines(sheet, row, link);
-        boolean own = Library.allowed(link);
+        boolean own = Library.allowed(link), episode = row.optString("kind").equals("episode");
+        Publication pub = named ? place(row, "article") : null;
+        if (!episode) saveLines(sheet, row, link);
         if (reader.inbox() && own && mine) {
-            boolean read = reader.isRead(link), away = reader.archived.contains(link);
+            boolean read = reader.isRead(link);
             sheet.item(read ? "mail" : "check", read ? "Mark as unread" : "Mark as read",
                 () -> reader.updateMarks(reader.readHere, one, !read, read ? "Marked as unread" : "Marked as read"));
+        }
+        if (episode) {
+            if (app.shelf != null && mine) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true));
+            download(sheet, row);
+            saveLines(sheet, row, link);
+            boolean played = reader.played(row);
+            if (mine) sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
+        } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> reader.openAloud(row.optString("target")));
+        if (named) sheet.item("share", "Share", () -> share(row));
+        if (episode && pub != null) sheet.item("podcast", "Go to show", () -> publication(pub, row));
+        if (reader.inbox() && own && mine) {
+            boolean away = reader.archived.contains(link);
             sheet.item("archive", away ? "Move back to the inbox" : "Archive", away ? null : "On this phone",
                 null, false, () -> reader.updateMarks(reader.archived, one, !away, away ? "Back in the inbox" : "Archived"));
         }
-        if (row.optString("kind").equals("episode")) {
+        if (pub != null) sheet.item("gear", row.optString("pub", pub.host) + " settings",
+            () -> reader.places.options(pub, row.optString("pub"), row.optString("logo")));
+        sheet.line(reader.kit.eyebrow("More"));
+        if (episode) {
             sheet.item("play", "Play", () -> reader.play(row));
-            if (app.shelf != null && mine) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true))
-                .item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
-            download(sheet, row);
-            boolean played = reader.played(row);
-            if (mine) sheet.item("check", played ? "Mark as not played" : "Mark as played", () -> reader.markPlayed(row, !played));
-        } else if (row.optBoolean("aloud")) sheet.item("play", "Listen", () -> app.navigate(row.optString("target")));
-        if (named) sheet.item("share", "Share", () -> share(row));
+            if (app.shelf != null && mine) sheet.item("queue", "Add to Up next", () -> app.shelf.enqueue(row));
+        }
         hide(sheet, link, "Hide this post");
-        Publication pub = named ? place(row, "article") : null;
-        if (pub != null) sheet.item("news", row.optString("pub", pub.host), row.optString("kind").equals("episode") ? "Show" : "Publication", kitChevron(), false, () -> publication(pub, row));
+        if (pub != null && !episode) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub, row));
         sheet.item("globe", "Open original page", () -> original(row));
         show(sheet);
     }
@@ -321,10 +331,10 @@ final class Menus {
     void create() {
         show(sheet("Create")
             .item("edit", "Note", "Short, shows in Home", null, false, () -> app.writeNote())
-            .item("text", "Article", "Goes out from your publication", null, false, app::writeArticle)
+            .item("draft", "Article", "Goes out from your publication", null, false, app::writeArticle)
             .item("video", "Video", () -> studio("Video"))
             .item("podcast", "Podcast episode", () -> studio("Podcast episode"))
-            .item("camera", "Go live", () -> studio("Go live"))
+            .item("radio", "Go live", () -> studio("Go live"))
             .item("mic", "Recording studio", () -> studio("Recording studio")));
     }
 
@@ -353,19 +363,20 @@ final class Menus {
     void inbox() {
         Kit kit = reader.kit;
         boolean unread = reader.category.equals("Unread here"), first = reader.prefs.getBoolean("unreadFirst", false);
-        show(sheet("Inbox options")
+        show(sheet("Inbox")
             .line(kit.eyebrow("Show"))
             .line(kit.choice("All posts", null, !unread, false, () -> { Panel.closeAll(); reader.pick("All"); }))
             .line(kit.choice("Unread only", null, unread, false, () -> { Panel.closeAll(); reader.pick("Unread here"); }))
             .line(kit.eyebrow("Order"))
             .line(kit.choice("Newest first", null, !first, false, () -> order(false)))
             .line(kit.choice("Unread first", null, first, false, () -> order(true)))
-            .item("archive", "Archived on this phone", () -> reader.pick("Archived here"))
-            .item("queue", "Up next", () -> { if (app.shelf != null) app.shelf.queue(); })
             .item("news", "Manage subscriptions", () -> {
                 if (reader.myPath().isEmpty()) app.manageSubscriptions(); else app.navigate(reader.myPath() + "/reads");
             })
-            .item("check", "Mark all as read", reader::markLoadedRead));
+            .item("check", "Mark all as read", reader::markLoadedRead)
+            .line(kit.eyebrow("More"))
+            .item("archive", "Archived on this phone", () -> reader.pick("Archived here"))
+            .item("queue", "Up next", () -> { if (app.shelf != null) app.shelf.queue(); }));
     }
 
     /** The publications in the loaded part of the inbox. */
@@ -421,24 +432,28 @@ final class Menus {
         sheet.item("link", "Copy link", () -> copy(link, "Link copied"))
             .item("search", "Find in post", reader.story::find)
             .item("list", "Contents", reader.story::contents);
-        if (app.shelf != null && app.shelf.mine() && app.shelf.has(link) && app.shelf.copies.has(link)) {
-            boolean fresh = Copies.allowed(reader.page) && !app.shelf.copies.busy(link), old = app.shelf.copies.unmarked(link);
-            if (fresh) sheet.item("download", "Keep a fresh copy", old
-                ? "Your copy is from before the applet noted that a post is open to everyone, so it can't open offline yet. A fresh one can."
-                : "Replaces the copy on this phone once the new one is complete", null, false, reader::keepOffline);
+        boolean mine = app.shelf != null && app.shelf.mine(), copied = mine && app.shelf.has(link) && app.shelf.copies.has(link);
+        boolean fresh = copied && Copies.allowed(reader.page) && !app.shelf.copies.busy(link), old = copied && app.shelf.copies.unmarked(link);
+        if (copied) {
             sheet.item("check", "Kept on this phone", old && !fresh ? "Opens only after Substack confirms your account. Tap to remove the offline copy" : "Tap to remove the offline copy", null, false, () -> {
                 if (app.shelf == null || !app.shelf.mine()) return;
                 app.shelf.copies.remove(link, gone -> {
                     if (!app.isDestroyed()) reader.notice(gone ? "Offline copy removed" : "The offline copy couldn't be removed. Try again.");
                 });
             });
-        } else if (app.shelf != null && app.shelf.mine() && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
+        } else if (mine && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
+        sheet.item("globe", "Open original page", () -> app.site(null))
+            .item("flag", "Report", "On Substack", null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report"));
+        boolean file = Copies.allowed(reader.page);
+        if (fresh || file || pub != null || row.optString("kind").equals("episode")) sheet.line(reader.kit.eyebrow("More"));
+        if (fresh) sheet.item("download", "Keep a fresh copy", old
+                ? "Your copy is from before the applet noted that a post is open to everyone, so it can't open offline yet. A fresh one can."
+                : "Replaces the copy on this phone once the new one is complete", null, false, reader::keepOffline);
         download(sheet, row);
-        if (Copies.allowed(reader.page))
+        if (file)
             sheet.item("download", "Save as a file", "A text file you choose where to put", null, false, this::offlineFile);
         if (pub != null) sheet.item("news", row.optString("pub", pub.host), "Publication", kitChevron(), false, () -> publication(pub, row));
-        show(sheet.item("globe", "Open original page", () -> app.site(null))
-            .item("flag", "Report", null, null, true, () -> app.verifiedVisit(null, "Open the post's menu and choose Report")));
+        show(sheet);
     }
 
     private void offlineFile() {
@@ -499,11 +514,11 @@ final class Menus {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
         box.setPadding(kit.dp(20), 0, kit.dp(20), kit.dp(8));
-        box.addView(slider("Size", 8, (reader.size - 15) / 2, at -> {
+        box.addView(slider("Size", 8, (reader.size - 15) / 2, at -> String.valueOf(15 + at * 2), at -> {
             reader.size = 15 + at * 2;
             reader.prefs.edit().putInt("size", reader.size).apply();
         }));
-        box.addView(slider("Line spacing", 2, reader.spacing, at -> {
+        box.addView(slider("Line spacing", 2, reader.spacing, at -> String.valueOf(Story.LEADING[at]), at -> {
             reader.spacing = at;
             reader.prefs.edit().putInt("spacing", at).apply();
         }));
@@ -536,21 +551,29 @@ final class Menus {
         show(sheet("Text").setView(kit.scroll(sheet)));
     }
 
-    LinearLayout slider(String name, int most, int now, java.util.function.IntConsumer changed) {
+    LinearLayout slider(String name, int most, int now, java.util.function.IntFunction<String> says, java.util.function.IntConsumer changed) {
         Kit kit = reader.kit;
-        LinearLayout box = kit.column();
-        box.addView(kit.text(name, 15, 500, kit.p.ink));
+        LinearLayout box = kit.column(), top = kit.row();
+        top.addView(kit.text(name, 15, 500, kit.p.ink), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView value = kit.text(says.apply(now), 13, 400, kit.p.muted);
+        // The slider reads the value out itself.
+        value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        top.addView(value);
+        box.addView(top);
         android.widget.SeekBar bar = new android.widget.SeekBar(app);
         bar.setMax(most);
         bar.setProgress(now);
         bar.setMinimumHeight(kit.dp(48));
         bar.setContentDescription(name);
+        if (android.os.Build.VERSION.SDK_INT >= 30) bar.setStateDescription(says.apply(now));
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
         bar.setThumbTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
         bar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             public void onStartTrackingTouch(android.widget.SeekBar of) { }
             public void onStopTrackingTouch(android.widget.SeekBar of) { }
             public void onProgressChanged(android.widget.SeekBar of, int at, boolean user) {
+                value.setText(says.apply(at));
+                if (android.os.Build.VERSION.SDK_INT >= 30) bar.setStateDescription(says.apply(at));
                 if (!user) return;
                 changed.accept(at);
                 reader.redraw();
@@ -567,9 +590,18 @@ final class Menus {
     }
 
     /** The filters Substack offers on found posts. The address carries them, so Back returns to the earlier results. */
+    private static final String[] TIMES = {"Any time", "Past day", "Past week", "Past month", "Past year"}, CODES = {"", "day", "week", "month", "year"};
+
+    /** What a search for posts is narrowed to: when, and from whom. */
+    static String[] narrowed(String route) {
+        String time = TIMES[0];
+        for (int i = 1; i < CODES.length; i++) if (route.endsWith("&dateRange=" + CODES[i])) time = TIMES[i];
+        return new String[]{time, route.contains("&filter=subscribed") ? "Only my subscriptions" : "All publications"};
+    }
+
     void searchFilter() {
         String route = reader.destination, base = route.split("&", 2)[0];
-        String[] times = {"Any time", "Past day", "Past week", "Past month", "Past year"}, codes = {"", "day", "week", "month", "year"};
+        String[] times = TIMES, codes = CODES;
         int[] at = {0, route.contains("&filter=subscribed") ? 1 : 0};
         for (int i = 1; i < codes.length; i++) if (route.endsWith("&dateRange=" + codes[i])) at[0] = i;
         LinearLayout box = reader.kit.column();
@@ -581,7 +613,7 @@ final class Menus {
                 TextView name = reader.kit.eyebrow(group == 0 ? "When" : "From");
                 name.setPadding(reader.dp(20), reader.dp(10), reader.dp(20), reader.dp(4));
                 box.addView(name);
-                box.addView(chips(group == 0 ? times : new String[]{"Everyone", "Your subscriptions"}, at[group], i -> { at[of] = i; draw[0].run(); }));
+                box.addView(chips(group == 0 ? times : new String[]{"All publications", "Only my subscriptions"}, at[group], i -> { at[of] = i; draw[0].run(); }));
             }
         };
         draw[0].run();

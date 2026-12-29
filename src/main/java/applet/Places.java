@@ -18,6 +18,12 @@ final class Places {
 
     void open(Publication pub, String name, String logo) { open(pub, name, logo, null, "", 0); }
 
+    /** The publication's own options, over its page. */
+    void options(Publication pub, String name, String logo) {
+        open(pub, name, logo);
+        open.getLast().options();
+    }
+
     void archive(Publication pub, String name, String logo) { open(pub, name, logo, null, "", Place.ARCHIVE); }
 
     private void open(Publication pub, String name, String logo, Boolean subscribed, String plan, int tab) {

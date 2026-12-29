@@ -15,7 +15,7 @@ import java.util.Set;
  */
 final class Erasure {
     private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-",
-        "reading-marks-", "editor-interruption-"};
+        "reading-marks-", "editor-interruption-", "saved-looks-"};
     private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing", BEGUN = "removals-begun", CHECKED = "removals-checked-";
     /** Accounts a removal is running for in this process. */
     private static final Set<String> running = new HashSet<>();

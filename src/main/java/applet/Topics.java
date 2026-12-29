@@ -99,6 +99,10 @@ final class Topics {
             String end = route.endsWith("/rising") ? "/rising" : "/paid";
             box.addView(kit.chips(kit.chip(topic == null ? "All topics" : "Change topic", false, true,
                 () -> all("Topic", next -> app.navigate(next == null ? EVERY : "/leaderboard/" + next.slug + end)))));
+        } else if (route.startsWith("/search/") && route.contains("?searching=all_posts")) {
+            String[] now = Menus.narrowed(route);
+            box.addView(kit.chips(kit.chip(now[0], !now[0].equals("Any time"), true, reader.menus::searchFilter),
+                kit.chip(now[1], !now[1].equals("All publications"), true, reader.menus::searchFilter)));
         } else if (feed(route) && page != null && page.optJSONArray("people") != null) people(box, page.optJSONArray("people"));
     }
 

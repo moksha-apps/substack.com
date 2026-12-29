@@ -571,8 +571,8 @@ final class ArticleDraft {
         if (body.getText().getSpans(0, body.length(), PictureSpan.class).length > 0) menu.item("image", "Pictures", this::pictures);
         show(menu
             .item("eye", "Preview", this::preview)
-            .item("refresh", "Older versions", this::versions)
-            .item("hash", "Count", null, kit.mono(DraftText.count(body.getText().toString()).split(" · ")[0], kit.p.muted), false, this::count)
+            .item("clock", "Older versions", this::versions)
+            .item("info", "Count", null, kit.mono(DraftText.count(body.getText().toString()).split(" · ")[0], kit.p.muted), false, this::count)
             .item("mail", "Email header and footer", this::email)
             .item("copy", "Copy the text", this::copy)
             .item("gear", "Post settings", "Cover, address, section, tags and time", null, false, this::settle)
@@ -591,7 +591,7 @@ final class ArticleDraft {
         String[][] rows = {{"Words", label.substring(0, split).replaceAll("\\D", "")},
             {"Characters", String.format("%,d", DraftText.plain(source).length())}, {"Reading time", label.substring(split + 3).replace(" read", "")}};
         for (String[] row : rows) box.addView(kit.line((View) null, row[0], null, kit.mono(row[1], kit.p.ink), kit.p.ink, null));
-        show(sheet("Count").setView(box));
+        show(sheet("This article").setView(box));
     }
 
     private void email() {
@@ -599,18 +599,20 @@ final class ArticleDraft {
         Article before = snapshot();
         LinearLayout box = kit.column();
         box.setPadding(kit.dp(16), kit.dp(4), kit.dp(16), kit.dp(20));
-        box.addView(kit.note("These only show in the email, not on the web."));
         for (EditText field : new EditText[]{header, footer}) {
             if (field.getParent() instanceof android.view.ViewGroup old) old.removeView(field);
             field.setMinLines(3);
             field.setGravity(Gravity.TOP | Gravity.START);
             labelled(box, field == header ? "Header" : "Footer", field);
         }
+        TextView where = kit.note("Only shows in the email, not on the web.");
+        where.setPadding(0, kit.dp(10), 0, 0);
+        box.addView(where);
         boolean[] kept = {false};
         Panel[] shown = {null};
         View done = kit.button("Save", null, Kit.Look.FILLED, true, () -> { kept[0] = true; shown[0].dismiss(); });
-        sheet = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Email header and footer")
-            .header(kit.header("Email header and footer", () -> shown[0].cancel(), done)).setView(kit.scroll(box))
+        sheet = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Email text")
+            .header(kit.header("Email text", () -> shown[0].cancel(), done)).setView(kit.scroll(box))
             .setOnDismissListener(() -> {
                 if (kept[0] || over) return;
                 header.setText(before.header());
@@ -733,7 +735,7 @@ final class ArticleDraft {
         show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older versions").setView(kit.scroll(list)));
     }
 
-    private static String big(String words) { return Character.toUpperCase(words.charAt(0)) + words.substring(1); }
+    static String big(String words) { return Character.toUpperCase(words.charAt(0)) + words.substring(1); }
 
     private void restore(Article old, String time) {
         Panel list = sheet;

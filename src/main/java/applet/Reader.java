@@ -519,6 +519,7 @@ final class Reader {
         filterRows();
         adapter.notifyDataSetChanged();
         if (episodesLine != null) { episodesLine.removeAllViews(); fillEpisodes(); }
+        if (requests != null) requests.setVisibility(category.equals("All") ? View.VISIBLE : View.GONE);
         list.setSelection(0);
         settleMore();
         bars.strip();
@@ -876,6 +877,9 @@ final class Reader {
         });
     }
 
+    /** Substack says nothing is at the open address. */
+    boolean missed() { return page == null && !gone.isEmpty() && gone.equals(destination); }
+
     private View missing() {
         String link = currentLink();
         TextView saved = app.shelf != null && (app.shelf.mine() && app.shelf.has(link) || app.shelf.copies.has(link))
@@ -951,9 +955,9 @@ final class Reader {
             if (destination.equals("/inbox/podcasts/saved")) return new String[]{"Nothing saved yet", "Save an episode on Substack to come back to it here.", "podcasts"};
             if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
             if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
-            if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", app.hasKept() ? "saved" : "site"};
+            if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are in Saved, on this phone.", "saved"};
             if (destination.equals(Topics.FOLLOWING)) return new String[]{"Nothing from people you follow yet", "Follow a few writers and their notes show here.", "people"};
-            if (destination.equals("/inbox/paid")) return new String[]{"No paid posts yet", "Posts from publications you pay for show here.", "explore"};
+            if (destination.equals("/inbox/paid")) return new String[]{"You're all caught up", "Paid posts from publications you pay for show here.", "explore"};
             if (destination.equals("/inbox/history")) return new String[]{"Nothing read yet", "Posts you open show here.", "explore"};
             if (inbox()) return new String[]{"No letters yet", "Subscribe to a publication and its posts arrive here.", "explore"};
             if (destination.equals("/chat")) return new String[]{"No chats yet", "Write to someone, or join a chat from a publication you read.", "message"};
@@ -1178,6 +1182,7 @@ final class Reader {
         restoreListPosition();
         dock();
         refreshing(false);
+        if (article) begin(path);
     }
 
     private JSONObject coming;
@@ -1324,13 +1329,18 @@ final class Reader {
             box.addView(kit.banner(lost ? "info" : "offline", lost ? "The original is gone from substack.com. This is the text you saved."
                 : "Saved copy from " + day + "." + (app.offline() ? " You're offline." : ""), lost ? null : "Retry", app::reload));
         } else if (app.offline()) box.addView(kit.banner("offline", "You're offline. This is what was loaded last.", "Retry", app::reload));
-        if (path.equals("/activity") && !app.getSystemService(android.app.NotificationManager.class).areNotificationsEnabled())
-            box.addView(kit.banner("belloff", "This phone blocks alerts from the applet.", "Turn on", this::alerts));
+        if (path.equals("/activity") && proven() && !prefs.getBoolean("toldAlerts", false))
+            box.addView(kit.banner("belloff", "The applet can't send alerts to this phone.", "Choose", you::told));
         if (path.equals("/inbox/saved") || path.equals("/inbox/podcasts/saved"))
-            box.addView(kit.banner("info", "This is Substack's own list. The applet keeps its own too.", "Open Saved",
+            box.addView(kit.banner("folder", "This is Substack's own list. Categories and notes live in Saved, on this phone.", "Open Saved",
                 () -> { if (app.shelf != null) app.shelf.browse(); }));
-        if (path.equals("/chat")) box.addView(kit.line("mail", "Message requests", "From people you don't follow", kit.chevron(),
-            () -> app.verifiedVisit(null, "Open Requests in Chat to review them")));
+        requests = null;
+        if (path.equals("/chat")) {
+            requests = kit.line("mail", "Message requests", "From people you don't follow", kit.chevron(),
+                () -> app.verifiedVisit(null, "Open Requests in Chat to review them"));
+            requests.setVisibility(category.equals("All") ? View.VISIBLE : View.GONE);
+            box.addView(requests);
+        }
         topics.head(box, path, page);
         if (path.equals("/inbox/media") || path.startsWith("/inbox/podcasts")) {
             episodesLine = kit.column();
@@ -1341,6 +1351,7 @@ final class Reader {
     }
 
     private LinearLayout episodesLine;
+    private View requests;
 
     private void fillEpisodes() {
         View play = playAllLine();
@@ -1348,7 +1359,7 @@ final class Reader {
     }
 
     private void showOrder() {
-        Panel.Builder sheet = readerDialog().kind(Panel.Kind.SHEET).setTitle("Order");
+        Panel.Builder sheet = readerDialog().kind(Panel.Kind.SHEET).setTitle("Episodes");
         boolean oldest = prefs.getBoolean("oldestFirst", false);
         for (boolean way : new boolean[]{false, true})
             sheet.line(kit.choice(way ? "Oldest first" : "Newest first", null, way == oldest, false, () -> {
@@ -1381,7 +1392,7 @@ final class Reader {
         line.setBackground(kit.ruled(paper));
         line.addView(kit.text(label, 14, 500, muted), new LinearLayout.LayoutParams(0, -2, 1));
         if (show) line.addView(kit.icon("sort", "Order", kit.p.ink, this::showOrder));
-        if (!links.isEmpty()) line.addView(kit.button("Play all", "play", Kit.Look.OUTLINED, true, () -> playAll(links)));
+        if (!links.isEmpty()) line.addView(kit.button("Play all", "play", Kit.Look.FILLED, true, () -> playAll(links)));
         return line;
     }
 
@@ -1425,7 +1436,17 @@ final class Reader {
 
     // Pictures
 
-    void photo(ImageView from, String src, JSONObject row) { Photo.open(this, from, src, row); }
+    void photo(ImageView from, String src, JSONObject row) { Photo.open(this, from, src, row, caption(row)); }
+
+    /** The words the writer put under this picture. */
+    private String caption(JSONObject row) {
+        JSONArray rows = article ? rows() : null;
+        for (int i = 0; rows != null && i + 1 < rows.length(); i++) if (rows.opt(i) == row) {
+            JSONObject next = rows.optJSONObject(i + 1);
+            return next.optString("kind").equals("figcaption") ? next.optString("text") : "";
+        }
+        return "";
+    }
 
     void previewImage(android.graphics.Bitmap image, String title) {
         if (page == null) return;
@@ -1505,6 +1526,24 @@ final class Reader {
     }
 
     private Voice voice;
+
+    /** A row's Listen opens the post and presses its play button once, unless that takes long or something else happens first. */
+    void openAloud(String target) {
+        app.navigate(target);
+        aloud = target;
+        aloudAt = android.os.SystemClock.elapsedRealtime();
+    }
+
+    private String aloud = "";
+    private long aloudAt;
+
+    void hush() { aloud = ""; }
+
+    private void begin(String path) {
+        boolean now = !aloud.isEmpty() && aloud.equals(path) && android.os.SystemClock.elapsedRealtime() - aloudAt < 15000;
+        aloud = "";
+        if (now) list.post(() -> { if (page != null && path.equals(page.optString("path")) && !app.heldBack()) listen(); });
+    }
 
     void startVoice() {
         if (page == null || !article || note) return;

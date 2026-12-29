@@ -15,6 +15,8 @@ final class Library {
         String note = "";
         /** The title and publication Substack shows to everyone. Empty when nothing said so, and never taken from the text. */
         String title = "", pub = "";
+        /** How the post looked when it was saved, on its way to the store for that. It is no part of the list. */
+        String look = "";
         final Set<String> tags = new LinkedHashSet<>();
 
         Item(String link, String author, String text, long saved) {

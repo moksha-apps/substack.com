@@ -170,10 +170,10 @@ final class Settings {
         return many.isEmpty() ? null : many.toLowerCase(Locale.ROOT).contains("subscriber") ? many : many + (many.equals("1") ? " subscriber" : " subscribers");
     }
 
-    private void alerts() {
+    void alerts() {
         LinearLayout box = kit.column();
         box.addView(heading("On this phone"));
-        box.addView(kit.line("bell", "Allow alerts", "Android's settings for this applet", kit.chevron(), () -> phoneAlerts(reader, app)));
+        box.addView(kit.line("bell", "Playback controls", "The only thing the applet shows among your notifications", kit.chevron(), () -> phoneAlerts(reader, app)));
         box.addView(heading("Chosen on Substack"));
         box.addView(there("New posts, replies and likes", "Choose Notifications"));
         box.addView(there("Quiet hours", "Choose Notifications, then the hours to hold them"));
@@ -200,7 +200,7 @@ final class Settings {
 
     private void reading() {
         LinearLayout box = kit.column();
-        LinearLayout size = reader.menus.slider("Text size", 8, (reader.size - 15) / 2, at -> {
+        LinearLayout size = reader.menus.slider("Text size", 8, (reader.size - 15) / 2, at -> String.valueOf(15 + at * 2), at -> {
             reader.size = 15 + at * 2;
             reader.prefs.edit().putInt("size", reader.size).apply();
         });

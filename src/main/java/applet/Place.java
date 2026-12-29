@@ -696,7 +696,7 @@ final class Place {
             .item("share", "Another app", () -> reader.menus.shareUrl(pub.home)).show();
     }
 
-    private void options() {
+    void options() {
         sheet(name)
             .item("bell", "Alerts and email", "On Substack", null, false, this::manage)
             .item("list", "Sections", "On Substack", null, false, this::manage)

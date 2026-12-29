@@ -198,7 +198,8 @@ final class Talk {
             kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.verifiedVisit(null, "Read the discussion here"))));
         else if (everyone != null || source != null && settled) {
             if (allowed.equals("only_paid")) blank.addView(kit.empty(false, "Only paid subscribers can comment", "Nobody has written here yet."));
-            else blank.addView(kit.empty(false, "No comments yet", reader.page.optBoolean("locked") ? "Nobody has written here yet." : "Be the first to say something."));
+            else blank.addView(kit.empty(false, "No comments yet", reader.page.optBoolean("locked") ? "Nobody has written here yet." : "Say the first thing.",
+                reader.page.optBoolean("open") && selected("original") != null ? kit.button("Write a comment", Kit.Look.FILLED, () -> app.writeReply("original")) : null));
         } else blank.addView(kit.skeleton(5, true, false));
     }
 
@@ -217,18 +218,32 @@ final class Talk {
         if (locked && !allowed.equals("only_paid")) {
             box.addView(kit.beside(kit.note("Substack doesn't let this account comment here."), kit.button("See why", "globe", Kit.Look.PLAIN, true, () -> app.verifiedVisit(null, "Open the comments to see who can write"))));
         }
-        if (allowed.equals("only_paid")) {
-            box.addView(kit.beside(kit.note("Only paid subscribers can comment."), kit.button("See plans", null, Kit.Look.PLAIN, true, reader.story::plans)));
+        if (allowed.equals("only_paid") && !reader.page.optBoolean("open")) {
+            box.addView(kit.note("Only paid subscribers can comment."));
+            LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
+            under.topMargin = kit.dp(8);
+            box.addView(kit.button("See plans", Kit.Look.OUTLINED, reader.story::plans), under);
+            if (!hasDraft("original")) return;
+            ((LinearLayout.LayoutParams) under).bottomMargin = kit.dp(8);
         }
         if (locked && !hasDraft("original")) return;
         TextView write = kit.text(hasDraft("original") ? "Continue your comment" : "Write a comment", 16, 400, kit.p.muted);
         write.setGravity(Gravity.CENTER_VERTICAL);
         write.setMinHeight(kit.dp(48));
-        write.setPadding(kit.dp(14), 0, kit.dp(14), 0);
+        write.setPaddingRelative(kit.dp(reader.myName().isEmpty() ? 14 : 46), 0, kit.dp(14), 0);
         write.setBackground(kit.touch(kit.outline(kit.p.paper, kit.p.edge, 3), 3));
         Kit.role(write, android.widget.Button.class);
         kit.tap(write, () -> app.writeReply("original"));
-        box.addView(write, -1, -2);
+        android.widget.FrameLayout field = new android.widget.FrameLayout(app);
+        field.addView(write, -1, -2);
+        if (!reader.myName().isEmpty()) {
+            View me = reader.cards.face(reader.myFace(), reader.myName(), 24, true);
+            me.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            android.widget.FrameLayout.LayoutParams at = new android.widget.FrameLayout.LayoutParams(kit.dp(24), kit.dp(24), Gravity.CENTER_VERTICAL | Gravity.START);
+            at.setMarginStart(kit.dp(12));
+            field.addView(me, at);
+        }
+        box.addView(field, -1, -2);
     }
 
     private View comment(JSONObject row) {

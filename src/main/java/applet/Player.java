@@ -305,7 +305,13 @@ final class Player extends LinearLayout {
         List<TextView> chips = new java.util.ArrayList<>();
         java.util.function.DoubleConsumer mark = speed -> {
             value.setText(number(speed) + "×");
-            for (int i = 0; i < chips.size(); i++) chips.get(i).setSelected(Double.parseDouble(SPEEDS[i]) == speed);
+            for (int i = 0; i < chips.size(); i++) {
+                boolean on = Double.parseDouble(SPEEDS[i]) == speed;
+                TextView chip = chips.get(i);
+                chip.setSelected(on);
+                chip.setTextColor(on ? kit.p.onAccent : kit.p.accent);
+                chip.setBackground(kit.touch(on ? kit.shape(kit.p.accent, 3) : kit.outline(kit.p.card, kit.p.edge, 3), 3));
+            }
         };
         for (String speed : SPEEDS) {
             TextView pick = kit.button(speed + "×", null, Kit.Look.OUTLINED, true, () -> {

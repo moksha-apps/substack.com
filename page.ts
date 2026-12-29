@@ -1089,7 +1089,10 @@ function extract(doc: Document, profile: string, visible: number) {
     data.closed = !!thread && (thread.matches('[data-comments-disabled="true"]') ||
       !!thread.querySelector('[data-comments-disabled="true"]'));
     // The box for writing is there, and its button says that this account can't use it.
-    if (thread?.querySelector('form.comment-input-form button[class*="lockedInput-"]')) Object.assign(data, {locked: true});
+    const writing = thread?.querySelector('form.comment-input-form');
+    if (writing?.querySelector('button[class*="lockedInput-"]')) Object.assign(data, {locked: true});
+    // Only an actual box says that this account may write where others need to pay.
+    else if (writing?.querySelector('textarea:not([disabled]),[contenteditable="true"]')) Object.assign(data, {open: true});
     // Access and completeness cannot be inferred from the last visible paragraph.
     data.overflow = true;
   } else if (directory && filter) {

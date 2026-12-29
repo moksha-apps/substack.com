@@ -82,12 +82,11 @@ final class Bars {
             bar = kit.header("Substack", null, gear);
         } else if (route.startsWith("/search/")) {
             String query = android.net.Uri.decode(route.split("[?]", 2)[0].substring("/search/".length()));
-            boolean narrowed = route.contains("&");
-            bar = kit.header(query, app::back, route.contains("?searching=all_posts")
-                ? kit.icon("filter", narrowed ? "Filter posts, on" : "Filter posts", narrowed ? kit.p.accent : kit.p.ink, reader.menus::searchFilter) : null,
-                kit.icon("search", "Search again", kit.p.ink, reader::search));
+            bar = kit.header(query, app::back, kit.icon("search", "Search again", kit.p.ink, reader::search));
         } else if (reader.subscriptions()) {
             bar = kit.header("Subscriptions", app::back, kit.icon("sort", "Sort subscriptions", kit.p.ink, reader.menus::subscriptions));
+        } else if (MainActivity.isProfile(route) && reader.missed()) {
+            bar = kit.header("", app::back);
         } else if (MainActivity.isProfile(route)) {
             boolean own = reader.own();
             bar = kit.header(own ? "" : route.split("/")[1], app::back,
@@ -372,39 +371,11 @@ final class Bars {
         footer.setBackground(back);
         for (int i = 0; i < 5; i++) {
             String route = ROUTES[i];
-            FrameLayout cell = new FrameLayout(app) {
-                private final android.graphics.Paint paint = new android.graphics.Paint();
-                @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
-                    super.dispatchDraw(canvas);
-                    if (!isSelected()) return;
-                    paint.setColor(kit.p.accent);
-                    canvas.drawRect(getWidth() * .26f, 0, getWidth() * .74f, kit.dp(2), paint);
-                }
-            };
-            cell.setWillNotDraw(false);
-            cell.setBackground(kit.touch(null, 0));
-            LinearLayout stack = kit.column();
-            stack.setGravity(Gravity.CENTER);
-            icons[i] = kit.glyph(ICONS[i], kit.p.muted, 22);
-            stack.addView(icons[i], kit.dp(22), kit.dp(22));
-            TextView label = labels[i] = kit.capped(kit.text(NAMES[i], 11, 500, kit.p.muted), 11, 1.3f);
-            label.setPadding(0, kit.dp(3), 0, 0);
-            Kit.clamp(label, 1);
-            cell.setMinimumHeight(kit.dp(56));
-            // The label sits beside the stack so its parent is the tab itself.
-            stack.setPadding(0, 0, 0, kit.dp(15));
-            cell.addView(stack, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
-            cell.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
-            ((FrameLayout.LayoutParams) label.getLayoutParams()).bottomMargin = kit.dp(7);
-            View dot = badges[i] = new View(app);
-            dot.setBackground(kit.shape(kit.p.red, 3));
-            dot.setVisibility(View.GONE);
-            FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(kit.dp(9), kit.dp(9), Gravity.CENTER_HORIZONTAL | Gravity.TOP);
-            corner.leftMargin = kit.dp(12);
-            corner.topMargin = kit.dp(9);
-            cell.addView(dot, corner);
-            cell.setContentDescription(NAMES[i]);
-            Kit.role(cell, android.widget.Button.class);
+            FrameLayout cell = cell(kit, i);
+            View[] parts = (View[]) cell.getTag();
+            icons[i] = (ImageView) parts[0];
+            labels[i] = (TextView) parts[1];
+            badges[i] = parts[2];
             int index = i;
             cell.setOnClickListener(v -> {
                 if (route.equals(reader.destination)) reader.toTop();
@@ -413,5 +384,69 @@ final class Bars {
             });
             footer.addView(cell, new LinearLayout.LayoutParams(0, kit.dp(app.getResources().getConfiguration().fontScale > 1.15f ? 64 : 58), 1));
         }
+    }
+
+    /** One tab: its icon above its name, with a dot for something new. */
+    private FrameLayout cell(Kit kit, int i) {
+        FrameLayout cell = new FrameLayout(app) {
+            private final android.graphics.Paint paint = new android.graphics.Paint();
+            @Override protected void dispatchDraw(android.graphics.Canvas canvas) {
+                super.dispatchDraw(canvas);
+                if (!isSelected()) return;
+                paint.setColor(kit.p.accent);
+                canvas.drawRect(getWidth() * .26f, 0, getWidth() * .74f, kit.dp(2), paint);
+            }
+        };
+        cell.setWillNotDraw(false);
+        cell.setBackground(kit.touch(null, 0));
+        LinearLayout stack = kit.column();
+        stack.setGravity(Gravity.CENTER);
+        ImageView icon = kit.glyph(ICONS[i], kit.p.muted, 22);
+        stack.addView(icon, kit.dp(22), kit.dp(22));
+        TextView label = kit.capped(kit.text(NAMES[i], 11, 500, kit.p.muted), 11, 1.3f);
+        label.setPadding(0, kit.dp(3), 0, 0);
+        Kit.clamp(label, 1);
+        cell.setMinimumHeight(kit.dp(56));
+        // The label sits beside the stack so its parent is the tab itself.
+        stack.setPadding(0, 0, 0, kit.dp(15));
+        cell.addView(stack, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
+        cell.addView(label, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM));
+        ((FrameLayout.LayoutParams) label.getLayoutParams()).bottomMargin = kit.dp(7);
+        View dot = new View(app);
+        dot.setBackground(kit.shape(kit.p.red, 3));
+        dot.setVisibility(View.GONE);
+        FrameLayout.LayoutParams corner = new FrameLayout.LayoutParams(kit.dp(9), kit.dp(9), Gravity.CENTER_HORIZONTAL | Gravity.TOP);
+        corner.leftMargin = kit.dp(12);
+        corner.topMargin = kit.dp(9);
+        cell.addView(dot, corner);
+        cell.setContentDescription(NAMES[i]);
+        Kit.role(cell, android.widget.Button.class);
+        cell.setTag(new View[]{icon, label, dot});
+        return cell;
+    }
+
+    /** The same five tabs under a page that lies above the reader. A tap closes that page first. */
+    LinearLayout copy() {
+        Kit kit = reader.kit;
+        LinearLayout row = kit.row();
+        row.setBackground(footer.getBackground().getConstantState().newDrawable());
+        for (int i = 0; i < 5; i++) {
+            FrameLayout cell = cell(kit, i);
+            View[] parts = (View[]) cell.getTag();
+            View live = (View) labels[i].getParent();
+            if (live.isSelected()) {
+                cell.setSelected(true);
+                ((TextView) parts[1]).setTextColor(kit.p.accent);
+                ((TextView) parts[1]).setTypeface(kit.face(700));
+                Glyph glyph = (Glyph) ((ImageView) parts[0]).getDrawable();
+                glyph.color(kit.p.accent);
+                glyph.fill(Palette.fade(kit.p.accent, .16f));
+            }
+            parts[2].setVisibility(badges[i].getVisibility());
+            cell.setContentDescription(live.getContentDescription());
+            cell.setOnClickListener(v -> { Panel.closeAll(); live.performClick(); });
+            row.addView(cell, new LinearLayout.LayoutParams(0, live.getLayoutParams().height, 1));
+        }
+        return row;
     }
 }

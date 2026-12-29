@@ -716,6 +716,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void navigate(String target) {
+        reader.hush();
         if (sensitive(target)) { reader.openSection(target); return; }
         reopen = "";
         trip = null;
@@ -1932,6 +1933,7 @@ public final class MainActivity extends ComponentActivity {
             signing = false;
         }
         playback.hide();
+        reader.hush();
         invalidate();
         super.onStop();
     }
