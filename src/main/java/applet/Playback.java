@@ -859,13 +859,6 @@ final class Playback implements Tape.Screen {
     void lapse() { tape.lapse(); }
 
     /**
-     * The proof is gone, or the next page hasn't given one yet. A page that is being replaced by another one of the same
-     * account always comes through here. It goes on until that page has answered or its time is up, and nothing new
-     * begins meanwhile.
-     */
-    void revoked() { if (!tape.unsure()) lapse(); }
-
-    /**
      * No account is proved, so the player is not shown and what it played is paused. A download that was started without
      * an account has no proof to lose. It only needs controls that Android really shows.
      */

@@ -1040,6 +1040,8 @@ final class Reader {
 
     private static boolean held(String status) { return status.equals(HELD) || status.equals(WITHHELD); }
 
+    /** Whether what is open is the copy kept on this phone. */
+    boolean opensCopy() { return copied() != null; }
     private JSONObject copied() { return page != null && page.has("copied") ? page : null; }
 
     /** Shows the copy kept on this phone. False when there is none. */

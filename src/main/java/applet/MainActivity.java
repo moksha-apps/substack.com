@@ -580,15 +580,35 @@ public final class MainActivity extends ComponentActivity {
             boolean stopping = !account.getVerified() && started && !onScreen();
             boolean lost = !account.getVerified() && (epoch != null || observedScope != null || reader.previewing());
             if (!account.getVerified()) {
-                // Our own load puts the proof of the page before it away, and that page may still finish its way out.
-                if (lost || stopping || carried == null) reader.settle();
-                playback.revoked();
+                CompletableFuture<Boolean> load = asked;
+                epoch = null;
+                if (lost || stopping || load == null || load.isDone()) withdrawn(lost, stopping);
+                // Our own load puts the proof of the page before it away, and then it is done in the same step. So the
+                // next step knows. A proof that went while the load still waits was taken away by something else.
+                else handler.postAtFrontOfQueue(() -> { if (load == asked && !load.isDone()) withdrawn(false, false); });
+                return;
             }
-            if (lost || account.getVerified() && epoch != null && !epoch.equals(account.getEpoch())) {
-                askOnceMore(!stopping);
-            }
-            epoch = account.getVerified() ? account.getEpoch() : null;
+            if (epoch != null && !epoch.equals(account.getEpoch())) askOnceMore(true);
+            epoch = account.getEpoch();
         }
+    }
+
+    /** The load that a page move asked for. The browser starts it a moment later. */
+    private CompletableFuture<Boolean> asked;
+
+    /** The proof was taken away, and not by the page move itself. What moves is finished and what sounds ends at once. */
+    private void withdrawn(boolean lost, boolean stopping) {
+        reader.settle();
+        playback.lapse();
+        arriving = false;
+        if (lost) { askOnceMore(!stopping); return; }
+        // Between two pages nobody is proved yet. The load goes on, but nothing of the page before it stays.
+        carried = null;
+        Snack.clear(this);
+        playback.aside();
+        if (reader.opensCopy()) return; // A post kept on this phone needs no proof.
+        reader.wipe();
+        reader.message("Checking your account…", false);
     }
 
     /**
@@ -905,6 +925,8 @@ public final class MainActivity extends ComponentActivity {
         if (standing()) leavePage(); else loseProof();
         epoch = samePageEpoch;
         long ticket = generation;
+        asked = null;
+        arriving = arrived = false;
         if (returned && leaving != null) leaving.ticket = ticket;
         returned = false;
         reader.destination(path);
@@ -918,19 +940,78 @@ public final class MainActivity extends ComponentActivity {
         else {
             reader.message("Opening Substack…", false);
         }
-        boolean loads = dirty;
+        boolean loads = arriving = dirty;
         // No page of Substack's loads or is read before the browser said that it is silent.
         playback.silent(quiet -> {
             if (!current(ticket)) return;
             if (!quiet) { fail(ticket); return; }
-            CompletableFuture<Boolean> ready = loads ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
+            CompletableFuture<Boolean> ready = loads ? asked = session.loadPath("main", path) : CompletableFuture.completedFuture(true);
             ready.whenCompleteAsync((ok, error) -> {
                 if (!current(ticket)) return;
                 if (error != null || !ok) fail(ticket);
-                // The page before this one could still answer until now, and its proof says nothing about this one.
+                else if (loads) arrive(ticket, SystemClock.elapsedRealtime() + 14000);
                 else prove(ticket, SystemClock.elapsedRealtime() + 14000);
             }, main);
         });
+    }
+
+    /** One document of the site: a name that no other one has, and whether it has finished loading. */
+    private record Site(String id, boolean ready) {
+        static Site of(String json) {
+            try {
+                JSONObject answer = new JSONObject(json);
+                return new Site(answer.getString("id"), answer.getBoolean("ready"));
+            } catch (org.json.JSONException wrong) { throw new IllegalArgumentException(wrong); }
+        }
+    }
+
+    /** The last document that a page move brought. */
+    private String document;
+
+    /**
+     * Whether the next page is still on its way, so that no account is no answer yet. And whether it has finished
+     * loading without naming one. Both belong to one move.
+     */
+    private boolean arriving, arrived;
+
+    /**
+     * The page before this one can still answer for a moment after the load began. If it proved the account, its end
+     * would look like a loss. So the account is only asked for once another document is there.
+     */
+    private void arrive(long ticket, long deadline) {
+        if (!current(ticket)) return;
+        long since = SystemClock.elapsedRealtime();
+        session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
+            if (!current(ticket)) return;
+            long now = SystemClock.elapsedRealtime();
+            if (failure == null && !site.id.equals(document)) document = site.id;
+            else {
+                // Between two documents nothing can answer, and that is said at once. A silence is something else.
+                boolean between = failure == null || now - since < 4500;
+                if (!between || offline() || now >= deadline) noAnswer();
+                if (!offline() && now < deadline) { handler.postDelayed(() -> arrive(ticket, deadline), pace(deadline)); return; }
+            }
+            prove(ticket, deadline);
+        }, main);
+    }
+
+    /** Nobody was named. If the page hasn't finished loading, it can still do so. Otherwise what sounds ends here. */
+    private void unnamed(long ticket, long deadline) {
+        long since = SystemClock.elapsedRealtime();
+        session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
+            if (!current(ticket)) return;
+            if (failure == null ? !site.ready : SystemClock.elapsedRealtime() - since < 4500) { outSince = 0; unproved(ticket, deadline); }
+            // It may have finished after the account was asked for, so that is asked for once more.
+            else if (failure == null && !arrived) { arrived = true; prove(ticket, deadline); }
+            else { noAnswer(); askSignedOut(ticket, deadline); }
+        }, main);
+    }
+
+    /** Nothing says any more that the account is still there. The sound ends, and only a new press starts it again. */
+    private void noAnswer() {
+        arriving = false;
+        reader.settle(); // The page before this one doesn't move on with its rows.
+        playback.lapse();
     }
 
     private String keptRoute;
@@ -949,15 +1030,18 @@ public final class MainActivity extends ComponentActivity {
             if (error != null || scope.isEmpty()) {
                 // An earlier copy is only shown under a proof, so it goes with it.
                 if (reader.previewing()) {
+                    noAnswer();
                     carried = null;
                     reader.wipe();
                     reader.message("Checking your account…", false);
                 }
-                playback.revoked();
+                if (error != null || offline() || !arriving) noAnswer();
                 if (error != null || offline()) { outSince = 0; unproved(ticket, deadline); }
+                else if (arriving) unnamed(ticket, deadline);
                 else askSignedOut(ticket, deadline);
                 return;
             }
+            arriving = false;
             signing = out = chosen = false;
             outSince = 0;
             outcome = null;

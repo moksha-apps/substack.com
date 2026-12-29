@@ -1440,6 +1440,10 @@ startAgent(definePageModule({
       return doc.location.origin === 'https://substack.com' && doc.location.pathname === '/' && !!owner(doc) &&
         doc.querySelectorAll(createSelector).length === 1;
     },
+    // Tells one document from the next, and whether it has finished loading. It says nothing about who is signed in.
+    document(_args: Record<string, never>, doc: Document) {
+      return {id: String(doc.defaultView?.performance.timeOrigin ?? ''), ready: doc.readyState === 'complete'};
+    },
     // Says that nobody is signed in only when Substack's own session data says so outright.
     // A Sign in button proves nothing: it can be drawn before the account is, or stand in a sheet.
     accountState(_args: Record<string, never>, doc: Document) {
