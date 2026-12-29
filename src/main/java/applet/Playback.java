@@ -105,7 +105,8 @@ final class Playback implements Tape.Screen {
 
     /**
      * The person leaves the applet: for Home or another app, because the screen goes off, or for a site page, a list of
-     * apps or a file picker that was opened from here. Whatever plays or gets ready stays behind, paused.
+     * apps or a file picker that was opened from here. A page that turns into another one by itself counts as well.
+     * Whatever plays or gets ready stays behind, paused.
      */
     void leaving() {
         if (tape.on()) tape.rest();

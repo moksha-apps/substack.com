@@ -1237,10 +1237,12 @@ public final class MainActivity extends ComponentActivity {
                     return;
                 }
                 if (!samePage(path, actual)) {
+                    // Nobody asked for this page. Silence comes before anything else, also when this one was proved before.
+                    reader.hush();
+                    if (observedScope == null) playback.lapse(); else playback.leaving();
                     ownProfile = false;
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
-                    if (observedScope == null) playback.lapse(); // Nobody asked for this page, so it proves nothing.
                     recoverRoute(ticket);
                     return;
                 }
