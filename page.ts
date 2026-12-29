@@ -1117,46 +1117,39 @@ function extract(doc: Document, profile: string, visible: number) {
         if (data.rows.length >= limit) break;
       }
     }
-    // One list can hold both kinds of link, and a card can change from one to the other.
-    const found: {card: HTMLElement; row: Json}[] = [];
+    // One list can hold both kinds of link, and a card can change from one to the other. They are read together in the
+    // order of the list, so the first card of a post counts and a hidden one takes no place.
     const column = doc.querySelector('.reader2-page-body') ?? main ?? doc;
-    for (const link of column.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')) {
+    const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
+    const addressed = path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts');
+    for (const link of column.querySelectorAll<HTMLAnchorElement>(
+        'a[href*="/post/"]' + (addressed ? ',a.reader2-inbox-post[href]' : ''))) {
+      if (data.rows.length >= limit) break;
       if (link.closest('aside,nav,[hidden],[aria-hidden=true]')) continue;
-      const id = link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
-      if (!id || link.origin !== 'https://substack.com' || seen.has(id)) continue;
-      let card: HTMLElement = link;
-      for (let depth = 0; card.parentElement && depth < 4 && (card.innerText || '').trim().length < 12; depth++) {
-        if ([...card.parentElement.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')]
-          .some(other => other.pathname !== link.pathname)) break;
-        card = card.parentElement;
+      const number = link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
+      let card: HTMLElement = link, key = number || '', kind = audio ? 'episode' : 'post', target = '/home/post/p-' + number, source;
+      if (number) {
+        if (seen.has(key)) continue;
+        for (let depth = 0; card.parentElement && depth < 4 && (card.innerText || '').trim().length < 12; depth++) {
+          if ([...card.parentElement.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')]
+            .some(other => other.pathname !== link.pathname)) break;
+          card = card.parentElement;
+        }
+      } else {
+        if (!addressed || link.protocol !== 'https:' || link.username || link.password || !/^\/p\/[^/]+$/.test(link.pathname)) continue;
+        const url = link.origin + link.pathname, known = inboxRoutes.get(url);
+        key = known?.split('p-').pop() || url;
+        if (url.length > 2048 || seen.has(key)) continue;
+        if (!known) kind = 'publication';
+        target = known || url;
+        source = publicationPost(link);
       }
       const text = (card.innerText || card.textContent || '').trim();
-      if (text.length < 4) continue;
-      seen.add(id);
-      const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
-      found.push({card: link, row: {kind: audio ? 'episode' : 'post', text: text.slice(0, 500), seconds:audio ? episodeSeconds(text) : 0,
-        ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), target: '/home/post/p-' + id}});
-      if (data.rows.length + found.length >= limit) break;
+      if (text.length < (number ? 4 : 1)) continue;
+      seen.add(key);
+      data.rows.push({kind, text: text.slice(0, 500), seconds: audio ? episodeSeconds(text) : 0,
+        ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), target});
     }
-    const first = found.length;
-    if (path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts')) {
-      for (const card of doc.querySelectorAll<HTMLAnchorElement>('a.reader2-inbox-post[href]')) {
-        if (found.length - first >= limit) break;
-        if (card.protocol !== 'https:' || card.username || card.password || !/^\/p\/[^/]+$/.test(card.pathname)) continue;
-        const url = card.origin + card.pathname;
-        const target = inboxRoutes.get(url);
-        const key = target?.split('p-').pop() || url;
-        const text = (card.innerText || card.textContent || '').trim();
-        if (!text || seen.has(key) || url.length > 2048) continue;
-        seen.add(key);
-        found.push({card, row: {kind: target ? path === '/inbox/media' ? 'episode' : 'post' : 'publication',
-          text: text.slice(0, 500), seconds:path === '/inbox/media' ? episodeSeconds(text) : 0,
-          ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), source: publicationPost(card), target: target || url}});
-      }
-    }
-    if (first && found.length > first)
-      found.sort((a, b) => a.card.compareDocumentPosition(b.card) & 4 /* DOCUMENT_POSITION_FOLLOWING */ ? -1 : 1);
-    data.rows.push(...found.slice(0, Math.max(0, limit - data.rows.length)).map(one => one.row));
     if (!data.rows.length) {
       const messages: Record<string,string> = {
         '/inbox/paid': 'You’re all caught up.',
