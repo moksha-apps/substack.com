@@ -21,10 +21,15 @@ import org.json.JSONObject;
  * {@link Tape}, and it owns the browser's sound. Replacing a player, ending the list and losing the account
  * are {@link #clear}, {@link #stop} and {@link #leave}.
  *
- * A page plays only for the {@link Start} of a press. Whenever it isn't certain that a page is silent, the browser is
- * muted, and only the person lifts that.
+ * This version plays nothing from Substack's pages. The browser is muted for as long as it runs, and an episode that
+ * only its page can play is offered there instead. What the phone plays never depends on the browser.
  */
 final class Playback implements Tape.Screen {
+    /**
+     * Whether Substack's own pages may sound here. That stays off until it is proved on a phone that a page can't be
+     * heard before it was checked. Everything that opens a page's player asks this first.
+     */
+    private static final boolean PAGES = false;
     private final MainActivity app;
     private final Reader reader;
     final Tape tape;
@@ -90,7 +95,8 @@ final class Playback implements Tape.Screen {
     /** Back ends a Play that is still being prepared, wherever that is. */
     boolean giveUp() {
         if (!pending()) return false;
-        stop();
+        // The next one in a list waits in the player instead, as the list wasn't what this press was about.
+        if (tape.awaited() && !tape.chosen()) tape.command("pause"); else stop();
         return true;
     }
 
@@ -151,6 +157,12 @@ final class Playback implements Tape.Screen {
 
     /** Asks before a page opens, because that leaves what the person is reading. The browser stays as silent as it is. */
     private void offer(List<String> links, int at) {
+        if (!PAGES) {
+            String episode = Downloads.id(links.get(0));
+            if (!tape.playing(episode)) tape.park(null, links, at, "");
+            onSubstack(links.get(0), title(), tape.why(), false);
+            return;
+        }
         EpisodeRun first = new EpisodeRun(app.owner(), links);
         if (first.count() == 0) { reader.notice("No playable episode links"); return; }
         String id = Downloads.id(first.route());
@@ -164,6 +176,22 @@ final class Playback implements Tape.Screen {
                 + (quiet ? "\n\nThe browser is muted, so the page opens silent. Restore sound there, then tap Play on Substack's player." : ""))
             .setPositiveButton(quiet ? "Open muted" : "Open and play", (dialog, which) -> go.run())
             .setNegativeButton("Cancel", null).show();
+    }
+
+    /** Says why this one doesn't play here, and offers its page in a session of its own. Nothing opens by itself. */
+    private void onSubstack(String link, String title, String why, boolean video) {
+        if (restorePrompt != null) restorePrompt.dismiss();
+        String kind = video ? "video" : "episode";
+        Panel.Builder words = reader.readerDialog().setTitle(title.isEmpty() ? "This " + kind + " plays on Substack" : "“" + title + "” plays on Substack")
+            .setMessage((why.isEmpty() ? "" : why + "\n\n") + "The applet doesn't play sound from Substack's own pages in this version. "
+                + "You can open the page in a separate session. Substack may ask you to sign in there.")
+            .setPositiveButton("Open on Substack", (dialog, which) -> app.outside(link))
+            .setNegativeButton("Close", null);
+        if (tape.on() && tape.hasNext()) {
+            Runnable skip = bound(tape::skip);
+            words.setNeutralButton("Play the next one", (dialog, which) -> skip.run());
+        }
+        restorePrompt = words.show();
     }
 
     /** The name of the episode in the player, or nothing while only its address is known. */
@@ -222,7 +250,7 @@ final class Playback implements Tape.Screen {
     /** The page of the next episode is here. */
     void openEpisode(JSONObject page, String owner) {
         EpisodeRun run = episodes;
-        if (run == null || player != null || opening || page.optString("media").isEmpty()) return;
+        if (!PAGES || run == null || player != null || opening || page.optString("media").isEmpty()) return;
         if (!tape.holds(press)) { park(run, ""); return; }
         if (!"Audio".equals(page.optString("media")) || !run.start(owner,app.path,SystemClock.elapsedRealtime())) {
             stop();
@@ -234,6 +262,12 @@ final class Playback implements Tape.Screen {
 
     /** Opens the controls for the page's own player. That starts nothing. */
     void playMedia() {
+        if (!PAGES) {
+            JSONObject row = reader.original();
+            String kind = reader.page == null ? "" : reader.page.optString("media");
+            onSubstack("https://substack.com" + app.path, row.optString("headline"), "", !"Audio".equals(kind));
+            return;
+        }
         if (tape.on()) stop();
         if (player != null && player.compact) { togglePlayer(); return; }
         if (!opening) mount(null);
@@ -578,10 +612,19 @@ final class Playback implements Tape.Screen {
 
     private Panel restorePrompt;
 
-    private void soundNotice() { soundNotice(muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted"); }
+    /** The browser was asked to be silent and hasn't answered yet. */
+    private boolean muting;
+
+    private void soundNotice() { soundNotice(!PAGES ? "" : muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted"); }
 
     private void soundNotice(String words) {
         if (!app.started || !quiet) return;
+        if (!PAGES) {
+            // Muted is how it always is here, so only a doubt about it is worth a word.
+            if (!words.isEmpty() && muteConfirmed) reader.notice(words);
+            else if (!muteConfirmed && !muting) reader.notice("The browser didn't confirm that it's muted, so a page could make a sound", "Mute again", () -> setQuiet(true, "", null));
+            return;
+        }
         if (app.website && !app.switching) {
             if (restorePrompt != null && restorePrompt.isShowing()) return;
             restorePrompt = reader.readerDialog().setMessage(words)
@@ -596,6 +639,7 @@ final class Playback implements Tape.Screen {
     private void setQuiet(boolean muted, String words, Consumer<Boolean> restored) {
         int ticket = ++soundTicket;
         muteConfirmed = false;
+        muting = muted;
         if (muted) {
             quiet = true;
             app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().putBoolean("quiet-" + app.slot, true).apply();
@@ -605,6 +649,7 @@ final class Playback implements Tape.Screen {
         client.setAudioMuted("main", muted).whenCompleteAsync((ok, error) -> {
             if (app.session != client || soundTicket != ticket || app.isDestroyed()) return;
             boolean confirmed = error == null && Boolean.TRUE.equals(ok);
+            muting = false;
             if (muted) {
                 muteConfirmed = confirmed;
                 if (words.isEmpty()) soundNotice(); else soundNotice(words);
@@ -817,7 +862,7 @@ final class Playback implements Tape.Screen {
     void connected() {
         pausing = false; // The pages of the session before are gone.
         sheet = "";
-        if (app.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
+        if (!PAGES || app.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
     }
 
     void refreshMetrics() { if (player != null) player.refreshMetrics(); }
@@ -857,12 +902,13 @@ final class Playback implements Tape.Screen {
     }
 
     @Override public void elsewhere(List<String> links, int at, boolean asked) {
-        if (!reader.proven()) {
+        if (PAGES && !reader.proven()) {
             tape.park(null, links, at, tape.why());
             reader.notice("This episode plays on its own page once Substack confirms your account");
             return;
         }
         if (asked) offer(links, at);
+        else if (!PAGES) reader.notice("The next episode only plays on Substack", "Details", bound(() -> offer(links, at)));
         // The list belongs to this owner and to the Play it came from. A later one has nothing to do with it.
         else reader.notice("The next episode plays on its own page", "Open", bound(() -> offer(links, at)));
     }
@@ -874,12 +920,14 @@ final class Playback implements Tape.Screen {
         Panel.Builder words = reader.readerDialog().setTitle("This episode won't play")
             .setMessage(tape.why() + (stuck ? " You can remove it once Substack confirms your account." : unreadable ? " Remove it and download it again." : ""))
             .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); });
+        boolean unmatched = tape.unmatched();
         Runnable go = bound(() -> {
+            if (unmatched) { stop(); reader.downloads(); return; }
             if (!unreadable) { tape.command("resume"); return; }
             stop();
             if (app.shelf != null) app.shelf.drop(List.of(row));
         });
-        if (!stuck) words.setPositiveButton(unreadable ? "Remove download" : "Try again", (d, i) -> go.run());
+        if (!stuck) words.setPositiveButton(unmatched ? "See downloads" : unreadable ? "Remove download" : "Try again", (d, i) -> go.run());
         trouble = words.show();
     }
 }

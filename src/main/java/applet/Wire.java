@@ -30,8 +30,8 @@ final class Wire {
         boolean gone() { return code == 404 || code == 410; }
     }
 
-    /** Where a recording is now, or null and why not. */
-    record Source(String url, String why) { }
+    /** A recording that is open, or null and why not. */
+    record Source(Stream stream, String why) { }
 
     private Wire() { }
 
@@ -50,29 +50,16 @@ final class Wire {
         });
     }
 
-    /** Follows a recording to where it is kept, on Substack's own hosts only, so that the player never has to. */
+    /** Opens a recording where it is kept, on Substack's own hosts only. Whoever takes the answer closes it. */
     static void source(String sound, Consumer<Source> done) {
         WORKERS.execute(() -> {
-            Source found = follow(sound);
-            MAIN.post(() -> done.accept(found));
+            Source found;
+            try { found = new Source(new Stream(sound, Wire::media), ""); }
+            catch (Stream.Refused refused) { found = new Source(null, refused.getMessage()); }
+            catch (IOException | RuntimeException unavailable) { found = new Source(null, "The recording didn't answer. Check the connection."); }
+            Source answer = found;
+            MAIN.post(() -> done.accept(answer));
         });
-    }
-
-    private static Source follow(String sound) {
-        try {
-            URL url = new URL(Access.source(sound));
-            for (int hop = 0; ; hop++) {
-                HttpsURLConnection connection = connect(url);
-                try {
-                    connection.setRequestProperty("Range", "bytes=0-1");
-                    int code = connection.getResponseCode();
-                    if (code == 200 || code == 206) return new Source(url.toString(), "");
-                    if (code < 301 || code > 308 || hop >= 3) return new Source(null, "Substack didn't send this recording (" + code + ").");
-                    url = new URL(url, String.valueOf(connection.getHeaderField("Location")));
-                    if (!media(url)) return new Source(null, "This recording is kept somewhere the applet doesn't play from.");
-                } finally { connection.disconnect(); }
-            }
-        } catch (IOException | RuntimeException unavailable) { return new Source(null, "The recording didn't answer. Check the connection."); }
     }
 
     /** Whether Substack keeps recordings at an address. */

@@ -117,12 +117,17 @@ final class Downloads {
         return true;
     }
 
-    /** Substack answered that this recording is no longer open to everyone, so it stays with its proved owner. */
-    static void withdraw(android.content.Context app, String owner, String id) {
+    /**
+     * Substack answered that this very recording is no longer open to everyone, so it stays with its proved owner. The
+     * answer says nothing about another one that took its place meanwhile.
+     */
+    static void withdraw(android.content.Context app, String owner, String id, JSONObject about) {
         synchronized (Downloads.class) {
-            SAID.remove(owner + "/" + id);
+            JSONObject said = SAID.get(owner + "/" + id);
+            if (said != null && said.optString("sound").equals(about.optString("sound"))) SAID.remove(owner + "/" + id);
             JSONObject row = stored(app, owner, id);
-            if (row == null || !Access.marked(row)) return;
+            if (row == null || !Access.marked(row) || !row.optString("sound").equals(about.optString("sound"))
+                || !row.optString("job").equals(about.optString("job")) || row.optLong("bytes") != about.optLong("bytes")) return;
             row.remove(Access.MARK);
             app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
         }
@@ -261,6 +266,25 @@ final class Downloads {
             String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
             return saved == null ? null : new JSONObject(saved);
         } catch (JSONException | ClassCastException damaged) { return null; }
+    }
+
+    /** The record of a download with the very file it names, or why the two can't be told to belong together. */
+    record Match(JSONObject row, File file, String trouble) { }
+
+    /**
+     * Compares a download with its record before it plays. Null means that there is none, or that its file is missing
+     * or damaged. Nothing is changed or removed here, whatever it finds.
+     */
+    static Match match(android.content.Context app, String owner, String id) {
+        synchronized (Downloads.class) {
+            JSONObject row = find(app, owner, id);
+            if (row == null) return null;
+            File at = file(app, owner, id), spare = new File(at.getPath() + ".old");
+            boolean one = !(fits(row, at) && fits(row, spare)), own = id.equals(id(row)) && row.optString("sound").matches("[0-9a-f-]{36}");
+            return one && own ? new Match(row, fits(row, at) ? at : spare, "")
+                : new Match(row, null, own ? "This phone has two files for this episode and can't tell which one is right, so neither is played."
+                    : "The file on this phone doesn't match its record, so it isn't played.");
+        }
     }
 
     /** One finished download, looked up on the phone itself so it can be played while no page is open. */

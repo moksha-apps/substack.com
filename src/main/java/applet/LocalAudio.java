@@ -1,43 +1,38 @@
 package applet;
 
-import android.content.Context;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaPlayer;
-import android.net.Uri;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
-import java.util.Map;
-import java.util.function.IntConsumer;
 
-/** The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to, and once paused it stays so. */
+/**
+ * The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to, and once
+ * paused it stays so. Every start is silent. Only {@link #lift} makes it heard, once everything about it was looked at.
+ */
 final class LocalAudio {
+    /** An episode that goes on begins this much earlier, as its first moment is silent. */
+    private static final int LEAD = 300;
     private final MediaPlayer media = new MediaPlayer();
-    private final AudioManager sound;
-    private final AudioFocusRequest focus;
+    /** Where the sound comes from when it isn't a file. */
+    private final Stream stream;
     private boolean ready, running, ended, failed, waiting;
     /** The player was started and not stopped since. isPlaying() can still say no while a stream fills up. */
     private boolean started;
-    /** This player asked for the sound and has not given it back. */
-    private boolean holding;
     private float rate;
     private int from;
     /** Where the sound was told to go on, to notice when it really moves. A negative one means that a jump is under way. */
     private int base;
 
-    /** The source is a file, or the address where Substack really keeps the recording. That one may send it nowhere else. */
-    LocalAudio(Context context, String source, int from, double speed, Runnable changed, IntConsumer focused) throws IOException {
+    /** The source is a file of exactly this many bytes, or the stream. A stream that can't be used stays with the caller. */
+    LocalAudio(File file, long bytes, Stream stream, int from, double speed, Runnable changed) throws IOException {
         this.from = from;
+        this.stream = stream;
         rate = (float) speed;
-        sound = context.getSystemService(AudioManager.class);
-        AudioAttributes speech = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
-        // Words under a navigation prompt are lost, so the episode waits for it.
-        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(speech)
-            .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(change -> { if (holding) focused.accept(change); }).build();
-        media.setAudioAttributes(speech);
+        media.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
         media.setOnPreparedListener(player -> {
-            if (this.from > 0 && this.from * 1000L < player.getDuration()) jump(this.from * 1000L);
+            if (this.from > 0 && this.from * 1000L < player.getDuration()) jump(this.from * 1000L - LEAD);
             else { this.from = 0; ready = true; }
             changed.run();
         });
@@ -57,8 +52,12 @@ final class LocalAudio {
             return true;
         });
         try {
-            if (source.startsWith("https:")) media.setDataSource(context, Uri.parse(source), Map.of("android-allow-cross-domain-redirect", "0"));
-            else media.setDataSource(source);
+            if (stream != null) media.setDataSource(stream);
+            else try (FileInputStream in = new FileInputStream(file)) {
+                // The very file that is open now, and not whatever has its name later.
+                if (in.getChannel().size() != bytes) throw new IOException("another file");
+                media.setDataSource(in.getFD(), 0, bytes);
+            }
             media.prepareAsync();
         } catch (IOException | RuntimeException unreadable) {
             media.release();
@@ -68,41 +67,38 @@ final class LocalAudio {
 
     boolean ready() { return ready; }
     boolean running() { return running; }
-    boolean ended() { return ended; }
-    boolean failed() { return failed; }
+    boolean ended() { return ended && !failed(); }
+    boolean failed() { return failed || stream != null && stream.cut(); }
+    /** What Substack's side said when it failed, or nothing. */
+    String why() { return stream == null ? "" : stream.why(); }
+    /** The recording that streams, or nothing for a file. */
+    String streams() { return stream == null ? "" : stream.sound; }
     boolean waiting() { return waiting; }
-    /** Whether something is really heard: the place in the recording moves. */
+    /** Whether it really plays, heard or not: the place in the recording moves. */
     boolean sounding() { return running && !waiting && base >= 0 && media.getCurrentPosition() > base + 100; }
     int elapsed() { return ready ? media.getCurrentPosition() / 1000 : from; }
     int duration() { return ready ? Math.max(0, media.getDuration()) / 1000 : 0; }
 
-    /** False when another app keeps the sound. */
-    boolean start() {
-        holding = sound.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
-        if (!holding) return false;
+    /** Plays without a sound. */
+    void start() {
         ended = false;
         running = started = true;
         if (base >= 0) base = media.getCurrentPosition();
-        media.setVolume(1, 1);
-        // Setting a speed also starts the sound.
+        media.setVolume(0, 0);
+        // Setting a speed also starts it.
         media.setPlaybackParams(media.getPlaybackParams().setSpeed(rate));
         media.start();
-        return true;
     }
 
-    /** Silent from here on. It gives the sound back too, so nothing but a new start brings it back. */
+    /** From here on it is heard. */
+    void lift() { if (running) media.setVolume(1, 1); }
+
+    /** Silent from here on. Nothing but a new start and what follows it brings the sound back. */
     void pause() {
         running = false;
-        if (started) {
-            media.setVolume(0, 0);
-            media.pause();
-        }
-        release();
-    }
-
-    private void release() {
-        holding = false;
-        sound.abandonAudioFocusRequest(focus);
+        if (!started) return;
+        media.setVolume(0, 0);
+        media.pause();
     }
 
     void speed(double value) {
@@ -122,7 +118,7 @@ final class LocalAudio {
 
     void close() {
         ready = running = started = false;
-        release();
+        if (stream != null) stream.close(); // A read that waits would hold up the release.
         media.release();
     }
 }

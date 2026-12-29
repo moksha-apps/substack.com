@@ -48,6 +48,8 @@ public final class PlaybackService extends Service {
         @Override public void onReceive(Context from, Intent intent) { idle(); }
     };
     private String drawn = "";
+    /** The stay in the player that the media session's commands belong to. */
+    private String bound = "";
     private int shownAt = -1;
     private long shownTime;
 
@@ -80,7 +82,6 @@ public final class PlaybackService extends Service {
         }
         if (session == null) {
             session = new MediaSession(this, "episodes");
-            session.setCallback(new Taps(), handler);
             session.setSessionActivity(window());
         }
         // Android expects the notification after every start, also when the episode ended before this ran.
@@ -91,7 +92,7 @@ public final class PlaybackService extends Service {
         tape.backed = true;
         tape.watch = watch;
         session.setActive(true);
-        drawn = "";
+        drawn = bound = "";
         draw();
         return START_NOT_STICKY;
     }
@@ -114,14 +115,24 @@ public final class PlaybackService extends Service {
         }
     }
 
+    /** The commands of a headset, the lock screen and other devices. They belong to one stay of one episode in the player. */
     private final class Taps extends MediaSession.Callback {
+        private final String turn = tape.turn();
+        private final long since = SystemClock.elapsedRealtime();
+
+        /** A command that was on its way when another episode took over was meant for the one before. Pause and stop always count. */
+        private void act(String operation) {
+            boolean calm = operation.equals("pause") || operation.equals("stop");
+            if (calm || turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
+        }
+
         @Override public void onPlay() { act("resume"); }
         @Override public void onPause() { act("pause"); }
         @Override public void onRewind() { act("rewind"); }
         @Override public void onFastForward() { act("forward"); }
         @Override public void onSkipToNext() { act("next"); }
         @Override public void onStop() { act("stop"); }
-        @Override public void onSeekTo(long at) { if (!closing && tape.on()) tape.seek(tape.key(), (int) (at / 1000)); }
+        @Override public void onSeekTo(long at) { if (!closing && turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) tape.seek(tape.key(), (int) (at / 1000)); }
         @Override public void onCustomAction(String action, Bundle extras) { act(action); }
     }
 
@@ -134,6 +145,10 @@ public final class PlaybackService extends Service {
         if (closing) return;
         if (!tape.on()) { close(); return; }
         stayAwake();
+        if (!bound.equals(tape.turn())) {
+            bound = tape.turn();
+            session.setCallback(new Taps(), handler);
+        }
         JSONObject state = state();
         int at = state.optInt("elapsed");
         double rate = state.optDouble("rate", 1);

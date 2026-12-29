@@ -184,7 +184,8 @@ final class Player extends LinearLayout {
         LinearLayout head = kit.row();
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(kit.dp(8), kit.dp(6), kit.dp(8), kit.dp(6));
-        head.addView(kit.icon("cd", "Close player", p.onNight, () -> full.dismiss()));
+        // An episode that still gets ready doesn't go on doing that behind a closed player.
+        head.addView(kit.icon("cd", "Close player", p.onNight, () -> { if (!app.playback.giveUp() || showing()) full.dismiss(); }));
         show = Kit.clamp(kit.text("", 14, 500, p.onNight), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
@@ -200,7 +201,7 @@ final class Player extends LinearLayout {
         face();
         page = new Controls(true);
         box.addView(page, -1, -2);
-        full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).create();
+        full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).setBack(app.playback::giveUp).create();
         full.setOnDismissListener(() -> { page = null; art = null; });
         full.show();
         update(state);

@@ -1371,7 +1371,7 @@ final class Reader {
     void playAll(List<String> links) {
         if (page == null) return;
         contents = readerDialog().setTitle("Play these in order?")
-            .setMessage("Free episodes play here while you read. One for paid readers opens its page, which may mark it as read, and may need a tap on Substack's player.")
+            .setMessage("They play here while you read, one after another. The list stops at an episode that only plays on Substack's own page.")
             .setNegativeButton("Cancel", null).setPositiveButton("Play all", (d, i) -> { if (!app.heldBack()) app.playback.playAll(links); }).show();
     }
 
@@ -1526,7 +1526,9 @@ final class Reader {
     /** Plays an episode, from a time when it is not negative. A free or downloaded one needs no page. */
     void play(JSONObject row, int from) {
         Playback playback = app.playback;
-        if (playback.tape.playing(Downloads.id(row)) || playback.onPage(Downloads.id(row))) {
+        // An episode heard to its end plays again. In a sequence, resuming would go on to the next one.
+        boolean replay = playback.tape.playing(Downloads.id(row)) && playback.tape.over();
+        if (!replay && (playback.tape.playing(Downloads.id(row)) || playback.onPage(Downloads.id(row)))) {
             if (from >= 0) playback.seekMedia(playback.key(), from);
             playback.mediaCommand("resume");
         } else if (app.heldBack()) {

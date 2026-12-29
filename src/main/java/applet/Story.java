@@ -308,7 +308,7 @@ final class Story {
                 EpisodeProgress.Position heard = reader.position(reader.original());
                 String left = heard == null || heard.ended() || heard.elapsed() < 1 ? "Listen"
                     : "Resume, " + Cards.minutes((heard.duration() - heard.elapsed() + 59) / 60) + " left";
-                android.widget.TextView play = kit.button(video ? "Watch" : left, "play", Kit.Look.FILLED, false, () -> app.playback.playMedia());
+                android.widget.TextView play = kit.button(video ? "Watch on Substack" : left, "play", Kit.Look.FILLED, false, () -> app.playback.playMedia());
                 if (!video) PlayKey.follow(reader, reader.original(), play);
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.topMargin = at.bottomMargin = kit.dp(10);

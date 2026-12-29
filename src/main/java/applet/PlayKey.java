@@ -16,8 +16,10 @@ final class PlayKey extends FrameLayout {
     private final ImageButton key;
     private final ProgressBar ring;
     private Boolean preparing;
-    /** What the button said when the finger came down. A press that began as Cancel stays one. */
+    /** What the button said when the finger came down. A press that began as Cancel stays one, for that same Play. */
     private Boolean meant;
+    private int wish;
+    private final Runnable forget = () -> meant = null;
 
     private final Runnable shown = this::show;
 
@@ -40,8 +42,13 @@ final class PlayKey extends FrameLayout {
         // A list holds back the usual pressed look until it knows that this is no scroll.
         key.setOnTouchListener((v, event) -> {
             int action = event.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) { held.setVisibility(VISIBLE); meant = preparing; }
-            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) v.postDelayed(() -> meant = null, 100);
+            if (action == MotionEvent.ACTION_DOWN) {
+                v.removeCallbacks(forget); // The one from a tap just before would clear this one.
+                held.setVisibility(VISIBLE);
+                meant = preparing;
+                wish = reader.app.playback.tape.wish();
+            }
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) v.postDelayed(forget, 100);
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) held.setVisibility(INVISIBLE);
             return false;
         });
@@ -50,15 +57,17 @@ final class PlayKey extends FrameLayout {
     }
 
     private void press() {
-        boolean cancel = Boolean.TRUE.equals(meant == null ? preparing : meant);
+        boolean cancel = Boolean.TRUE.equals(meant == null ? preparing : meant), same = meant == null || wish == reader.app.playback.tape.wish();
+        key.removeCallbacks(forget);
         meant = null;
-        if (cancel) cancel(reader, row); else reader.play(row);
+        if (!cancel) reader.play(row); else if (same) cancel(reader, row);
     }
 
     private static void cancel(Reader reader, JSONObject row) {
         Playback playback = reader.app.playback;
         String id = Downloads.id(row);
-        if (playback.preparing(id) || playback.tape.playing(id) || playback.onPage(id)) playback.stop();
+        // It can have begun under the finger, and then it stops. After it failed there is nothing left to cancel.
+        if (playback.preparing(id) || playback.tape.playing(id) && playback.tape.wanted()) playback.stop();
     }
 
     /** Gives a button with words the same states. What it says never changes under a finger. */
