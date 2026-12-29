@@ -797,7 +797,7 @@ final class Reader {
 
     void preview(JSONObject data) {
         String part = part(data.optString("path")), said = health.get(part);
-        show(data);
+        show(data, true);
         // An earlier copy says nothing about how the site reads now.
         if (said == null) health.remove(part); else health.put(part, said);
         preview = true;
@@ -1365,7 +1365,10 @@ final class Reader {
             && (about.optBoolean("blocked") || !data.optString("empty").isEmpty());
     }
 
-    void show(JSONObject data) {
+    void show(JSONObject data) { show(data, false); }
+
+    /** An earlier copy counts as one from the start, so nothing that needs the account's answer begins on it. */
+    private void show(JSONObject data, boolean earlier) {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0 && !bare(data)) {
             String empty = data.optString("empty");
@@ -1378,9 +1381,11 @@ final class Reader {
         if (!data.has("copied")) learn(data, rows);
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
-        if (preview) { preview = false; refreshing(false); }
+        if (preview) refreshing(false);
+        preview = earlier;
         if (same && data != page) { replace(path, data, rows); return; }
         if (!same && !data.has("copied") && bringBack(path)) {
+            preview = earlier;
             if (data != page && data != pendingHome) replace(path, data, rows);
             else if (proven()) freshen();
             return;
@@ -1388,6 +1393,7 @@ final class Reader {
         int first = same ? list.getFirstVisiblePosition() : 0;
         int from = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         clear();
+        preview = earlier;
         page = data;
         lastMessage = null;
         article = MainActivity.isDetail(path);
@@ -1470,6 +1476,7 @@ final class Reader {
         talk.update();
         restoreListPosition();
         dock();
+        if (article) begin(path);
     }
 
     /** How many rows weren't on the page before. Rows after the last known one only make the list longer. */
@@ -1845,13 +1852,17 @@ final class Reader {
         Aloud one = aloud;
         if (one == null || previewing()) return; // A kept copy proves nobody. The wait goes on until the account answers.
         if (!one.target.equals(path)) { hush(); return; }
-        list.post(() -> {
-            if (one != aloud) return;
-            hush();
-            if (page != null && !previewing() && one.target.equals(page.optString("path")) && one.target.equals(app.path)
-                && one.owner.equals(app.owner()) && android.os.SystemClock.elapsedRealtime() < one.until
-                && app.inFront() && !Panel.any() && !app.heldBack()) listen();
-        });
+        list.post(() -> sound(one));
+    }
+
+    /** The menu with Listen may still slide away. The press waits for that, and everything is looked at after it. */
+    private void sound(Aloud one) {
+        if (one != aloud) return;
+        if (Panel.any() && !Panel.up()) { Panel.after(() -> sound(one)); return; }
+        hush();
+        if (page != null && !previewing() && one.target.equals(page.optString("path")) && one.target.equals(app.path)
+            && one.owner.equals(app.owner()) && android.os.SystemClock.elapsedRealtime() < one.until
+            && app.inFront() && !Panel.any() && !app.heldBack()) listen();
     }
 
     void startVoice() {

@@ -39,6 +39,11 @@ final class Panel {
 
     static boolean any() { return !open.isEmpty(); }
 
+    private static final List<Runnable> waiting = new ArrayList<>();
+
+    /** Runs once the last panel is off the screen. */
+    static void after(Runnable next) { waiting.add(next); }
+
     /** Account changes end private panels at once, without a farewell. */
     static void closeAll() {
         for (Panel panel : new ArrayList<>(open)) panel.finish();
@@ -496,6 +501,10 @@ final class Panel {
         Halt.settle(host);
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
+        if (!open.isEmpty()) return;
+        List<Runnable> now = new ArrayList<>(waiting);
+        waiting.clear();
+        now.forEach(Runnable::run);
     }
 
     /**
