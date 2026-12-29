@@ -514,6 +514,7 @@ final class Playback implements Tape.Screen {
 
     /** The page changes. Only its own player goes with it. */
     void pageLeft() {
+        tape.doubt();
         if (tape.on()) return;
         if (moving) clear(); else stop();
     }
@@ -538,15 +539,21 @@ final class Playback implements Tape.Screen {
         tape.restore();
     }
 
-    /** Substack can't say who is here. */
+    /** Substack can't say who is here, whether or not a page is open. */
     void lapse() { tape.lapse(); }
+
+    /**
+     * The browser took the proof back. A page that is being replaced always does that, and the first answer of the next
+     * one decides. Until then the list waits anyway.
+     */
+    void revoked() { if (!tape.unsure()) lapse(); }
 
     /**
      * No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. A window that
      * only leaves the screen says nothing about the account, so Up next goes on behind it.
      */
     void aside() {
-        if (app.front) lapse();
+        if (app.onScreen()) lapse();
         if (!tape.on()) stop();
         tape.hide(this);
         if (local) clear();
@@ -559,6 +566,8 @@ final class Playback implements Tape.Screen {
     void hide() {
         prompted();
         if (!tape.on()) interrupt();
+        // The next page never got to say who is here, and nothing will answer behind the window.
+        if (tape.unsure()) lapse();
         aside();
     }
 

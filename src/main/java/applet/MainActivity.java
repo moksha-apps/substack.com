@@ -210,8 +210,6 @@ public final class MainActivity extends ComponentActivity {
     /** The sign-in page was opened and no account has been proved since. */
     private boolean signing;
     boolean started, website, switching;
-    /** Nothing covers the window. Android can take the proof away while it leaves the screen, before onStop. */
-    boolean front;
     private boolean disconnected, dirty;
     long generation;
     private long delivery;
@@ -408,7 +406,11 @@ public final class MainActivity extends ComponentActivity {
         } else if (signal instanceof SessionSignal.Account account) {
             if (phone) return; // Nothing is read there, so no proof is kept.
             // The page on its way out was drawn under a proof that has just ended.
-            if (!account.getVerified()) reader.settle();
+            if (!account.getVerified()) {
+                reader.settle();
+                // A window that leaves the screen has its proof put away as well, which is no loss.
+                if (onScreen()) playback.revoked();
+            }
             if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null || reader.previewing()) {
                 rememberEditor();
                 invalidate();
@@ -426,6 +428,9 @@ public final class MainActivity extends ComponentActivity {
             epoch = account.getVerified() ? account.getEpoch() : null;
         }
     }
+
+    /** The proof is put away just before onStop, and by then the lifecycle already says so. */
+    boolean onScreen() { return started && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED); }
 
     private void invalidate() { invalidate(false); }
 
@@ -669,8 +674,9 @@ public final class MainActivity extends ComponentActivity {
         if (copy == null) return;
         String owner = lastOwner;
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
-            if (current(ticket) && error == null && scope.filter(owner::equals).isPresent() && reader.page == null
-                    && reader.waitingForFirstPage()) reader.preview(copy);
+            if (!current(ticket)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) playback.lapse();
+            else if (reader.page == null && reader.waitingForFirstPage()) reader.preview(copy);
         }, main);
     }
 
@@ -1705,14 +1711,12 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
-        front = false;
         rememberEditor();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
-        front = true;
         // A brief interruption may have left the editor open.
         if (observedScope != null && (reader.talk.editing() || (articleDraft != null && articleDraft.editing()) ||
                 (draft != null && draft.editing()))) {
