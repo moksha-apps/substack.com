@@ -1571,19 +1571,36 @@ startAgent(definePageModule({
         let last: string | undefined;
         let version = 0;
         let timer: number | undefined;
+        let told = false; // Whether the last answer named another address.
+        const moved = () => document.location.pathname + document.location.search !== route;
         function publish() {
           timer = undefined;
           if (signal.aborted) return;
-          const raw = initialOwner && initialOwner === owner(document) && document.location.pathname + document.location.search === route
-            ? extract(document, initialOwner, visible) : '';
-          if (raw === last) return;
+          const away = moved();
+          const raw = !away && initialOwner && initialOwner === owner(document) ? extract(document, initialOwner, visible) : '';
+          if (raw === last && away === told) return;
+          told = away;
           last = raw;
           const parts = sections(raw);
-          const revision = key + '-' + (++version);
+          // Both are empty, but another address is known to be wrong and a page that names nobody is not.
+          const revision = key + '-' + (++version) + (away ? '-moved' : '');
           output.publish(parts.map((text, index) => ({
             key: String(index), value: { value: revision + ':' + parts.length + ':' + index + ':' + text },
           })), { complete: true });
         }
+        // Another address is told at once, before its content comes. The right one waits for its content as always, so
+        // a short visit elsewhere is still told on its own.
+        function follow() {
+          if (signal.aborted) return;
+          if (moved()) { window.clearTimeout(timer); publish(); }
+          else if (timer === undefined) timer = window.setTimeout(publish, 180);
+        }
+        const view = document.defaultView;
+        const history = (view as unknown as {navigation?: EventTarget} | null)?.navigation;
+        let watch: number | undefined;
+        if (history?.addEventListener) history.addEventListener('currententrychange', follow, {signal});
+        // A browser that doesn't tell is asked. A visit shorter than this can be missed there.
+        else watch = view?.setInterval(() => { if (moved() !== told) follow(); }, 250);
         const article = /^\/(home|inbox)\/post\//.test(route);
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
@@ -1606,6 +1623,7 @@ startAgent(definePageModule({
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
+          view?.clearInterval(watch);
           last = undefined;
         }, { once: true });
         publish();

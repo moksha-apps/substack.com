@@ -1075,7 +1075,7 @@ public final class MainActivity extends ComponentActivity {
             long now = SystemClock.elapsedRealtime();
             if (failure == null && !site.id.equals(document)) {
                 document = site.id;
-                if (!asked(site)) noAnswer();
+                if (!asked(site)) wrongPage();
             }
             else {
                 // Between two documents nothing can answer, and that is said at once. A silence is something else.
@@ -1095,7 +1095,7 @@ public final class MainActivity extends ComponentActivity {
             // Another document than the one that arrived, or another address, wasn't asked for.
             if (failure == null && (!site.id.equals(document) || !asked(site))) {
                 document = site.id;
-                noAnswer();
+                wrongPage();
                 askSignedOut(ticket, deadline);
             }
             else if (failure == null ? !site.ready : SystemClock.elapsedRealtime() - since < 4500) { outSince = 0; unproved(ticket, deadline); }
@@ -1111,6 +1111,12 @@ public final class MainActivity extends ComponentActivity {
         reader.hush();
         reader.settle(); // The page before this one doesn't move on with its rows.
         playback.lapse();
+    }
+
+    /** Substack shows another page than the one asked for. Nothing goes on sounding there, with an account or without. */
+    private void wrongPage() {
+        playback.leaving();
+        noAnswer();
     }
 
     private String keptRoute;
@@ -1229,6 +1235,11 @@ public final class MainActivity extends ComponentActivity {
         return text.toString();
     }
 
+    /** Whether an empty answer came because the document shows another address than the one asked for. */
+    private static boolean moved(Rows<String> rows) {
+        return !rows.getItems().isEmpty() && rows.getItems().get(0).getValue().split(":", 2)[0].endsWith("-moved");
+    }
+
     /** Stands for an answer that says what the last one said. */
     private static final JSONObject SAME = new JSONObject();
 
@@ -1246,6 +1257,12 @@ public final class MainActivity extends ComponentActivity {
         Reading(JSONObject copy) {
             this.copy = copy;
             copies = copy == null ? null : copy.optJSONArray("rows");
+        }
+
+        /** Nothing is shown now, so the same page counts as news when it comes back. */
+        synchronized JSONObject blank(boolean moved) throws org.json.JSONException {
+            last = null;
+            return new JSONObject().put("moved", moved);
         }
 
         synchronized JSONObject read(String raw) throws org.json.JSONException {
@@ -1272,6 +1289,9 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    /** The document showed another address than the one asked for, and the player lost its proof with that. */
+    private boolean strayed;
+
     private void observe(long ticket, String owner) {
         Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
         long revision = ++feedRevision;
@@ -1284,8 +1304,7 @@ public final class MainActivity extends ComponentActivity {
             CompletableFuture.supplyAsync(() -> {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
-                if (raw.isEmpty()) return new JSONObject();
-                try { return reading.read(raw); }
+                try { return raw.isEmpty() ? reading.blank(moved(rows)) : reading.read(raw); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (revision != feedRevision || !current(ticket)) return;
@@ -1301,10 +1320,13 @@ public final class MainActivity extends ComponentActivity {
                     // A matching tab can arrive later on this subscription. Do not restart navigation.
                     return;
                 }
-                if (!samePage(path, actual)) {
+                if (page.optBoolean("moved") || !samePage(path, actual)) {
                     // Nobody asked for this page. Silence comes before anything else, also when this one was proved before.
-                    reader.hush();
-                    if (observedScope == null) playback.lapse(); else playback.leaving();
+                    // An empty answer from the right address only names nobody, which ends no download that needs no account.
+                    reader.leaving();
+                    if (observedScope != null || page.optBoolean("moved") || !actual.isEmpty()) playback.leaving();
+                    playback.lapse();
+                    strayed = true;
                     ownProfile = false;
                     reader.artwork.clear();
                     reader.message("Waiting for this page…", true);
@@ -1343,6 +1365,8 @@ public final class MainActivity extends ComponentActivity {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
                         }
+                        if (strayed && !firstProof && shelf != null) playback.attach(owner); // The page came back by itself.
+                        strayed = false;
                         if (firstProof) {
                             if (shelf != null) shelf.close();
                             remember(owner);
