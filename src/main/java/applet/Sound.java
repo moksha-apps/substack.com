@@ -1,0 +1,235 @@
+package applet;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+
+/**
+ * The one owner of everything this app lets the phone sound: episodes and the reading voice. It holds the press, the
+ * phone's sound and whatever is open right now. There is one place where a sound becomes audible, {@link #raise}, and
+ * one where it goes silent, and both wait for the same lock. Whoever wants silence ends the press before asking for the
+ * lock, so a sound that is being raised at that moment is taken back by the very call that raised it.
+ *
+ * <p>Silence counts only once the player confirms it. Until then the sound stays owned, nothing else may start and Stop
+ * stays on the screen.
+ */
+final class Sound {
+    /** A player. It is silent until {@link #open} and may be silenced from any thread. */
+    interface Output {
+        /** Audible from here on, or false when that didn't work. */
+        boolean open();
+        /** True only when it is certain that nothing comes out of it any more. */
+        boolean mute();
+    }
+
+    /** Who pressed Play last. Both are told on the main thread. */
+    interface Holder {
+        /** This press lost the phone's sound and is already silent. */
+        void lost(Start start, boolean unplugged);
+        /** The person pressed Stop, or something else plays from here on. */
+        void stop();
+    }
+
+    /** Preparing makes no sound. Closing lasts until silence is confirmed, and stuck means that it wasn't. */
+    enum State { IDLE, PREPARING, OPEN, CLOSING, STUCK }
+
+    static final String UNSURE = "The last sound may still be on. Press Stop first.";
+    /** So often silence is asked for again. */
+    private static final int AGAIN = 2_000;
+
+    private static Sound sound;
+
+    static Sound of(Context context) {
+        if (sound == null) sound = new Sound(context.getApplicationContext());
+        return sound;
+    }
+
+    private final Context context;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    /** Losing the sound is heard here, so a window that is busy can't hold up the silence. */
+    private final Handler alarm;
+    private final AudioManager manager;
+    private final AudioFocusRequest focus;
+    private final Set<Runnable> watchers = new LinkedHashSet<>();
+    private final Runnable again = this::again, tell = this::tellAll;
+    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
+        @Override public void onReceive(Context from, Intent intent) {
+            if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) lose(true);
+        }
+    };
+    private volatile State state = State.IDLE;
+    private volatile Start start;
+    /** The press has the phone's sound to itself, also while its episode gets ready. */
+    private volatile boolean holding;
+    private Output output;
+    private Holder holder;
+    /** The phone was asked for its sound and still has that request. */
+    private boolean requested, listening;
+
+    private Sound(Context context) {
+        this.context = context;
+        manager = context.getSystemService(AudioManager.class);
+        android.os.HandlerThread thread = new android.os.HandlerThread("episode-focus");
+        thread.start();
+        alarm = new Handler(thread.getLooper());
+        // Words under a navigation prompt are lost, so the episode waits for it.
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            .setWillPauseWhenDucked(true).setOnAudioFocusChangeListener(this::focused, alarm).build();
+    }
+
+    State state() { return state; }
+    /** Something sounds, gets ready to, or may still be heard. */
+    boolean busy() { return state != State.IDLE; }
+    /** Silence was asked for and isn't confirmed. */
+    boolean unsure() { return state == State.STUCK || state == State.CLOSING; }
+    boolean holds(Start one) { return one != null && one == start && holding && !unsure(); }
+
+    /** Tells of every change, on the main thread. */
+    void watch(Runnable who, boolean on) { if (on) watchers.add(who); else watchers.remove(who); }
+
+    private void tell() { handler.removeCallbacks(tell); handler.post(tell); }
+    private void tellAll() { for (Runnable one : new java.util.ArrayList<>(watchers)) one.run(); }
+
+    /**
+     * Gives the phone's sound to this press, before anything of it is ready, so a call that comes before the first word
+     * ends the press as well. Says why not, or nothing. An episode that follows another keeps what that one had.
+     */
+    String take(Start next, Holder who) {
+        if (!shut()) { retry(); return UNSURE; }
+        if (holder != null && holder != who) holder.stop();
+        if (unsure()) return UNSURE;
+        boolean kept;
+        synchronized (this) {
+            kept = holding && requested && holder == who;
+            start = next;
+            holder = who;
+            state = State.PREPARING;
+            holding = true; // A loss that comes right after the answer must find it.
+        }
+        listen(true);
+        if (!kept) {
+            requested = true;
+            if (manager.requestAudioFocus(focus) != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                leave(who, Start.Result.CANCELLED);
+                return "Another app is using the sound";
+            }
+        }
+        tell();
+        return "";
+    }
+
+    /**
+     * The only place where anything becomes audible. The last look, the sound and what may have ended the press meanwhile
+     * are one step for everyone who wants silence.
+     */
+    synchronized boolean raise(Start one, Output what, BooleanSupplier last) {
+        if (!holds(one) || !one.live() || !last.getAsBoolean()) return false;
+        if (output != null && output != what && !shut()) return false;
+        output = what;
+        state = State.OPEN;
+        boolean open = what.open();
+        tell();
+        if (open && holding && one.live()) return true;
+        shut();
+        return false;
+    }
+
+    /** Silent, or stuck until it is. What is open keeps its owner until the player confirms. */
+    private synchronized boolean shut() {
+        if (output == null) {
+            if (state == State.OPEN || state == State.CLOSING) state = State.PREPARING;
+            return state != State.STUCK;
+        }
+        state = State.CLOSING;
+        boolean quiet = false;
+        try { quiet = output.mute(); }
+        catch (RuntimeException unknown) { /* Then nobody knows, and that isn't silence. */ }
+        if (quiet) output = null;
+        state = quiet ? State.PREPARING : State.STUCK;
+        tell();
+        return quiet;
+    }
+
+    /** Ends the press and the sound on the spot, on whatever thread notices. The rest follows on the main one. */
+    private Start cut(Start.Result how) {
+        Start last = start;
+        holding = false;
+        if (last != null) last.end(how);
+        shut();
+        return last;
+    }
+
+    /** This one is done with the sound. It is given back once it is silent, and not before. */
+    void leave(Holder who, Start.Result how) {
+        if (who != holder || state == State.IDLE) return;
+        cut(how);
+        if (state == State.STUCK) retry(); else release();
+    }
+
+    /** Stop, wherever it was pressed. It asks again when silence wasn't confirmed the last time. */
+    void stop() {
+        Holder who = holder;
+        if (who != null) who.stop();
+        if (state == State.STUCK) again();
+        else if (busy()) leave(holder, Start.Result.CANCELLED);
+    }
+
+    private void retry() {
+        tell();
+        handler.removeCallbacks(again);
+        handler.postDelayed(again, AGAIN);
+    }
+
+    /** A player that never answers is believed once the phone itself says that nothing plays. */
+    private void again() {
+        handler.removeCallbacks(again);
+        if (state != State.STUCK) return;
+        if (!shut() && manager.isMusicActive()) { retry(); return; }
+        release();
+    }
+
+    private void release() {
+        synchronized (this) {
+            output = null;
+            start = null;
+            holder = null;
+            holding = false;
+            state = State.IDLE;
+        }
+        handler.removeCallbacks(again);
+        if (requested) manager.abandonAudioFocusRequest(focus);
+        requested = false;
+        listen(false);
+        tell();
+    }
+
+    /** Any loss is final. The sound coming back says nothing about the person, so only Play goes on. */
+    private void focused(int change) { if (change != AudioManager.AUDIOFOCUS_GAIN) lose(false); }
+
+    private void lose(boolean noisy) {
+        if (!holding) return;
+        Start lost = cut(Start.Result.PAUSED);
+        handler.post(() -> { if (lost != null && lost == start && holder != null) holder.lost(lost, noisy); });
+    }
+
+    private void listen(boolean on) {
+        if (listening == on) return;
+        listening = on;
+        if (!on) context.unregisterReceiver(unplugged);
+        else {
+            IntentFilter noisy = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+            if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(unplugged, noisy, null, alarm, Context.RECEIVER_NOT_EXPORTED);
+            else context.registerReceiver(unplugged, noisy, null, alarm);
+        }
+    }
+}

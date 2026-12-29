@@ -4,28 +4,27 @@ import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import java.io.FileInputStream;
 import java.io.IOException;
-import java.util.function.BooleanSupplier;
 
 /**
  * The sound of one downloaded or free episode. It gets ready on its own but only starts when it is told to, and once
- * paused it stays so. Every start is silent. Only {@link #lift} makes it heard, once everything about it was looked at.
+ * paused it stays so. Every start is silent. Only {@link Sound#raise} makes it heard, once everything about it was looked at.
  */
-final class LocalAudio {
+final class LocalAudio implements Sound.Output {
     /** An episode that goes on begins this much earlier, as its first moment is silent. */
     private static final int LEAD = 300;
     private final MediaPlayer media = new MediaPlayer();
     /** Where the sound comes from when it isn't a file. */
     private final Stream stream;
-    private boolean ready, running, ended, failed, waiting;
+    private volatile boolean ready, running, ended, failed, waiting;
     /** The player was started and not stopped since. isPlaying() can still say no while a stream fills up. */
-    private boolean started;
+    private volatile boolean started;
     private float rate;
     private int from;
     /** Where the sound was told to go on, to notice when it really moves. A negative one means that a jump is under way. */
     private int base;
 
-    /** The phone's player is gone. It is given back once, also when it fails in the middle of something. */
-    private boolean gone;
+    /** Nothing is asked of the phone's player any more. Gone means that it was really given back. */
+    private boolean closed, gone;
 
     /** The source is an open file of exactly this many bytes, or the stream. A stream that can't be used stays with the caller. */
     LocalAudio(FileInputStream file, long bytes, Stream stream, int from, double speed, Runnable changed) throws IOException {
@@ -71,6 +70,11 @@ final class LocalAudio {
     boolean ready() { return ready; }
     boolean running() { return running; }
     boolean ended() { return ended && !failed(); }
+    /** The end that was reached is the end of the recording, and not only of what came of it. */
+    boolean whole() {
+        int length = duration();
+        return ended() && length > 0 && length - elapsed() <= Math.max(5, length / 50);
+    }
     boolean failed() { return failed || stream != null && stream.cut(); }
     /** What Substack's side said when it failed, or nothing. */
     String why() { return stream == null ? "" : stream.why(); }
@@ -94,7 +98,7 @@ final class LocalAudio {
 
     /** Asks something of the phone's player. When it throws, its state is unknown, so it is let go at once and stays silent. */
     private synchronized void tell(Runnable what) {
-        if (gone) return;
+        if (closed) return;
         try { what.run(); }
         catch (RuntimeException broken) {
             failed = true;
@@ -115,18 +119,21 @@ final class LocalAudio {
         });
     }
 
-    /**
-     * From here on it is heard, if the last look says so. Nothing else happens between the two. A sound that another app
-     * takes away on its own thread ends the press first and is muted second, so one of the two always sees it.
-     */
-    synchronized boolean lift(BooleanSupplier last) {
-        if (!running || gone || !last.getAsBoolean()) return false;
+    @Override public synchronized boolean open() {
+        if (!running || closed) return false;
         tell(() -> media.setVolume(1, 1));
         return !failed;
     }
 
-    /** Silent at once, from any thread. What else belongs to a pause follows. */
-    void mute() { tell(() -> { if (started) media.setVolume(0, 0); }); }
+    /** Silent at once, from any thread. What else belongs to a pause follows. A player that refuses is given back. */
+    @Override public synchronized boolean mute() {
+        if (gone || !started) return true;
+        try { media.setVolume(0, 0); return true; }
+        catch (RuntimeException broken) {
+            failed = true;
+            return close();
+        }
+    }
 
     /** Silent from here on. Nothing but a new start and what follows it brings the sound back. */
     void pause() {
@@ -151,16 +158,18 @@ final class LocalAudio {
         tell(() -> media.seekTo(to, MediaPlayer.SEEK_CLOSEST));
     }
 
-    /** Silent first, and then given back whatever else goes wrong. */
-    synchronized void close() {
-        ready = running = started = false;
-        if (gone) return;
-        gone = true;
+    /** Silent first, and then given back whatever else goes wrong. It can be asked again until that worked. */
+    synchronized boolean close() {
+        ready = running = false;
+        closed = true;
+        if (gone) return true;
         try { media.setVolume(0, 0); }
-        catch (IllegalStateException already) { /* It never got ready, or it failed. */ }
-        finally {
-            try { if (stream != null) stream.close(); } // A read that waits would hold up the release.
-            finally { media.release(); }
-        }
+        catch (RuntimeException already) { /* It never got ready, or it failed. */ }
+        try { if (stream != null) stream.close(); } // A read that waits would hold up the release.
+        catch (RuntimeException already) { /* The player still has to go. */ }
+        try { media.release(); }
+        catch (RuntimeException unknown) { return false; }
+        started = false;
+        return gone = true;
     }
 }

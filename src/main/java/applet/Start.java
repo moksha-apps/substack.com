@@ -12,12 +12,16 @@ final class Start {
     /** From the press to the first sound that was really heard, whatever happens in between. */
     static final long LIMIT = 40_000;
 
+    /** How it ended. Only an episode that was heard to its end lets the next one of its list begin. */
+    enum Result { PAUSED, COMPLETED, CANCELLED }
+
     final String owner, episode, turn;
     final int slot, press;
     private final long until;
-    private boolean heard;
-    /** Another app or a pulled plug can end it on a thread of its own, however busy the window is. */
-    private volatile boolean over;
+    private volatile boolean heard;
+    /** Another app or a pulled plug can end it on a thread of its own, however busy the window is. The first one counts. */
+    private volatile Result over;
+    private boolean followed;
 
     Start(String owner, int slot, String episode, String turn, int press) {
         this(owner, slot, episode, turn, press, SystemClock.elapsedRealtime() + LIMIT);
@@ -33,7 +37,7 @@ final class Start {
     }
 
     /** Whether the press still counts. */
-    boolean live() { return !over && (heard || left() > 0); }
+    boolean live() { return over == null && (heard || left() > 0); }
 
     /** Pressed, still counting, and nothing was heard yet. */
     boolean pending() { return live() && !heard; }
@@ -44,12 +48,19 @@ final class Start {
     long left() { return until - SystemClock.elapsedRealtime(); }
 
     /** The very last look at the time, right before the sound. Late is too late, so this can't revive a start. */
-    boolean sounded() {
+    synchronized boolean sounded() {
         if (live()) heard = true;
-        return heard && !over;
+        return heard && over == null;
     }
 
-    void end() { over = true; }
+    synchronized void end(Result how) { if (over == null) over = how; }
+
+    /** Heard to its natural end, with nothing in between. */
+    synchronized boolean complete() {
+        if (!live() || !heard) return false;
+        over = Result.COMPLETED;
+        return true;
+    }
 
     boolean fits(String owner, int slot, String episode, String turn) {
         return this.owner.equals(owner) && this.slot == slot && this.episode.equals(episode) && this.turn.equals(turn);
@@ -62,8 +73,8 @@ final class Start {
      * and with it the list: see {@link Tape}, where every one of them comes together.
      */
     Start next(String episode, String turn) {
-        if (!live() || !heard) return null;
-        end();
+        if (over != Result.COMPLETED || followed) return null;
+        followed = true;
         return new Start(owner, slot, episode, turn, press);
     }
 }
