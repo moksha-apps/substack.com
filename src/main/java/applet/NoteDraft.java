@@ -284,6 +284,8 @@ final class NoteDraft {
         Runnable after;
         final Kept open = working(prefs);
         boolean dirty = Prefs.held(prefs, "note") != null, saving, sent = sent(prefs);
+        /** The last change to this note is on its way: put aside, deleted or handed over. Nothing else writes until it is known. */
+        boolean closing;
         /** Which edit of the draft this is. A picture asked for in another one doesn't go in by itself. */
         long edits = Picks.edits(prefs, "") + (dirty ? 1 : 0);
         NotePlan plan = NotePlan.read(open.plan());
@@ -349,7 +351,7 @@ final class NoteDraft {
         }
 
         private void changed() {
-            if (!active()) return;
+            if (!active() || closing) return;
             revision++;
             edits++;
             dirty = true;
@@ -366,6 +368,7 @@ final class NoteDraft {
         final LinearLayout picture = kit.column(), ballot = kit.column();
 
         private void plan(NotePlan next) {
+            if (closing) return;
             boolean photo = !next.photo().equals(plan.photo()) || !next.about().equals(plan.about());
             plan = next;
             if (photo) photo();
@@ -581,8 +584,8 @@ final class NoteDraft {
         private void draw(String words) {
             int length = input.length();
             boolean blank = blank();
-            Kit.enable(next, !blank && !sent);
-            status.setText(words != null ? words : length > 2700 ? length + " of 3,000" : blank ? "" : dirty || saving ? "Saving…" : "Saved on this phone");
+            Kit.enable(next, !blank && !sent && !closing);
+            status.setText(words != null ? words : length > 2700 ? length + " of 3,000" : blank ? "" : dirty || saving || closing ? "Saving…" : "Saved on this phone");
         }
 
         @Override public void run() {
@@ -622,14 +625,14 @@ final class NoteDraft {
 
         /** Goes on once the phone has the last words. The editor stays open when it can't write, or when typing goes on. */
         private void kept(Runnable next) {
-            if (!active() || !page.isShowing()) return;
+            if (!active() || closing || !page.isShowing()) return;
             if (!dirty && !saving) { next.run(); return; }
             after = next;
             run();
         }
 
         private void leave() {
-            if (!active() || !page.isShowing()) return;
+            if (!active() || closing || !page.isShowing()) return;
             if (blank()) { run(); page.dismiss(); return; }
             if (sent) { kept(page::dismiss); return; }
             reader.readerDialog().setTitle("Leave the note?").setMessage("It can wait in Drafts on this phone.")
@@ -637,9 +640,17 @@ final class NoteDraft {
                 .setPositiveButton("Save draft", (d, which) -> close(true)).show();
         }
 
+        /** From here no save may follow, so a pause or the end of the proof can't bring the words back. */
+        private void closing(boolean now, String words) {
+            closing = now;
+            input.removeCallbacks(this);
+            input.setEnabled(!now);
+            draw(words);
+        }
+
         /** Puts the note aside or drops it. The editor stays open when the phone can't write. */
         private void close(boolean keep) {
-            if (!active() || !page.isShowing()) return;
+            if (!active() || closing || !page.isShowing()) return;
             input.removeCallbacks(this);
             if (keep && unreadable(prefs)) {
                 // It stays the open note, because the list it would join can't be read.
@@ -651,25 +662,33 @@ final class NoteDraft {
                 return;
             }
             String body = input.getText().toString(), extra = plan.write();
-            int ticket = ++revision;
+            boolean gone = sent;
+            revision++;
             long edit = ++edits;
+            dirty = saving = false;
+            after = null;
+            closing(true, keep ? null : "Deleting…");
             CompletableFuture.supplyAsync(() -> {
+                Kept words = new Kept(body, System.currentTimeMillis(), gone, extra);
                 SharedPreferences.Editor write = spared(prefs, emptied(prefs)).putLong("edits", edit);
                 if (keep) {
                     List<Kept> notes = aside(prefs);
-                    if (notes == null) return false;
-                    notes.add(0, new Kept(body, System.currentTimeMillis(), sent, extra));
+                    if (notes == null) return Prefs.settle(prefs, "note", words, false);
+                    notes.add(0, words);
                     write.putString("kept", pack(notes));
                 }
-                return done(prefs, write.commit());
+                return done(prefs, write.commit()) || Prefs.settle(prefs, "note", words, false);
             }, worker).whenCompleteAsync((saved, error) -> {
-                if (!active() || ticket != revision) return;
-                if (error != null || !saved) {
-                    dirty = true;
-                    draw("Not saved. Copy your words, then try again.");
+                boolean ok = error == null && Boolean.TRUE.equals(saved);
+                if (!active() || !page.isShowing()) {
+                    if (!ok) failed.run();
                     return;
                 }
-                dirty = saving = false;
+                if (!ok) {
+                    dirty = true;
+                    closing(false, keep ? "Not saved. Copy your words, then try again." : "Not deleted. Try again.");
+                    return;
+                }
                 page.dismiss();
                 if (keep) reader.notice("Saved to drafts", "Open", () -> app.showDrafts(0));
                 else { app.sweepPictures(true); notice("Note deleted"); }
@@ -677,6 +696,7 @@ final class NoteDraft {
         }
 
         private void insert(String words) {
+            if (closing) return;
             int start = Math.max(0, Math.min(input.getSelectionStart(), input.getSelectionEnd()));
             int end = Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd()));
             input.getText().replace(start, end, words);
@@ -697,7 +717,7 @@ final class NoteDraft {
         /** Substack posts the note. The copy here stays, marked, until the person says what became of it. */
         private void send() {
             if (blank()) { reader.notice("Write something first."); return; }
-            if (!active() || sent) return;
+            if (!active() || closing || sent) return;
             if (plan.more()) finish(); else hand();
         }
 
@@ -722,7 +742,7 @@ final class NoteDraft {
 
         private void hand() {
             String body = input.getText().toString();
-            if (!active() || sent || blank()) return;
+            if (!active() || closing || sent || blank()) return;
             String attempt = java.util.UUID.randomUUID().toString();
             kept(() -> write(() -> Prefs.spare(prefs, prefs.edit(), "copied").putBoolean("transferred", true).putString("attempt", attempt)
                 .putString("copied", body).remove("seen").commit(), () -> {
@@ -745,6 +765,7 @@ final class NoteDraft {
 
         /** Only looking at Substack can settle this, so the answers come after a visit. */
         private void check() {
+            if (closing) return;
             if (dirty || saving) { kept(this::check); return; }
             boolean looked = !mark(prefs).isEmpty() && mark(prefs).equals(prefs.getString("seen", ""));
             String copied = prefs.getString("copied", "").strip(), now = input.getText().toString().strip();
@@ -780,12 +801,13 @@ final class NoteDraft {
 
         /** Goes on only when the phone holds the change. */
         private void write(BooleanSupplier change, Runnable then) {
-            int ticket = revision;
+            if (closing) return;
+            closing(true, null);
             CompletableFuture.supplyAsync(change::getAsBoolean, worker).whenCompleteAsync((saved, error) -> {
                 if (!active() || !page.isShowing()) return;
-                if (error != null || !saved) draw("Not saved. Copy your words, then try again.");
-                else if (ticket == revision) then.run();
-                else draw(null);
+                boolean ok = error == null && Boolean.TRUE.equals(saved);
+                closing(false, ok ? null : "Not saved. Copy your words, then try again.");
+                if (ok) then.run();
             }, main);
         }
     }

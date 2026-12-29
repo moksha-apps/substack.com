@@ -104,6 +104,8 @@ final class ArticleDraft {
     private final Runnable save = this::saveChanges;
     /** Words that are not written yet, and a write that has not answered yet. */
     private boolean dirty, saving, over;
+    /** The article is being deleted. Nothing writes it again unless that fails. */
+    private boolean closing;
     private int revision;
     /** Which edit of the draft this is. A picture asked for in another one doesn't go in by itself. */
     private long edits;
@@ -213,7 +215,7 @@ final class ArticleDraft {
 
     private void say(String words) {
         status.setText(words);
-        Kit.enable(next, !blank());
+        Kit.enable(next, !blank() && !closing);
     }
 
     private boolean blank() { return title.getText().toString().isBlank() && body.getText().toString().isBlank(); }
@@ -229,7 +231,12 @@ final class ArticleDraft {
         main.postDelayed(save, 500);
     }
 
-    private boolean active() { return live.getAsBoolean() && editing(); }
+    private boolean active() { return live.getAsBoolean() && editing() && !closing; }
+
+    private void closing(boolean now) {
+        closing = now;
+        for (EditText field : new EditText[]{title, subtitle, body, header, footer}) field.setEnabled(!now);
+    }
 
     private void show(Panel.Builder spec) { sheet = spec.show(); }
 
@@ -445,7 +452,7 @@ final class ArticleDraft {
     private Runnable redraw;
 
     private void plan(PostPlan next) {
-        if (next.equals(settings)) return;
+        if (closing || next.equals(settings)) return;
         settings = next;
         revision++;
         edits++;
@@ -665,18 +672,25 @@ final class ArticleDraft {
             .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> {
                 if (!active()) return;
                 main.removeCallbacks(save);
-                int edit = ++revision;
+                Held words = new Held(snapshot(), settings);
+                revision++;
+                dirty = saving = false;
+                closing(true);
+                say("Deleting…");
                 worker.execute(() -> {
-                    boolean gone = erase(storage, index);
+                    boolean gone = erase(storage, index) || Prefs.settle(storage, prefix + "article", words, false);
                     main.post(() -> {
-                        if (!active() || edit != revision) return;
+                        if (!live.getAsBoolean() || !editing()) {
+                            if (!gone) saveFailed.run();
+                            return;
+                        }
                         if (!gone) {
+                            closing(false);
                             dirty = true;
                             saveChanges();
                             reader.notice("The draft couldn’t be deleted. Try again.");
                             return;
                         }
-                        dirty = saving = false;
                         page.dismiss();
                         app.sweepPictures(true);
                         reader.notice("Draft deleted");
