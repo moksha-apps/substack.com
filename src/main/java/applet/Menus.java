@@ -99,9 +99,9 @@ final class Menus {
         Publication pub = named ? place(row, "article") : null;
         if (!episode) saveLines(sheet, row, link);
         if (reader.inbox() && own && mine) {
-            boolean read = reader.isRead(link);
+            boolean read = reader.isRead(row);
             sheet.item(read ? "mail" : "check", read ? "Mark as unread" : "Mark as read",
-                () -> reader.updateMarks(reader.readHere, Reader.links(row), !read, read ? "Marked as unread" : "Marked as read"));
+                () -> reader.updateMarks(reader.readHere, reader.links(row), !read, read ? "Marked as unread" : "Marked as read"));
         }
         if (episode) {
             if (app.shelf != null && mine) sheet.item("up", "Play next", () -> app.shelf.enqueue(row, true));

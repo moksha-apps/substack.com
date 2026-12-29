@@ -353,32 +353,50 @@ final class Reader {
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
     /** The marks of the account whose rows are on screen. Its earlier copy shows them as well, so no post looks new until the proof. */
     boolean readBefore(String link) { return readHere != null && readHere.contains(link); }
-    boolean isRead(String link) { return proven() && readHere != null && readHere.contains(link); }
+    boolean isRead(JSONObject row) {
+        if (!proven() || readHere == null) return false;
+        for (String link : links(row)) if (readHere.contains(link)) return true;
+        return false;
+    }
 
     /** Whether this inbox shows which posts are new. Saved and already read posts aren't. */
     boolean marksNew() { return inbox() && !destination.equals("/inbox/history") && !destination.equals("/inbox/saved"); }
 
     /** Posts read by opening them. In a list of unread posts they stay where they are until the person asks for another list. */
     private final java.util.Set<String> opened = new java.util.HashSet<>();
-    /** The publication's address of a post that was opened by it. */
-    private final java.util.Map<String, String> addresses = new java.util.HashMap<>();
+    /**
+     * The other link of a post that is known by two, for both of them. Only Substack's or the publication's own answer
+     * puts a pair here, because it names the post by its number.
+     */
+    private final LinkedHashMap<String, String> addresses = new LinkedHashMap<>();
 
-    void address(String route, String url) { addresses.put(route, url); }
+    void address(String route, String url) {
+        String number = numbered(route);
+        if (!Library.allowed(number) || !Library.allowed(url)) return;
+        addresses.put(number, url);
+        addresses.put(url, number);
+        trim(addresses, 800);
+    }
+
+    private static String numbered(String route) { return "https://substack.com" + route.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"); }
 
     /** Every link the inbox may name this post by. */
-    static java.util.Set<String> links(JSONObject row) {
-        java.util.Set<String> links = new java.util.LinkedHashSet<>(List.of(Shelf.link(row)));
-        if (Library.allowed(row.optString("source"))) links.add(row.optString("source"));
+    java.util.Set<String> links(JSONObject row) { return links(Shelf.link(row)); }
+
+    private java.util.Set<String> links(String link) {
+        java.util.Set<String> links = new java.util.LinkedHashSet<>(List.of(link));
+        String other = addresses.get(link);
+        if (other != null) links.add(other);
         return links;
     }
 
     /** An opened post is no longer new. Only this phone knows. Nothing goes to Substack. */
     private void readNow(String path) {
         if (note || readHere == null || markStore == null || !proven() || Erasure.closed(anchorOwner)) return;
+        // A link in the post's header can lead to another post, so it counts only once the page says that it is this one.
+        if (page.optBoolean("same")) address(path, page.optString("source"));
         List<String> links = new ArrayList<>();
-        for (String link : new String[]{"https://substack.com" + path.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"),
-                page.optString("source"), addresses.getOrDefault(path, "")})
-            if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
+        for (String link : links(numbered(path))) if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
         if (links.isEmpty() || !intact("read")) return;
         readHere.change(links, true);
         opened.addAll(links);
@@ -388,7 +406,10 @@ final class Reader {
     /** Another order or list was asked for, so opened posts count as read in it. */
     void settleRead() { opened.clear(); }
 
-    private boolean unreadHere(String link) { return !readHere.contains(link) || opened.contains(link); }
+    private boolean unreadHere(JSONObject row) {
+        for (String link : links(row)) if (readHere.contains(link) && !opened.contains(link)) return false;
+        return true;
+    }
 
     /** Marks and listening history show and change only while Substack confirms whose they are. */
     boolean proven() { return anchorOwner != null && anchorOwner.equals(app.owner()); }
@@ -479,12 +500,15 @@ final class Reader {
     void markLoadedRead() {
         if (!inbox() || visibleRows == null || app.heldBack() || markStore == null || !changeable("read")) return;
         List<String> links = new ArrayList<>();
+        int posts = 0;
         for (int i = 0; i < visibleRows.length(); i++) {
-            String link = Shelf.link(visibleRows.optJSONObject(i));
-            if (Library.allowed(link) && !readHere.contains(link)) links.add(link);
+            JSONObject row = visibleRows.optJSONObject(i);
+            if (!Library.allowed(Shelf.link(row)) || isRead(row)) continue;
+            links.addAll(links(row));
+            posts++;
         }
         if (links.isEmpty()) { notice("Everything here is read"); return; }
-        contents = readerDialog().setTitle(links.size() == 1 ? "Mark 1 post as read?" : "Mark " + links.size() + " posts as read?")
+        contents = readerDialog().setTitle(posts == 1 ? "Mark 1 post as read?" : "Mark " + posts + " posts as read?")
             .setMessage("They stay in the inbox. This changes them on this phone only.")
             .setPositiveButton("Mark as read", (d, i) -> updateMarks(readHere, links, true, "Marked as read"))
             .setNegativeButton("Cancel", null).show();
@@ -520,7 +544,7 @@ final class Reader {
                 String link = Shelf.link(row);
                 if (inInbox && archived.contains(link) != category.equals("Archived here")) continue;
                 if (home && hidden.contains(link) != category.equals("Hidden here")) continue;
-                if ((category.equals("Unread here") || onlyUnread) && !unreadHere(link)) continue;
+                if ((category.equals("Unread here") || onlyUnread) && !unreadHere(row)) continue;
                 if (onlyPaid && !row.optBoolean("paid") || !onlyFrom.isEmpty() && !onlyFrom.equals(source(row))) continue;
             }
             if (!query.isEmpty()) {
@@ -587,7 +611,7 @@ final class Reader {
     }
 
     /** Substack's inbox doesn't say which posts are new, so there it's every post that wasn't read here. */
-    private boolean fresh(JSONObject row) { return row.optBoolean("unread", inbox()) && (!inbox() || unreadHere(Shelf.link(row))); }
+    private boolean fresh(JSONObject row) { return row.optBoolean("unread", inbox()) && (!inbox() || unreadHere(row)); }
 
     /** Shows the loaded items again after a filter changed, from the top. */
     void refreshFilter() {
@@ -1530,6 +1554,11 @@ final class Reader {
     private void learn(JSONObject data, JSONArray rows) {
         learnMe(data);
         keep(data);
+        // The page gives a numbered post its publication's address only when Substack's answer had both.
+        if (data.optString("path").startsWith("/inbox")) for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
+        }
         if (app.shelf != null) {
             app.shelf.seen(data.optJSONObject("about"), "https://substack.com" + data.optString("path"));
             for (int i = 0; i < rows.length(); i++) app.shelf.seen(rows.optJSONObject(i), "");

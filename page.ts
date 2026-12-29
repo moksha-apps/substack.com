@@ -1084,6 +1084,9 @@ function extract(doc: Document, profile: string, visible: number) {
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
     articleRows(body, data.rows);
     data.source = articleSource(body);
+    // A header can also link to another post. Only Substack's own answer says that both addresses are this one.
+    const number = path.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
+    if (data.source && number && inboxRoutes.get(data.source) === '/home/post/p-' + number) Object.assign(data, {same: true});
     data.offlineText = publicText(doc,body as HTMLElement,data.source);
     const thread = doc.querySelector(threadSelector);
     data.closed = !!thread && (thread.matches('[data-comments-disabled="true"]') ||
