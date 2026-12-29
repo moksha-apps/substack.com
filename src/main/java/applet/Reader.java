@@ -532,6 +532,7 @@ final class Reader {
         if (!changeable(key)) return;
         String before = marks.snapshot();
         if (add) marks.change(links, true);
+        else if (marks != readHere) marks.change(links, false); // These lists look a post up by its one stored link.
         else for (String link : links) marks.change(forms(link), false); // An older mark would leave the post read.
         String after = marks.snapshot();
         if (before.equals(after)) return;
