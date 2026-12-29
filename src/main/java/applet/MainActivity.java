@@ -948,7 +948,7 @@ public final class MainActivity extends ComponentActivity {
     void drop(Choice one) { if (one != null && waiting == one) waiting = null; }
 
     private void waitFor(String section) {
-        await(section, () -> reader.menus.askSection(section), chosen -> {
+        await(section, () -> reader.openSection(section), chosen -> {
             if (!chosen) reader.notice((section.equals("/chat") ? "Chat" : "Activity") + " didn’t open. Press it again.");
         });
     }
@@ -1025,6 +1025,7 @@ public final class MainActivity extends ComponentActivity {
             reader.message("Opening Substack…", false);
         }
         boolean loads = arriving = dirty;
+        if (loads) strayed = false;
         // No page of Substack's loads or is read before the browser said that it is silent.
         playback.silent(quiet -> {
             if (!current(ticket)) return;
@@ -1054,6 +1055,9 @@ public final class MainActivity extends ComponentActivity {
         return samePage(path.replaceFirst("[?#].*$", ""), site.route);
     }
 
+    /** This document showed another address than the one asked for, and the player lost its proof with that. */
+    private boolean strayed;
+
     /** The last document that a page move brought. */
     private String document;
 
@@ -1080,7 +1084,9 @@ public final class MainActivity extends ComponentActivity {
             else {
                 // Between two documents nothing can answer, and that is said at once. A silence is something else.
                 boolean between = failure == null || now - since < 4500;
-                if (!between || offline() || now >= deadline) noAnswer();
+                // While the load is under way, the page before it has another address, and that means nothing. It has to be over by then.
+                if (failure == null && now >= deadline && !asked(site)) wrongPage();
+                else if (!between || offline() || now >= deadline) noAnswer();
                 if (!offline() && now < deadline) { handler.postDelayed(() -> arrive(ticket, deadline), pace(deadline)); return; }
             }
             prove(ticket, deadline);
@@ -1117,6 +1123,8 @@ public final class MainActivity extends ComponentActivity {
     private void wrongPage() {
         playback.leaving();
         noAnswer();
+        strayed = true;
+        expire(); // The account can still answer here, but a choice may not go on from this page.
     }
 
     private String keptRoute;
@@ -1169,7 +1177,8 @@ public final class MainActivity extends ComponentActivity {
             }
             lastOwner = carried = scope.get();
             if (resume(lastOwner)) return;
-            if (waiting != null && waiting.target() != null && waiting.live(lastOwner)
+            // From a wrong page nothing opens, not even what was chosen after it came. The right one goes on with it.
+            if (!strayed && waiting != null && waiting.target() != null && waiting.live(lastOwner)
                 && prefs().getBoolean("opens-" + lastOwner + waiting.target(), false)) {
                 openConfirmed(waiting.target());
                 return;
@@ -1288,9 +1297,6 @@ public final class MainActivity extends ComponentActivity {
             return earlier != null && earlier.toString().equals(page.toString()) ? earlier : page;
         }
     }
-
-    /** The document showed another address than the one asked for, and the player lost its proof with that. */
-    private boolean strayed;
 
     private void observe(long ticket, String owner) {
         Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
