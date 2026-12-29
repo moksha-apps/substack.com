@@ -256,7 +256,10 @@ final class Place {
         put(row, "date", post.optString("post_date"));
         put(row, "when", when(day));
         if (!audience.isEmpty()) put(row, "paid", !audience.equals("everyone") && !audience.equals("only_free"));
-        if (audience.equals("everyone") && !text(post, "title").isEmpty()) put(row, "openTitle", true);
+        if (audience.equals("everyone") && !text(post, "title").isEmpty()) {
+            put(row, "openTitle", true);
+            if (named(post)) put(row, "openPub", true);
+        }
         if (!episode && post.optInt("wordcount") > 0) put(row, "minutes", Math.max(1, Math.round(post.optInt("wordcount") / 230f)));
         if (post.optDouble("podcast_duration", 0) > 0) put(row, "seconds", (int) post.optDouble("podcast_duration"));
         if (episode && audience.equals("everyone") && sound.matches("[0-9a-f-]{36}")) put(row, "sound", sound);
@@ -264,6 +267,24 @@ final class Place {
         for (int i = 0; audio != null && i < audio.length(); i++)
             if (!text(audio.optJSONObject(i), "audio_url").isEmpty()) put(row, "aloud", true);
         return row;
+    }
+
+    /** Whether the answer that calls this post open also names its publication, as this place is called. */
+    private boolean named(JSONObject post) {
+        long id = post.optLong("publication_id");
+        JSONArray writers = post.optJSONArray("publishedBylines");
+        boolean same = false;
+        for (int i = 0; id > 0 && writers != null && i < writers.length(); i++) {
+            JSONObject writer = writers.optJSONObject(i);
+            JSONArray places = writer == null ? null : writer.optJSONArray("publicationUsers");
+            for (int j = 0; places != null && j < places.length(); j++) {
+                JSONObject place = places.optJSONObject(j), itself = place == null ? null : place.optJSONObject("publication");
+                if (itself == null || itself.optLong("id") != id) continue;
+                if (itself.optBoolean("invite_only") || !text(itself, "name").equals(name)) return false;
+                same = !name.isEmpty();
+            }
+        }
+        return same;
     }
 
     private boolean notes(Part shelf, JSONArray items) {

@@ -131,7 +131,7 @@ final class Copies {
                 for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
             // The page alone may look free. Without Substack's own word for this post, the copy opens only for its proved owner.
             JSONObject said = page.optJSONObject("about");
-            boolean everyone = said != null && said.optBoolean("open") && !said.optBoolean("paid");
+            boolean everyone = said != null && said.optBoolean("everyone") && !said.optBoolean("paid");
             words = post.put("copied", System.currentTimeMillis()).put("everyone", everyone).toString().getBytes(StandardCharsets.UTF_8);
             pictures.remove("");
         } catch (JSONException damaged) { finish(place, job); done.accept(false); return; }

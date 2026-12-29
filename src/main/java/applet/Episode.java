@@ -32,7 +32,7 @@ final class Episode {
         // Names and recordings are only taken from the episode that was asked for.
         if (!id.equals(String.valueOf(post.opt("id"))) || !"podcast".equals(post.optString("type"))) return new Found(null, "", true);
         Matcher sound = SOUND.matcher(Place.text(post, "podcast_url"));
-        if (!"everyone".equals(post.optString("audience")) || !sound.matches()) return new Found(null, "", true);
+        if (!"everyone".equals(post.optString("audience")) || pub != null && pub.optBoolean("invite_only") || !sound.matches()) return new Found(null, "", true);
         String cover = Place.text(post, "podcast_episode_image_url"), words = "";
         if (cover.isEmpty()) cover = Place.text(post, "cover_image");
         for (JSONObject from : new JSONObject[]{post.optJSONObject("podcastUpload"), inner(post.optJSONObject("videoUpload"), "extractedAudio")}) {

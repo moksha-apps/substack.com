@@ -517,7 +517,7 @@ function outdated(fact: Fact, name: string, sent: number) {
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
-const stated = ['open', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
+const stated = ['open', 'everyone', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
 
 /** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
@@ -558,16 +558,20 @@ function learnPost(post: Json, publication: Json | undefined) {
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
   const length = count(post.wordcount);
   const audio = count(post.podcast_duration);
+  const mine = publication && publication.id === post.publication_id ? publication : undefined;
+  // A publication can be for invited readers only, whatever its posts say. Such a post is never open.
+  const open = post.audience === 'everyone' && mine?.invite_only !== true;
+  const everyone = open && mine?.invite_only === false;
   remember(facts, 'p-' + post.id, {
     headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(publication),
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
     // Only the address of a recording that everyone may hear. A paid one is never passed on.
-    open: post.audience ? post.audience === 'everyone' : undefined,
+    open: post.audience ? open : undefined, everyone: everyone || undefined,
     // Whether this very answer gave the title and the name of a post it calls open to everyone. Neither is put together from two.
-    openTitle: post.audience === 'everyone' && !!words(post.title, 240) || undefined,
-    openPub: post.audience === 'everyone' && !!words(post.title, 240) && !!publicationFact(publication).pub || undefined,
-    sound: post.audience === 'everyone' && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
+    openTitle: everyone && !!words(post.title, 240) || undefined,
+    openPub: everyone && !!words(post.title, 240) && !!publicationFact(mine).pub || undefined,
+    sound: open && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
     date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),
