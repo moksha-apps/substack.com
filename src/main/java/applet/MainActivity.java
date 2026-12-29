@@ -601,6 +601,7 @@ public final class MainActivity extends ComponentActivity {
             if (website && leaving != null && leaving.ticket >= 0) leaving = null; // Its own visit is over.
             if (website) playback.stop(); // Someone else could sign in there.
             loseProof();
+            here = null; // Any page could be there now.
             if (!website) {
                 returned = true;
                 recoveryAttempts = 0;
@@ -727,6 +728,7 @@ public final class MainActivity extends ComponentActivity {
     private void loseProof(boolean asks) {
         reader.expire(); // First, as closing the editors below makes the keyboard hand over what it has.
         carried = null;
+        move = null;
         Snack.clear(this);
         playback.aside();
         retire();
@@ -1102,11 +1104,16 @@ public final class MainActivity extends ComponentActivity {
         playback.silent(quiet -> {
             if (!current(ticket)) return;
             if (!quiet) { fail(ticket); return; }
-            Before before = new Before(System.currentTimeMillis(), new java.util.HashSet<>(java.util.Arrays.asList(document)));
-            // The page that is there now names itself first, so it is known when it answers once more after the load began.
-            if (loads) session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
-                if (none == null) before.names.add(site.id);
-            }, main);
+            if (loads && move == null) move = new Move(here);
+            Move before = move;
+            if (loads) {
+                // The page that is there now names itself first, so it is known when it answers once more after the load began.
+                boolean leaves = before.routes.isEmpty();
+                session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
+                    if (none == null) left(before, site, leaves);
+                }, main);
+                before.routes.add(route(path));
+            }
             CompletableFuture<Boolean> ready = loads ? asked = session.loadPath("main", path) : CompletableFuture.completedFuture(true);
             ready.whenCompleteAsync((ok, error) -> {
                 if (!current(ticket)) return;
@@ -1129,27 +1136,62 @@ public final class MainActivity extends ComponentActivity {
 
     /** Whether this is the page that was asked for. A sign-in page or any other one says nothing good about the account. */
     private boolean asked(Site site) {
-        return samePage(path.replaceFirst("[?#].*$", ""), site.route);
+        return !signs(site.route) && samePage(route(path), site.route);
     }
+
+    private static String route(String target) { return target.replaceFirst("[?#].*$", ""); }
+
+    /** Substack's own page for signing in or for the account. No page move of the applet ends there. */
+    private static boolean signs(String route) { return route.matches("/(?:sign-in|account)(?:/.*)?"); }
 
     /** This document showed another address than the one asked for, and the right one hasn't answered since. */
     private boolean strayed;
 
     /**
-     * What was there when a load began. It can still answer until the next document is there, and it has another address.
-     * That is no wrong page. A document is named after the moment its own load began, so one that a quick second move
-     * overtook is known by its time.
+     * One move, from the page that was left until a page arrives. A quick second press goes on with the same move. The page
+     * that was left can still answer from its own address, and so can one that was asked for on the way. Neither is a wrong
+     * page. Any other one is, however new or old it is.
      */
-    private record Before(long since, java.util.Set<String> names) {
-        boolean holds(Site site, boolean asked) {
-            if (names.contains(site.id)) return true;
-            if (asked) return false;
-            try { return Double.parseDouble(site.id) < since; } catch (NumberFormatException unnamed) { return false; }
+    private static final class Move {
+        final Site left;
+        /** The addresses that were really asked for since. */
+        final java.util.Set<String> routes = new java.util.HashSet<>();
+        /** The documents that were already there when a later load began, with the address each had. */
+        final java.util.Map<String, String> gone = new java.util.HashMap<>();
+
+        Move(Site left) {
+            this.left = left;
+            if (left != null) gone.put(left.id, left.route);
         }
+
+        boolean knows(Site site) { return gone.containsKey(site.id) && samePage(gone.get(site.id), site.route); }
+        boolean asked(Site site) { return !signs(site.route) && routes.stream().anyMatch(route -> samePage(route, site.route)); }
     }
 
+    /** The move that is under way, or null. It ends when a page arrives, right or wrong, and when the proof is lost. */
+    private Move move;
+
     /** The last document that a page move brought. */
-    private String document;
+    private Site here;
+
+    /**
+     * What was there when a load began. When it is the first load of a move, something else than a page move may have
+     * replaced the document since it arrived, so there its address tells whether it is the page that is left.
+     */
+    private void left(Move before, Site site, boolean leaves) {
+        if (before != move || before.knows(site)) return;
+        boolean known = before.left == null || before.asked(site)
+            || leaves && !signs(site.route) && samePage(before.left.route, site.route);
+        if (known) before.gone.put(site.id, site.route); else overtaken(before, site);
+    }
+
+    /** Nobody asked for this page, and another one is already loading. What sounds ends here, and that load goes on. */
+    private void overtaken(Move before, Site site) {
+        before.gone.put(site.id, site.route);
+        boolean loads = arriving;
+        wrongPage(site);
+        arriving = loads;
+    }
 
     /**
      * Whether the next page is still on its way, so that no account is no answer yet. And whether it has finished
@@ -1161,26 +1203,34 @@ public final class MainActivity extends ComponentActivity {
      * The page before this one can still answer for a moment after the load began. If it proved the account, its end
      * would look like a loss. So the account is only asked for once another document is there.
      */
-    private void arrive(long ticket, Before before, long deadline) {
+    private void arrive(long ticket, Move before, long deadline) {
         if (!current(ticket)) return;
         long since = SystemClock.elapsedRealtime();
         session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
-            if (!current(ticket)) return;
+            if (!current(ticket)) {
+                // Another press overtook this question. What it saw still counts when nobody asked for it.
+                if (failure == null && before == move && !before.knows(site) && !before.asked(site)) overtaken(before, site);
+                return;
+            }
             long now = SystemClock.elapsedRealtime();
-            if (failure == null && !before.holds(site, asked(site))) {
-                document = site.id;
-                if (!asked(site)) wrongPage();
+            if (failure == null && !before.knows(site) && (asked(site) || !before.asked(site))) {
+                if (asked(site)) arrived(site); else wrongPage(site);
             }
             else {
                 // Between two documents nothing can answer, and that is said at once. A silence is something else.
                 boolean between = failure == null || now - since < 4500;
                 // While the load is under way, the page before it has another address, and that means nothing. It has to be over by then.
-                if (failure == null && now >= deadline && !asked(site)) wrongPage();
+                if (failure == null && now >= deadline && !asked(site)) wrongPage(site);
                 else if (!between || offline() || now >= deadline) noAnswer();
                 if (!offline() && now < deadline) { handler.postDelayed(() -> arrive(ticket, before, deadline), pace(deadline)); return; }
             }
             prove(ticket, deadline);
         }, main);
+    }
+
+    private void arrived(Site site) {
+        here = site;
+        move = null;
     }
 
     /** Nobody was named. If the page hasn't finished loading, it can still do so. Otherwise what sounds ends here. */
@@ -1189,9 +1239,8 @@ public final class MainActivity extends ComponentActivity {
         session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, failure) -> {
             if (!current(ticket)) return;
             // Another document than the one that arrived, or another address, wasn't asked for.
-            if (failure == null && (!site.id.equals(document) || !asked(site))) {
-                document = site.id;
-                wrongPage();
+            if (failure == null && (here == null || !site.id.equals(here.id) || !asked(site))) {
+                wrongPage(site);
                 askSignedOut(ticket, deadline);
             }
             else if (failure == null ? !site.ready : SystemClock.elapsedRealtime() - since < 4500) { outSince = 0; unproved(ticket, deadline); }
@@ -1210,7 +1259,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** Substack shows another page than the one asked for. Nothing goes on sounding there, with an account or without. */
-    private void wrongPage() {
+    private void wrongPage(Site site) {
+        arrived(site);
         playback.astray(true);
         noAnswer();
         strayed = true;
@@ -2386,6 +2436,7 @@ public final class MainActivity extends ComponentActivity {
         signals = null;
         if (session != null) session.close();
         session = null;
+        here = null;
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
