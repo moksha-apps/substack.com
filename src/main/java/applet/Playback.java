@@ -903,6 +903,7 @@ final class Playback implements Tape.Screen {
      * a download that was started without an account plays on with its controls.
      */
     void astray(boolean sure) {
+        app.rememberEditor();
         if (sure) leaving();
         lapse();
         if (!sure && (!tape.on() || tape.apart())) return;
@@ -980,8 +981,8 @@ final class Playback implements Tape.Screen {
     /** A download that was started without an account keeps its player, also a large one that is open. */
     @Override public void unproved() {
         prompted();
+        app.rememberEditor(); // A note or a draft on the screen comes back with the proof, whatever is playing.
         if (tape.apart()) { if (player == null || !player.showing()) Panel.closePrivate(); return; }
-        app.rememberEditor(); // A note or a draft on the screen comes back with the proof.
         Panel.closePrivate();
         if (local) clear();
         tape.hide(this);
