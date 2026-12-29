@@ -140,7 +140,7 @@ final class Player extends LinearLayout {
         bar.addView(rewind);
         toggle = toggles(kit.icon("pause", "Pause", p.onNight, () -> { }));
         bar.addView(toggle);
-        end = kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop);
+        end = Grasp.silences(kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop), true);
         bar.addView(end);
         cancel = cancel(kit, app.playback::stop);
         cancel.setVisibility(GONE);
@@ -151,7 +151,7 @@ final class Player extends LinearLayout {
     static TextView cancel(Kit kit, Runnable stop) {
         TextView view = kit.button("Cancel", null, Kit.Look.PLAIN, true, stop);
         view.setTextColor(kit.p.onNight);
-        return view;
+        return Grasp.silences(view, true);
     }
 
     /** A free episode can have a transcript. Others only have what the page's player shows. */

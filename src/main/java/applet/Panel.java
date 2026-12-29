@@ -287,8 +287,14 @@ final class Panel {
     View view() { return body; }
 
     private final OnBackPressedCallback back = new OnBackPressedCallback(true) {
-        @Override public void handleOnBackPressed() { cancel(); }
-        @Override public void handleOnBackStarted(BackEventCompat event) { if (!leaving) takeOver(); }
+        @Override public void handleOnBackPressed() {
+            if (spec.app instanceof MainActivity main) main.swiping(false);
+            cancel();
+        }
+        @Override public void handleOnBackStarted(BackEventCompat event) {
+            if (spec.app instanceof MainActivity main) main.swiping(true);
+            if (!leaving) takeOver();
+        }
         @Override public void handleOnBackProgressed(BackEventCompat event) {
             if (leaving || !Motion.on(kit.context)) return;
             float t = event.getProgress();
@@ -299,7 +305,8 @@ final class Panel {
             }
         }
         @Override public void handleOnBackCancelled() {
-            if (leaving) return;
+            if (leaving) return; // Closing the panel ends its part in the swipe, but the finger is still there.
+            if (spec.app instanceof MainActivity main) main.swiping(false);
             takeOver();
             body.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).alpha(1).setDuration(Motion.STATE)
                 .setInterpolator(Motion.EASE).setUpdateListener(a -> layer.invalidate()).start();

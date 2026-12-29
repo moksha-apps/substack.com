@@ -46,6 +46,7 @@ final class Press {
         button.removeCallbacks(forget); // The one from a tap just before would clear this one.
         pause = pauses.getAsBoolean();
         meant = about.get();
+        Grasp.silences(button, pause);
     }
 
     /** The click comes right after this. */

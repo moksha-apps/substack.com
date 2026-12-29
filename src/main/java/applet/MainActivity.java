@@ -345,8 +345,19 @@ public final class MainActivity extends ComponentActivity {
     /** Back is also there to end a Play that is still being prepared, on Home too. */
     void way() { back.setEnabled(deeper || playback != null && playback.pending()); }
 
+    /** The page that was open when a swipe for Back began, or -1. */
+    private long swiped = -1;
+
+    /** A swipe for Back began on this page, or was given up again. A panel gets the first word on its own. */
+    void swiping(boolean on) { swiped = on ? generation : -1; }
+
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
+        @Override public void handleOnBackStarted(androidx.activity.BackEventCompat event) { swiping(true); }
+        @Override public void handleOnBackCancelled() { swiping(false); }
         @Override public void handleOnBackPressed() {
+            boolean stray = swiped >= 0 && swiped != generation;
+            swiped = -1;
+            if (stray) return; // It began on a page whose proof is gone, or on a panel that went with it.
             if (!deeper && !playback.pending()) { // Home had only a Play to end, and that is over.
                 way();
                 getOnBackPressedDispatcher().onBackPressed();
@@ -678,6 +689,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Ends every request for the page that was open. */
     private void retire() {
+        reader.screen.letGo();
         expanding = retryExpansion = false;
         if (!website) playback.prompted();
         if (articlePicker != null) articlePicker.dismiss();
@@ -2231,6 +2243,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onStop() {
         started = returned = false;
+        swiping(false);
         startupVisit = null;
         if (phone && !website) { // A visit that never came to the screen isn't picked up later.
             mounted = null;

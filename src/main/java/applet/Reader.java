@@ -39,7 +39,8 @@ final class Reader {
     final Artwork artwork = new Artwork();
     final MainActivity app;
     final SharedPreferences prefs;
-    final LinearLayout screen, top, header, footer;
+    final Grasp screen;
+    final LinearLayout top, header, footer;
     final FrameLayout strip, dock;
     final Stage stage;
     final ProgressBar progress;
@@ -106,7 +107,7 @@ final class Reader {
         remember();
         size = prefs.getInt("size", 19);
         spacing = Math.max(0, Math.min(2, prefs.getInt("spacing", 1)));
-        screen = column();
+        screen = new Grasp(app);
         screen.setKeepScreenOn(prefs.getBoolean("keepAwake", false));
         top = column();
         header = column();
@@ -1002,7 +1003,7 @@ final class Reader {
     /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
     void wipe() {
         hush();
-        stage.letGo();
+        screen.letGo();
         leave();
         Panel.closeAll();
         places.clear();
