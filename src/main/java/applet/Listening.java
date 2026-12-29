@@ -102,21 +102,25 @@ final class Listening {
 
     /** The person decides whether what was heard without a confirmed account was theirs. */
     private void claim() {
-        int waiting = app.playback.tape.unclaimed();
+        var asked = app.playback.tape.waiting(); // The answer counts for these places only, however long the question stays open.
+        int waiting = asked.size();
         if (waiting == 0 || !reader.confirmed()) return;
         reader.readerDialog().setTitle("Was this you?")
             .setMessage((waiting == 1 ? "1 downloaded episode" : waiting + " downloaded episodes")
                 + " played while Substack couldn't confirm your account. If it was you, those places replace your own in the same episodes.")
-            .setPositiveButton("Use them", (d, i) -> settle(true)).setNegativeButton("Forget them", (d, i) -> settle(false)).show();
+            .setPositiveButton("Use them", (d, i) -> settle(asked, true)).setNegativeButton("Forget them", (d, i) -> settle(asked, false)).show();
     }
 
-    private void settle(boolean mine) {
+    private void settle(Map<String, EpisodeProgress.Position> asked, boolean mine) {
         if (!reader.confirmed() || app.playback.tape.unclaimed() == 0) return;
-        app.playback.tape.claim(mine, saved -> {
+        app.playback.tape.claim(asked, mine, settled -> {
             if (!reader.confirmed()) return;
             if (store.watcher != null) store.watcher.run();
-            if (!saved) reader.notice("Your phone couldn't save that. Nothing changed.", "Try again", () -> settle(mine));
-            else reader.notice(mine ? "Those places are yours now" : "Those places are gone. Yours didn't change.");
+            if (settled == null) { reader.notice("Your phone couldn't save that. Nothing changed.", "Try again", () -> settle(asked, mine)); return; }
+            int later = asked.size() - settled.size();
+            String rest = later == 0 ? "" : later == 1 ? "1 episode has played on since you were asked, so its place still waits." : later + " episodes have played on since you were asked, so their places still wait.";
+            String said = settled.isEmpty() ? "" : mine ? "Those places are yours now" : "Those places are gone. Yours didn't change.";
+            reader.notice(rest.isEmpty() ? said : said.isEmpty() ? rest : said + (said.endsWith(".") ? " " : ". ") + rest);
         });
     }
 

@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
 import org.json.JSONObject;
@@ -48,29 +50,37 @@ final class Positions {
 
     int size() { return heard.size(); }
 
+    /** The places as the person is about to be asked about them. */
+    Map<String, EpisodeProgress.Position> held() { return heard.held(); }
+
     /**
-     * The owner says whether the places kept apart are theirs. Theirs replace their own places in the same episodes.
-     * Both lists go to the phone in one write, and nothing changes here before it worked.
+     * The owner says whether the places they were asked about are theirs. Theirs replace their own places in the same
+     * episodes. A place that has moved on since the question stays apart and is asked about another time. Both lists go
+     * to the phone in one write, and nothing changes here before it worked. The answer names what was settled, or is
+     * null when the phone couldn't write.
      */
-    void settle(Positions apart, boolean mine, Executor files, Consumer<Boolean> done) {
-        EpisodeProgress next = new EpisodeProgress(heard.snapshot());
-        if (mine) next.join(apart.heard);
+    void settle(Positions apart, Map<String, EpisodeProgress.Position> asked, boolean mine, Executor files, Consumer<Set<String>> done) {
+        Map<String, EpisodeProgress.Position> given = apart.heard.same(asked);
+        if (given.isEmpty()) { done.accept(Set.of()); return; }
+        EpisodeProgress next = new EpisodeProgress(heard.snapshot()), left = new EpisodeProgress(apart.heard.snapshot());
+        if (mine) next.join(given);
+        left.drop(given);
         SharedPreferences.Editor edit = put(store.edit(), next.snapshot());
-        apart.put(edit, "");
+        apart.put(edit, left.snapshot());
         Handler main = new Handler(Looper.getMainLooper());
         files.execute(() -> {
             boolean saved = !Erasure.closed(owner) && edit.commit();
             main.post(() -> {
                 if (closed || apart.closed) return;
                 if (saved) {
-                    // Either list may have moved on while the phone was writing.
-                    if (mine) changed |= heard.join(apart.heard);
-                    apart.heard.clear();
+                    // Either list may have moved on while the phone was writing. A place that did stays apart, also here.
+                    if (mine) heard.join(given);
+                    apart.heard.drop(apart.heard.same(given));
                     changed = apart.changed = true;
                     save();
                     apart.save();
                 }
-                done.accept(saved);
+                done.accept(saved ? given.keySet() : null);
             });
         });
     }

@@ -2,6 +2,7 @@ package applet;
 
 import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Pattern;
 
 /** Positions reported by a played source. One instance per verified owner's reading marks. */
@@ -83,12 +84,22 @@ final class EpisodeProgress {
 
     int size() { return positions.size(); }
 
-    void clear() { positions.clear(); }
+    /** The places as they are now. What is played later doesn't change this copy. */
+    Map<String, Position> held() { return new LinkedHashMap<>(positions); }
 
-    /** Takes over every place the other one holds. */
-    boolean join(EpisodeProgress other) {
+    /** Those of the given places that are still exactly the same here. */
+    Map<String, Position> same(Map<String, Position> asked) {
+        Map<String, Position> same = new LinkedHashMap<>(asked);
+        same.entrySet().removeIf(one -> !one.getValue().equals(positions.get(one.getKey())));
+        return same;
+    }
+
+    void drop(Map<String, Position> places) { positions.keySet().removeAll(places.keySet()); }
+
+    /** Takes over the given places. */
+    boolean join(Map<String, Position> places) {
         boolean changed = false;
-        for (var one : other.positions.entrySet())
+        for (var one : places.entrySet())
             changed |= remember(one.getKey(), one.getValue().elapsed(), one.getValue().duration(), one.getValue().ended());
         return changed;
     }

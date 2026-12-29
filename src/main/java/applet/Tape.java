@@ -290,14 +290,21 @@ final class Tape implements Sound.Holder {
     /** Episodes with a place that nobody has claimed yet, once the owner is proved. */
     int unclaimed() { return proven && !unsure && aside != null ? aside.size() : 0; }
 
-    /** The owner takes those places, or lets them go. What plays now follows the same answer. */
-    void claim(boolean mine, java.util.function.Consumer<Boolean> done) {
+    /** Those places as they are now, for a question about exactly these. */
+    java.util.Map<String, EpisodeProgress.Position> waiting() { return unclaimed() == 0 ? java.util.Map.of() : aside.held(); }
+
+    /**
+     * The owner takes the places they were asked about, or lets them go. An episode that has played on since then is
+     * not among them. What is in the player follows the answer only if its own place was settled.
+     */
+    void claim(java.util.Map<String, EpisodeProgress.Position> asked, boolean mine, java.util.function.Consumer<java.util.Set<String>> done) {
         if (unclaimed() == 0) return;
         Positions from = aside;
         String part = turn();
-        places.settle(from, mine, FILES, saved -> {
-            if (saved && from == aside && part.equals(turn())) claimed(mine);
-            done.accept(saved);
+        places.settle(from, asked, mine, FILES, settled -> {
+            if (settled != null && from == aside && part.equals(turn()) && settled.contains(Downloads.id(row))
+                && !from.held().containsKey(Downloads.id(row))) claimed(mine);
+            done.accept(settled);
         });
     }
 
