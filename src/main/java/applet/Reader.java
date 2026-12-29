@@ -1544,7 +1544,9 @@ final class Reader {
         blank.removeAllViews();
         if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null) return;
         if (rows().length() == 0) {
-            if (bare(page) && !page.optJSONObject("about").optBoolean("blocked")) blank.addView(kit.empty(false, "Nothing here yet", page.optString("empty")));
+            if (bare(page) && !page.optJSONObject("about").optBoolean("blocked")) blank.addView(kit.empty(false, "Nothing here yet", page.optString("empty"),
+                // The first tab holds what the person writes. The others fill in other ways.
+                own() && destination.indexOf('/', 1) < 0 ? kit.button("Write a note", null, Kit.Look.OUTLINED, false, () -> app.writeNote()) : null));
             return;
         }
         boolean whole = localQuery.isEmpty() && onlyFrom.isEmpty() && !onlyPaid;
@@ -1962,6 +1964,8 @@ final class Reader {
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
         wide.setMargins(dp(16), 0, dp(16), 0);
         foot.addView(more, wide);
+        // Without their number, which would go stale while this page is kept.
+        if (own() && path.endsWith("/posts")) foot.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.chevron(), () -> { if (confirmed()) app.showDrafts(1); }));
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;
