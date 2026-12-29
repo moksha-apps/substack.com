@@ -1096,6 +1096,7 @@ final class Saved {
             Kit kit = kit();
             fill(page.top, kit.header("Saved on Substack", () -> page.panel.cancel()));
             LinearLayout box = kit.column();
+            ending(page);
             if (shelf.copying) { box.addView(progress(kit)); swap(page, box); return; }
             TextView words = kit.body("Copies the text of posts and notes you saved on substack.com to this phone. The list on the site stays as it is.");
             words.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), 0);
@@ -1134,6 +1135,7 @@ final class Saved {
             fill(page.top, kit.header("Saved on Substack", () -> page.panel.cancel()));
             if (!shelf.copying) { page.panel.dismiss(); return; }
             LinearLayout box = kit.column();
+            ending(page);
             box.addView(progress(kit));
             swap(page, box);
         }, null);
@@ -1148,10 +1150,20 @@ final class Saved {
         line.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
         box.addView(line, -1, kit.dp(24));
         TextView words = kit.note("You can leave this screen. It carries on while the applet is open and skips what you already have.");
-        words.setPadding(0, kit.dp(8), 0, kit.dp(18));
+        words.setPadding(0, kit.dp(8), 0, 0);
         box.addView(words);
-        box.addView(kit.button("Stop", Kit.Look.OUTLINED, shelf::stopCopy));
         return box;
+    }
+
+    /** Stop stays at the bottom for as long as the copying goes on, and keeps its place while the count is drawn again. */
+    private void ending(Page page) {
+        if (shelf.copying == page.foot.getChildCount() > 0) return;
+        page.foot.removeAllViews();
+        page.foot.setBackgroundColor(shelf.copying ? kit().p.card : 0);
+        if (!shelf.copying) return;
+        FrameLayout.LayoutParams at = new FrameLayout.LayoutParams(-1, -2);
+        at.setMargins(kit().dp(16), kit().dp(8), kit().dp(16), kit().dp(8));
+        page.foot.addView(kit().button("Stop", Kit.Look.OUTLINED, shelf::stopCopy), at);
     }
 
     // Up next
