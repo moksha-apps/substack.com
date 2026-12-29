@@ -111,9 +111,43 @@ final class Playback implements Tape.Screen {
 
     void watch(Runnable key, boolean on) { if (on) keys.add(key); else keys.remove(key); }
 
-    private void tell() {
+    void tell() {
         for (Runnable key : List.copyOf(keys)) key.run();
         app.way();
+    }
+
+    /** The small player above the tabs, if it is there. */
+    android.view.View bar() { return waiting != null ? waiting : player != null && player.compact ? player : null; }
+
+    /**
+     * A line with a Stop for whatever covers the small player. It is there while an episode or the phone's voice can be
+     * heard or gets ready, and goes with the sound.
+     */
+    android.view.View silencer() {
+        Kit kit = reader.kit;
+        android.widget.LinearLayout line = kit.row();
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setBackgroundColor(kit.p.night);
+        line.setPadding(kit.dp(16), 0, kit.dp(4), 0);
+        android.widget.TextView name = Kit.clamp(kit.text("", 14, 500, kit.p.onNight), 1);
+        line.addView(name, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        android.widget.TextView stop = kit.button("Stop", null, Kit.Look.PLAIN, true, () -> { if (reader.aloud()) reader.stopVoice(); else stop(); });
+        stop.setTextColor(kit.p.onNight);
+        line.addView(stop);
+        Runnable show = () -> {
+            boolean voice = reader.aloud(), on = voice || tape.wanted() || player != null && !local && tape.holds(press) || waiting != null;
+            line.setVisibility(on ? android.view.View.VISIBLE : android.view.View.GONE);
+            if (!on) return;
+            String title = voice ? reader.headline() : player == null ? "Episode" : player.headline();
+            if (!title.contentEquals(name.getText())) name.setText(title);
+            stop.setContentDescription(voice ? "Stop reading" : "Stop playing");
+        };
+        line.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(android.view.View v) { watch(show, true); show.run(); }
+            @Override public void onViewDetachedFromWindow(android.view.View v) { watch(show, false); }
+        });
+        show.run();
+        return line;
     }
 
     /** Says that an episode's page is on its way, above the tabs, until its player is there or the person cancels. */
@@ -916,6 +950,7 @@ final class Playback implements Tape.Screen {
     @Override public void broke(boolean unreadable) {
         if (trouble != null) trouble.dismiss();
         JSONObject row = tape.row();
+        if (tape.contested()) { contested(); return; }
         boolean stuck = unreadable && !reader.proven();
         Panel.Builder words = reader.readerDialog().setTitle("This episode won't play")
             .setMessage(tape.why() + (stuck ? " You can remove it once Substack confirms your account." : unreadable ? " Remove it and download it again." : ""))
@@ -929,5 +964,15 @@ final class Playback implements Tape.Screen {
         });
         if (!stuck) words.setPositiveButton(unmatched ? "See downloads" : unreadable ? "Remove download" : "Try again", (d, i) -> go.run());
         trouble = words.show();
+    }
+
+    /** The file and Substack disagree about the recording. Either answer is a new Play, and neither removes anything. */
+    private void contested() {
+        JSONObject row = tape.row();
+        Runnable mine = bound(() -> tape.settle(true)), theirs = bound(() -> tape.settle(false));
+        trouble = reader.readerDialog().setTitle("Which recording?").setMessage(tape.why())
+            .setPositiveButton("Play the downloaded one", (d, i) -> mine.run())
+            .setNeutralButton("Play Substack's current one", (d, i) -> theirs.run())
+            .setNegativeButton("Close", (d, i) -> { if (row == tape.row()) stop(); }).show();
     }
 }

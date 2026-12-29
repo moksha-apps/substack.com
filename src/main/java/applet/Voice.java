@@ -1,5 +1,12 @@
 package applet;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.Gravity;
@@ -17,18 +24,32 @@ import org.json.JSONObject;
 final class Voice {
     private final Reader reader;
     private final List<String> parts = new ArrayList<>();
-    private final LinearLayout bar;
+    final LinearLayout bar;
     private final TextView detail;
     private final ImageButton toggle;
     private final View back;
     private TextToSpeech speech;
     private int at;
     private boolean speaking, closed;
+    private final AudioManager sound;
+    private final AudioFocusRequest focus;
+    private boolean holding;
+    /** The headphones came out, or another app took the sound. Only Play goes on. */
+    private final BroadcastReceiver unplugged = new BroadcastReceiver() {
+        @Override public void onReceive(Context from, Intent intent) { if (speaking) pause(); }
+    };
     /** This reading may speak: the voice stays on the phone, or the person agreed to an online one. */
     private boolean allowed;
 
     Voice(Reader reader) {
         this.reader = reader;
+        sound = reader.app.getSystemService(AudioManager.class);
+        focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN).setAudioAttributes(new AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).setWillPauseWhenDucked(true)
+            .setOnAudioFocusChangeListener(change -> { if (change != AudioManager.AUDIOFOCUS_GAIN && speaking) pause(); }).build();
+        var noisy = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
+        if (android.os.Build.VERSION.SDK_INT >= 33) reader.app.registerReceiver(unplugged, noisy, Context.RECEIVER_NOT_EXPORTED);
+        else reader.app.registerReceiver(unplugged, noisy);
         Kit kit = reader.kit;
         JSONArray rows = reader.rows();
         for (int i = 0; rows != null && i < rows.length(); i++) {
@@ -123,6 +144,8 @@ final class Voice {
     private void say() {
         if (!allowed || closed) return;
         if (at >= parts.size()) { reader.stopVoice(); return; }
+        if (!holding) holding = sound.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        if (!holding) { pause(); reader.notice("Another app is using the sound"); return; }
         speaking = true;
         face();
         speech.speak(parts.get(at), TextToSpeech.QUEUE_FLUSH, null, String.valueOf(at));
@@ -131,7 +154,15 @@ final class Voice {
     void pause() {
         speaking = false;
         if (speech != null) speech.stop();
+        letGo();
         face();
+    }
+
+    boolean speaking() { return speaking; }
+
+    private void letGo() {
+        if (holding) sound.abandonAudioFocusRequest(focus);
+        holding = false;
     }
 
     private void face() {
@@ -142,6 +173,7 @@ final class Voice {
         for (int i = at; i < parts.size(); i++) words += parts.get(i).split("\\s+").length;
         String left = Cards.minutes(Math.max(1, words / 160)) + " left";
         detail.setText(speaking ? "Phone voice · " + left : "Paused · " + left);
+        reader.app.playback.tell();
     }
 
     void close() {
@@ -149,6 +181,8 @@ final class Voice {
         speaking = false;
         speech.stop();
         speech.shutdown();
+        letGo();
+        reader.app.unregisterReceiver(unplugged);
         reader.screen.removeView(bar);
     }
 }

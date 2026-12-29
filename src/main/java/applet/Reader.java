@@ -205,7 +205,8 @@ final class Reader {
     }
 
     View localPreview(DraftText.Article article) { return new ArticlePreview(app, this, article).view(); }
-    Panel.Builder readerDialog() { return new Panel.Builder(app, kit); }
+    /** Whatever covers the small player keeps a Stop of its own for as long as something can be heard. */
+    Panel.Builder readerDialog() { return new Panel.Builder(app, kit).sound(app.playback == null ? null : app.playback::silencer); }
     /** A field for private words: never saved by Android, filled in or learned by the keyboard. */
     android.widget.EditText field(String hint, int max) {
         android.widget.EditText input = kit.plain(new android.widget.EditText(app));
@@ -224,10 +225,21 @@ final class Reader {
 
     boolean hideCounts() { return prefs.getBoolean("hideCounts", false); }
 
-    void notice(String words) { Snack.show(app, kit, words); }
+    void notice(String words) { notice(words, null, null, null); }
     void notice(String words, String action, Runnable tap) { notice(words, action, tap, null); }
     /** What follows runs when the message goes away without a tap. */
-    void notice(String words, String action, Runnable tap, Runnable lapsed) { Snack.show(app, kit, words, action, tap, lapsed); }
+    void notice(String words, String action, Runnable tap, Runnable lapsed) { Snack.show(app, kit, covered(), words, action, tap, lapsed); }
+
+    /** How far the small player reaches up from the bottom of the window, unless a panel covers it. */
+    private int covered() {
+        View bar = Panel.any() ? null : voice != null ? voice.bar : app.playback == null ? null : app.playback.bar();
+        if (bar == null || !bar.isShown() || bar.getHeight() == 0) return 0;
+        int[] at = new int[2], host = new int[2];
+        View content = app.findViewById(android.R.id.content);
+        bar.getLocationInWindow(at);
+        content.getLocationInWindow(host);
+        return Math.max(0, host[1] + content.getHeight() - at[1]);
+    }
 
     // Who is signed in
 
@@ -1584,7 +1596,11 @@ final class Reader {
     void stopVoice() {
         if (voice != null) voice.close();
         voice = null;
+        if (app.playback != null) app.playback.tell();
     }
+
+    /** The phone's voice reads the open article now. */
+    boolean aloud() { return voice != null && voice.speaking(); }
 
     void listen() {
         if (page == null) return;

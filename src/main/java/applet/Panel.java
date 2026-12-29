@@ -38,6 +38,8 @@ final class Panel {
     }
     private static final java.util.Map<View, Cover> covered = new java.util.WeakHashMap<>();
 
+    static boolean any() { return !open.isEmpty(); }
+
     /** Account changes end private panels at once, without a farewell. */
     static void closeAll() {
         for (Panel panel : new ArrayList<>(open)) panel.finish();
@@ -84,6 +86,7 @@ final class Panel {
         private Action pick;
         private Runnable dismissed, cancelled;
         private java.util.function.BooleanSupplier back;
+        private java.util.function.Supplier<View> sound;
 
         Builder(ComponentActivity app, Kit kit) { this.app = app; this.kit = kit; }
 
@@ -95,6 +98,8 @@ final class Panel {
         Builder header(View value) { header = value; return this; }
         /** What stays at the bottom of a page, down to the edge of the screen. It makes room for the keyboard. */
         Builder footer(View value) { footer = value; return this; }
+        /** Makes the line that stops what can be heard under this panel, or nothing for a panel that has its own Stop. */
+        Builder sound(java.util.function.Supplier<View> value) { sound = value; return this; }
         /** A page in its own color, up to the edges of the screen. */
         Builder paper(int color) { tint = color; return this; }
         /** A page that was here before returns in place instead of sliding in. */
@@ -244,6 +249,7 @@ final class Panel {
             page.addView(kit.scroll(list), new LinearLayout.LayoutParams(-1, spec.kind == Kind.PAGE ? 0 : -2, 1));
         }
         addButtons(page);
+        if (spec.sound != null) page.addView(spec.sound.get(), -1, -2);
         if (spec.footer != null) page.addView(spec.footer, -1, -2);
         return page;
     }

@@ -185,7 +185,7 @@ final class Player extends LinearLayout {
         head.setGravity(Gravity.CENTER_VERTICAL);
         head.setPadding(kit.dp(8), kit.dp(6), kit.dp(8), kit.dp(6));
         // An episode that still gets ready doesn't go on doing that behind a closed player.
-        head.addView(kit.icon("cd", "Close player", p.onNight, () -> { if (!app.playback.giveUp() || showing()) full.dismiss(); }));
+        head.addView(kit.icon("cd", "Minimize player", p.onNight, () -> { if (!app.playback.giveUp() || showing()) full.dismiss(); }));
         show = Kit.clamp(kit.text("", 14, 500, p.onNight), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
@@ -201,7 +201,7 @@ final class Player extends LinearLayout {
         face();
         page = new Controls(true);
         box.addView(page, -1, -2);
-        full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).setBack(app.playback::giveUp).create();
+        full = reader.readerDialog().sound(null).kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).setBack(app.playback::giveUp).create();
         full.setOnDismissListener(() -> { page = null; art = null; });
         full.show();
         update(state);
@@ -360,6 +360,8 @@ final class Player extends LinearLayout {
         private final TextView from = time(), to = time(), hint, words, rate, timer, captions, quit, sound;
         private final ImageButton back, play, forward;
         private String key = "", dragging;
+        /** Ends the episode, while the arrow at the top only makes the player small. */
+        private TextView halt;
 
         Controls(boolean large) {
             super(app);
@@ -416,6 +418,12 @@ final class Player extends LinearLayout {
             sound = option("Restore sound", app.playback::unmute);
             addView(sound, -1, -2);
             addView(options, -1, -2);
+            if (large) {
+                halt = kit.button("Stop", "x", Kit.Look.PLAIN, true, app.playback::stop);
+                halt.setTextColor(p.onNight);
+                halt.setCompoundDrawables(new Glyph("x", p.onNight, kit.dp(16)), null, null, null);
+                addView(halt, -1, -2);
+            }
             if (!large) addView(option("Hide the page and keep playing", app.playback::togglePlayer), -1, -2);
             else if (!local) addView(option("Show Substack's player", app.playback::togglePlayer), -1, -2);
         }
@@ -478,6 +486,7 @@ final class Player extends LinearLayout {
             Kit.enable(forward, allowed);
             Kit.enable(play, bound);
             quit.setVisibility(preparing ? VISIBLE : GONE);
+            if (halt != null) halt.setVisibility(preparing ? GONE : VISIBLE);
             face(play, paused, p.night, large ? 30 : 24);
         }
 

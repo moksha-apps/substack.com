@@ -124,9 +124,13 @@ final class Motion {
     }
 
     /** Shrinks slightly on touch down and springs back. The listener never consumes the touch. */
+    static <T extends View> T press(T view) { return press(view, event -> { }); }
+
+    /** The same, for a button that also looks at the finger itself. */
     @android.annotation.SuppressLint("ClickableViewAccessibility")
-    static <T extends View> T press(T view) {
+    static <T extends View> T press(T view, java.util.function.Consumer<MotionEvent> also) {
         view.setOnTouchListener((v, event) -> {
+            also.accept(event);
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN -> v.animate().scaleX(.97f).scaleY(.97f).setDuration(PRESS).setInterpolator(EASE).start();
                 case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->

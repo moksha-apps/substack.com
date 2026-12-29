@@ -1944,6 +1944,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
+        playback.leaving(); // Whatever is in front now, an episode that only gets ready doesn't start behind it.
         rememberEditor();
         super.onPause();
     }

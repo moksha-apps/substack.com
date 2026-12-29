@@ -28,10 +28,8 @@ final class Snack {
         void lapse() { if (take() && lapsed != null) lapsed.run(); }
     }
 
-    static void show(Activity app, Kit kit, String words) { show(app, kit, words, null, null, null); }
-
-    /** Runs one of the two: what the button does, or what follows when the offer ended without it. */
-    static void show(Activity app, Kit kit, String words, String action, Runnable run, Runnable lapsed) {
+    /** Stays above this much of the window, so it never lies on the small player's buttons. Runs one of the two: what the button does, or what follows when the offer ended without it. */
+    static void show(Activity app, Kit kit, int above, String words, String action, Runnable run, Runnable lapsed) {
         Offer offer = new Offer(lapsed);
         if (app.isFinishing() || app.isDestroyed()) { offer.lapse(); return; }
         ViewGroup host = app.findViewById(android.R.id.content);
@@ -68,7 +66,7 @@ final class Snack {
         var edges = androidx.core.view.ViewCompat.getRootWindowInsets(host);
         int below = edges == null ? 0 : edges.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() |
             androidx.core.view.WindowInsetsCompat.Type.ime()).bottom;
-        place.bottomMargin = below + kit.dp(70);
+        place.bottomMargin = Math.max(below + kit.dp(70), above + kit.dp(8));
         host.addView(bar, place);
         label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         Motion.fadeIn(bar);
