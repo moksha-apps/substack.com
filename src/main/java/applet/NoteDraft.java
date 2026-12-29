@@ -109,6 +109,20 @@ final class NoteDraft {
         return emptied(prefs).putString("kept", pack(notes)).commit();
     }
 
+    /**
+     * Not finding the note proves nothing, as opening Substack never shows every place it can be. The words that were
+     * copied stay in the list as not confirmed, and the working copy can be written on and copied again.
+     */
+    private static boolean unfound(SharedPreferences prefs) {
+        Kept note = working(prefs);
+        String copied = prefs.getString("copied", "");
+        Kept old = new Kept(copied.isBlank() ? note.text() : copied, note.time(), true);
+        List<Kept> notes = aside(prefs);
+        if (notes == null) return false;
+        if (!old.text().isBlank() && notes.stream().noneMatch(one -> one.sent() && one.text().equals(old.text()))) notes.add(0, old);
+        return settled(prefs).putString("kept", pack(notes)).commit();
+    }
+
     static List<Kept> kept(SharedPreferences prefs) {
         List<Kept> notes = new ArrayList<>();
         Kept open = working(prefs);
@@ -453,7 +467,7 @@ final class NoteDraft {
                     page.dismiss();
                     reader.notice("Kept in Drafts until you delete it", "Open", () -> app.showDrafts(0));
                 }))
-                .item("edit", "It isn’t", "Keep writing", null, false, () -> settle(() -> settled(prefs).commit(), () -> {
+                .item("edit", "I didn’t find it", "Keep writing. The copied words stay in Drafts as not confirmed", null, false, () -> settle(() -> unfound(prefs), () -> {
                     sent = false;
                     Motion.expand(warning, false);
                     draw(null);
