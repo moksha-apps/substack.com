@@ -23,20 +23,26 @@ final class Drafts {
     private final Kit kit;
     private final Executor worker;
     private final BooleanSupplier live;
-    private final SharedPreferences notes, articles;
+    private final SharedPreferences notes, articles, replies;
     private final FrameLayout top, body;
     private Panel panel;
     private int tab;
     private String query;
+    private final String owner;
+    /** Whole files that couldn't be read. They wait here until the person deletes them. */
+    private List<java.io.File> files = List.of();
+    private String lost = "";
 
     Drafts(MainActivity app, Reader reader, String owner, Executor worker, BooleanSupplier live) {
         this.app = app;
         this.reader = reader;
         this.worker = worker;
         this.live = live;
+        this.owner = owner;
         kit = reader.kit;
         notes = NoteDraft.storage(app, owner);
         articles = Prefs.of(app, "article-" + owner);
+        replies = Prefs.of(app, "replies-" + owner);
         top = new FrameLayout(app);
         body = new FrameLayout(app);
     }
@@ -61,7 +67,35 @@ final class Drafts {
             }).create();
         head();
         draw();
+        worker.execute(this::look);
         return panel;
+    }
+
+    /** Copies a file that can't be read apart and reads such copies. Runs on the writer. */
+    private void look() {
+        List<java.io.File> found = new ArrayList<>();
+        List<String> texts = new ArrayList<>();
+        for (String name : new String[]{"note-", "article-", "replies-"}) {
+            Prefs.preserve(app, name + owner);
+            for (java.io.File file : Prefs.asides(app, name + owner)) {
+                try { texts.add(new String(java.nio.file.Files.readAllBytes(file.toPath()), java.nio.charset.StandardCharsets.UTF_8)); }
+                catch (java.io.IOException unread) { continue; } // It stays, and nothing offers to delete it.
+                found.add(file);
+            }
+        }
+        if (found.isEmpty() && files.isEmpty()) return;
+        body.post(() -> {
+            files = found;
+            lost = String.join("\n\n", texts);
+            if (live.getAsBoolean() && panel.isShowing()) draw();
+        });
+    }
+
+    private boolean dropFiles(List<java.io.File> shown) {
+        boolean gone = true;
+        for (java.io.File file : shown) gone &= Erasure.gone(file);
+        if (gone) look();
+        return gone;
     }
 
     private void head() {
@@ -135,16 +169,29 @@ final class Drafts {
                 .setMessage("Drafts that still read come back to the list. What can't be read is kept apart, so you can copy it.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Fix", (d, which) -> write(() -> NoteDraft.repair(notes),
                     "Drafts can be read again", "Your phone couldn't write that. Nothing was changed.")).show());
-        String some = NoteDraft.damaged(notes), more = NoteDraft.damaged(articles), kept = (some + "\n\n" + more).strip();
-        if (kept.isEmpty()) return null;
-        return kit.banner("info", "Parts of drafts that couldn't be read are kept apart.", "See", () ->
-            reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Unread drafts").setMessage("Copy the text to look through it.")
-                .item("copy", "Copy everything", null, null, false, () -> reader.menus.copy(kept, "Text copied"))
-                .item("trash", "Delete", null, null, true, () -> reader.readerDialog().setTitle("Delete this text?").setMessage("This can’t be undone.").danger()
-                    .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> write(() -> NoteDraft.dropDamaged(notes, some) & NoteDraft.dropDamaged(articles, more),
+        String some = Prefs.damaged(notes), more = Prefs.damaged(articles), last = Prefs.damaged(replies);
+        List<java.io.File> whole = files;
+        List<String> parts = new ArrayList<>(List.of(some, more, last, lost));
+        parts.removeIf(String::isBlank);
+        String kept = String.join("\n\n", parts);
+        if (kept.isEmpty() && whole.isEmpty()) return null;
+        return kit.banner("info", whole.isEmpty() ? "Parts of drafts that couldn't be read are kept apart."
+            : "A drafts file couldn't be read. It is kept apart, and nothing was written over it.", "See", () -> {
+            Panel.Builder ask = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Unread drafts").setMessage("Copy the text to look through it.");
+            // Android's clipboard takes less than a megabyte at a time.
+            int pieces = Math.max(1, (kept.length() + PIECE - 1) / PIECE);
+            for (int i = 0; i < pieces; i++) {
+                String piece = kept.substring(i * PIECE, Math.min(kept.length(), (i + 1) * PIECE));
+                ask.item("copy", pieces == 1 ? "Copy everything" : "Copy part " + (i + 1) + " of " + pieces, null, null, false, () -> reader.menus.copy(piece, "Text copied"));
+            }
+            ask.item("trash", "Delete", null, null, true, () -> reader.readerDialog().setTitle("Delete this text?").setMessage("This can’t be undone.").danger()
+                    .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> write(() -> Prefs.dropDamaged(notes, some) & Prefs.dropDamaged(articles, more) & Prefs.dropDamaged(replies, last) & dropFiles(whole),
                         "Deleted", "It couldn't be deleted. Try again.")).show())
-                .show());
+                .show();
+        });
     }
+
+    private static final int PIECE = 200_000;
 
     private List<Row> noteRows() {
         List<Row> rows = new ArrayList<>();

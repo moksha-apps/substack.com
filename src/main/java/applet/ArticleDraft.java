@@ -21,7 +21,15 @@ final class ArticleDraft {
     // Keep the original keys for the first article. No data migration or copying.
     static String prefix(int index) { return index == 0 ? "" : "draft-" + index + "-"; }
 
+    /** An article whose last write failed. */
+    private record Held(Article article, PostPlan settings) {}
+
+    private static Held held(SharedPreferences storage, String key) { return Prefs.held(storage, key + "article") instanceof Held held ? held : null; }
+
+    /** Words whose last write failed come before what the phone holds. */
     static Article read(SharedPreferences storage, String key) {
+        Held held = held(storage, key);
+        if (held != null) return held.article();
         return Article.read(key, name -> storage.getString(name, ""));
     }
 
@@ -45,14 +53,19 @@ final class ArticleDraft {
     /** Removes one article with its older versions. */
     static boolean erase(SharedPreferences storage, int index) {
         String key = prefix(index);
-        SharedPreferences.Editor editor = storage.edit().remove(key + "cursor").remove(key + "modified").remove(key + "version-current")
-            .remove(key + "settings").remove(key + "picked").remove(key + "pickedAt").remove(key + "pickedFor").remove(key + "id");
+        SharedPreferences.Editor editor = Picks.clear(storage.edit(), key).remove(key + "cursor").remove(key + "modified").remove(key + "version-current")
+            .remove(key + "settings");
+        // Values of another type were never on the screen, so deleting the article keeps them apart.
+        java.util.List<String> texts = new java.util.ArrayList<>(java.util.List.of(key + "settings"));
+        for (String part : PARTS) texts.add(key + part);
+        for (int i = 0; i < 5; i++) for (String part : PARTS) texts.add(key + "version-" + i + "-" + part);
+        Prefs.spare(storage, editor, (name, words) -> name.endsWith("settings") && PostPlan.torn(words), texts.toArray(new String[0]));
         for (String part : PARTS) editor.remove(key + part);
         for (int i = 0; i < 5; i++) {
             editor.remove(key + "version-" + i + "-time");
             for (String part : PARTS) editor.remove(key + "version-" + i + "-" + part);
         }
-        return editor.commit();
+        return editor.commit() && Prefs.settle(storage, key + "article", null, true);
     }
 
     private Article snapshot() {
@@ -89,8 +102,11 @@ final class ArticleDraft {
     private final BooleanSupplier live;
     private final Runnable saveFailed;
     private final Runnable save = this::saveChanges;
-    private boolean dirty, over;
+    /** Words that are not written yet, and a write that has not answered yet. */
+    private boolean dirty, saving, over;
     private int revision;
+    /** Which edit of the draft this is. A picture asked for in another one doesn't go in by itself. */
+    private long edits;
     private final Executor worker;
 
     ArticleDraft(MainActivity app, Reader reader, int index, SharedPreferences storage, Executor worker, Runnable saveFailed, BooleanSupplier live) {
@@ -163,7 +179,10 @@ final class ArticleDraft {
         top.addView(kit.icon("dots", "Article options", kit.p.ink, this::menu));
         top.addView(next);
 
-        settings = PostPlan.read(storage.getString(prefix + "settings", ""));
+        Held held = held(storage, prefix);
+        dirty = held != null;
+        edits = Picks.edits(storage, prefix) + (dirty ? 1 : 0);
+        settings = dirty ? held.settings() : PostPlan.read(storage.getString(prefix + "settings", ""));
         load(read(storage, prefix));
         tidy();
         body.setSelection(Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0))));
@@ -177,7 +196,7 @@ final class ArticleDraft {
                 saveChanges();
                 app.sweepPictures(false);
             }).create();
-        say(blank() ? "Not saved yet" : "Saved on this phone");
+        say(blank() ? "Not saved yet" : dirty ? "Not saved" : "Saved on this phone");
     }
 
     private EditText words(String hint, int max, float size, int weight) {
@@ -202,6 +221,7 @@ final class ArticleDraft {
     private void changed() {
         if (!active()) return;
         revision++;
+        edits++;
         dirty = true;
         tidy();
         say(body.length() > DraftText.LIMIT - 3000 ? String.format("%,d of %,d", body.length(), DraftText.LIMIT) : "Saving…");
@@ -309,24 +329,33 @@ final class ArticleDraft {
 
     /** The picker covers the applet, so the place for the picture is written down first. */
     private void pick(int at) {
-        saved(() -> worker.execute(() -> {
-            String place = at == COVER ? PostPlan.read(storage.getString(prefix + "settings", "")).cover() : read(storage, prefix).body();
-            String ticket = storage.edit().putInt(prefix + "pickedAt", at).commit() ? NoteDraft.ticket(storage, prefix, place) : null;
+        String waiting = Picks.waiting(storage, prefix);
+        if (waiting.isEmpty() || placed(waiting)) saved(() -> choosePhoto(at));
+        else Picks.instead(reader, at == COVER ? "Use it as the cover" : "Insert it here", () -> { if (active()) use(waiting, at); }, () -> saved(() -> choosePhoto(at)));
+    }
+
+    /** Runs once the phone has the last words, so the request names an edit that is written. */
+    private void choosePhoto(int at) {
+        long edit = edits;
+        worker.execute(() -> {
+            String ticket = Picks.ask(storage, prefix, edit, at);
             main.post(() -> {
                 if (!active()) return;
                 if (ticket != null) app.pickPhoto(index, ticket); else reader.notice("The phone couldn’t save the draft. Try again.");
             });
-        }));
+        });
     }
+
+    private boolean placed(String picture) { return picture.equals(settings.cover()) || body.getText().toString().contains(picture); }
 
     /** A picture arrived. An open article takes it now, otherwise it does when it opens. */
     void picked() {
         if (!active()) return;
-        String id = storage.getString(prefix + "picked", "");
-        if (id.isEmpty() || id.equals(settings.cover()) || body.getText().toString().contains(id)) return;
+        String id = Picks.waiting(storage, prefix);
+        if (id.isEmpty() || placed(id)) return;
         int at = storage.getInt(prefix + "pickedAt", body.length());
-        // The place was chosen in one state of the article. In another one the person points to it again.
-        if (storage.getString(prefix + "pickedFor", "").equals(NoteDraft.revision(at == COVER ? settings.cover() : body.getText().toString()))) use(id, at);
+        // The place was chosen in one edit of the article. After another one the person points to it again.
+        if (Picks.same(storage, prefix, edits)) use(id, at);
         else reader.notice("Your picture is ready", at == COVER ? "Use as cover" : "Insert here", () -> {
             if (active()) use(id, at == COVER ? COVER : body.getSelectionStart());
         });
@@ -419,6 +448,7 @@ final class ArticleDraft {
         if (next.equals(settings)) return;
         settings = next;
         revision++;
+        edits++;
         dirty = true;
         main.removeCallbacks(save);
         saveChanges();
@@ -640,8 +670,13 @@ final class ArticleDraft {
                     boolean gone = erase(storage, index);
                     main.post(() -> {
                         if (!active() || edit != revision) return;
-                        if (!gone) { reader.notice("The draft couldn’t be deleted. Try again."); return; }
-                        dirty = false;
+                        if (!gone) {
+                            dirty = true;
+                            saveChanges();
+                            reader.notice("The draft couldn’t be deleted. Try again.");
+                            return;
+                        }
+                        dirty = saving = false;
                         page.dismiss();
                         app.sweepPictures(true);
                         reader.notice("Draft deleted");
@@ -655,7 +690,7 @@ final class ArticleDraft {
     private void leave() {
         if (!active()) return;
         if (blank()) { page.dismiss(); return; }
-        show(sheet("Leave the article?").setMessage(dirty ? "The last words are still being saved." : "Everything is saved on this phone.")
+        show(sheet("Leave the article?").setMessage(dirty || saving ? "The last words are still being saved." : "Everything is saved on this phone.")
             .setPositiveButton("Leave and keep the draft", (d, which) -> saved(page::dismiss))
             .setNeutralButton("Delete the draft", (d, which) -> delete()).setNegativeButton("Keep writing", null));
     }
@@ -702,9 +737,23 @@ final class ArticleDraft {
 
     /** Keeps the present text in the ring of five. Runs on the writer. */
     private boolean keep(Article copy) {
-        int slot = (storage.getInt(prefix + "version-current", -1) + 1) % 5;
-        return write(version(slot), copy).putInt(prefix + "version-current", slot)
+        int slot = (current() + 1) % 5;
+        java.util.List<String> texts = new java.util.ArrayList<>();
+        for (String part : PARTS) texts.add(version(slot) + part);
+        if (!(storage.getAll().get(prefix + "version-current") instanceof Integer)) texts.add(prefix + "version-current");
+        return Prefs.spare(storage, write(version(slot), copy), (key, words) -> key.endsWith("version-current"), texts.toArray(new String[0])).putInt(prefix + "version-current", slot)
             .putLong(version(slot) + "time", System.currentTimeMillis()).commit();
+    }
+
+    /** The newest version's place, or -1. When the stored place can't be read, the times tell. */
+    private int current() {
+        if (storage.getAll().get(prefix + "version-current") instanceof Integer at && at >= 0 && at < 5) return at;
+        int newest = -1;
+        for (int i = 0; i < 5; i++) {
+            long time = storage.getLong(version(i) + "time", 0);
+            if (time > 0 && (newest < 0 || time > storage.getLong(version(newest) + "time", 0))) newest = i;
+        }
+        return newest;
     }
 
     private void versions() {
@@ -722,7 +771,7 @@ final class ArticleDraft {
         long edited = storage.getLong(prefix + "modified", 0);
         if (!blank()) list.addView(kit.line((View) null, edited == 0 ? "Now" : big(Drafts.when(edited)),
             DraftText.count(body.getText().toString()).split(" · ")[0] + " · this one", null, kit.p.ink, null));
-        int current = storage.getInt(prefix + "version-current", -1);
+        int current = current();
         for (int i = 0; current >= 0 && i < 5; i++) {
             String key = version((current + 5 - i) % 5);
             if (!storage.contains(key + "time")) continue;
@@ -760,21 +809,23 @@ final class ArticleDraft {
         if (!dirty) return;
         // The preferences instance belongs to the original owner even during proof retirement.
         int edit = revision;
-        SharedPreferences.Editor pending = write(prefix, snapshot())
+        Held work = new Held(snapshot(), settings);
+        SharedPreferences.Editor pending = write(prefix, work.article()).putLong(prefix + "edits", edits)
             .putLong(prefix + "modified", System.currentTimeMillis()).putInt(prefix + "cursor", body.getSelectionStart());
         if (settings.equals(PostPlan.NONE)) pending.remove(prefix + "settings");
         else pending.putString(prefix + "settings", settings.write());
-        String taken = storage.getString(prefix + "picked", "");
-        if (!taken.isEmpty() && (taken.equals(settings.cover()) || body.getText().toString().contains(taken)))
-            pending.remove(prefix + "picked").remove(prefix + "pickedAt").remove(prefix + "pickedFor");
-        // Anything in this place that couldn't be read whole goes apart in the same write.
-        Prefs.spare(storage, pending, (key, words) -> key.endsWith("settings") && PostPlan.torn(words),
-            java.util.stream.Stream.concat(java.util.stream.Stream.of("settings"), java.util.Arrays.stream(PARTS)).map(part -> prefix + part).toArray(String[]::new));
+        String taken = Picks.waiting(storage, prefix);
+        if (!taken.isEmpty() && placed(taken)) Picks.taken(pending, prefix);
         dirty = false;
+        saving = true;
         worker.execute(() -> {
-            boolean saved = pending.commit();
+            // Anything in this place that couldn't be read whole goes apart in the same write.
+            Prefs.spare(storage, pending, (key, words) -> key.endsWith("settings") && PostPlan.torn(words),
+                java.util.stream.Stream.concat(java.util.stream.Stream.of("settings"), java.util.Arrays.stream(PARTS)).map(part -> prefix + part).toArray(String[]::new));
+            boolean saved = Prefs.settle(storage, prefix + "article", work, pending.commit());
             main.post(() -> {
                 if (revision != edit) return;
+                saving = false;
                 if (!live.getAsBoolean()) {
                     if (!saved) saveFailed.run();
                     return;
@@ -787,19 +838,12 @@ final class ArticleDraft {
         });
     }
 
-    /** Words that never reached the phone's storage, for a new editor on the same draft. */
-    Article unsaved() { return dirty ? snapshot() : null; }
-
-    PostPlan settings() { return settings; }
-
-    void recover(Article words, PostPlan plan) {
-        settings = plan;
-        load(words);
-        dirty = true;
+    /** The applet goes to the back. What was typed since the last pause is written now. */
+    void flush() {
+        if (!editing()) return;
+        main.removeCallbacks(save);
         saveChanges();
     }
-
-    boolean needsRecovery() { return dirty; }
 
     boolean finished() { return over; }
 
@@ -808,6 +852,7 @@ final class ArticleDraft {
     void show() {
         if (!live.getAsBoolean() || over || page.isShowing()) return;
         page.show();
+        if (dirty) main.postDelayed(save, 500);
         if (blank()) title.requestFocus();
         picked();
     }

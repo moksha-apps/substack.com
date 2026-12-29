@@ -117,7 +117,7 @@ public final class MainActivity extends ComponentActivity {
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
-    /** The draft that waits for a picture: the article's number or -1 for the note, the draft's own name and state, and its owner. */
+    /** The draft that waits for a picture: the article's number or -1 for the note, the draft's and the request's own names, and the owner. */
     private String picking;
     private final androidx.activity.result.ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest> photos =
         registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(), this::picked);
@@ -146,12 +146,13 @@ public final class MainActivity extends ComponentActivity {
         String owner = parts[2], prefix = article < 0 ? "" : ArticleDraft.prefix(article);
         worker.execute(() -> {
             SharedPreferences drafts = article < 0 ? NoteDraft.storage(this, owner) : Prefs.of(this, "article-" + owner);
-            boolean there = !Erasure.closed(owner) && drafts.getString(prefix + "id", "").equals(asked[0]);
+            boolean there = !Erasure.closed(owner) && Picks.awaits(drafts, prefix, asked[0], asked[1]);
             String id = there ? Pictures.take(getApplicationContext(), owner, from) : null;
-            boolean kept = id != null && drafts.edit().putString(prefix + "picked", id).putString(prefix + "pickedFor", asked[1]).commit();
+            // Another request can come while the picture is copied, so the draft is asked again. Only this thread writes here.
+            boolean kept = id != null && Picks.awaits(drafts, prefix, asked[0], asked[1]) && Picks.deliver(drafts, prefix, id);
             main.execute(() -> {
                 if (isDestroyed()) return;
-                if (!there) { if (owner.equals(observedScope)) reader.notice("That draft was put away, so the picture wasn’t added."); }
+                if (!there) { if (owner.equals(observedScope)) reader.notice("That draft was put away or asked for another picture, so this one wasn’t added."); }
                 else if (!kept) reader.notice("That picture couldn’t be opened.");
                 else if (!owner.equals(observedScope)) return;
                 else if (article < 0 && draft != null) draft.picked();
@@ -1304,10 +1305,6 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket) || !owner.equals(observedScope)) return;
             if (failure != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             if (heldBack() || articlePicker != null || (articleDraft != null && articleDraft.editing())) return;
-            if (articleDraft != null && articleDraft.needsRecovery()) {
-                reopenArticle();
-                return;
-            }
             SharedPreferences storage = Prefs.of(this, "article-" + owner);
             if (index < 0 || index >= ArticleDraft.COUNT) {
                 int free = ArticleDraft.free(storage);
@@ -1326,18 +1323,9 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    /** A closed editor whose last save failed still holds the words. */
+    /** Words whose last save failed wait in memory, and the editor opens with them. */
     void reopenArticle() {
-        String owner = observedScope;
-        long ticket = generation;
-        if (articleDraft == null || owner == null || !current(ticket) || heldBack()) return;
-        PostPlan plan = articleDraft.settings();
-        DraftText.Article words = articleDraft.unsaved();
-        if (words == null) { writeArticle(articleDraft.index); return; }
-        articleDraft = new ArticleDraft(this, reader, articleDraft.index, Prefs.of(this, "article-" + owner),
-            worker, () -> failedDraft = owner, () -> current(ticket) && owner.equals(observedScope));
-        articleDraft.show();
-        articleDraft.recover(words, plan);
+        if (articleDraft != null && !heldBack()) writeArticle(articleDraft.index);
     }
 
     /** Notes and articles that wait on this phone. */
@@ -1946,6 +1934,9 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onPause() {
         playback.leaving(); // Whatever is in front now, an episode that only gets ready doesn't start behind it.
         rememberEditor();
+        if (draft != null) draft.flush();
+        if (articleDraft != null) articleDraft.flush();
+        reader.talk.flush();
         super.onPause();
     }
 

@@ -164,7 +164,11 @@ final class Pictures {
         for (String store : new String[]{"note-", "article-"}) {
             var all = Prefs.of(app, store + owner).getAll();
             // A drafts file that can't be read comes back empty. It may still name every picture here.
-            if (all.isEmpty() && new File(app.getDataDir(), "shared_prefs/" + store + owner + ".xml").length() > 100) return;
+            if (Prefs.unreadable(app, store + owner)) return;
+            named.append(Prefs.waiting(store + owner));
+            try {
+                for (File aside : Prefs.asides(app, store + owner)) named.append(new String(java.nio.file.Files.readAllBytes(aside.toPath()), java.nio.charset.StandardCharsets.UTF_8)).append('\n');
+            } catch (IOException unread) { return; }
             for (Object value : all.values()) named.append(value).append('\n');
         }
         long now = System.currentTimeMillis();

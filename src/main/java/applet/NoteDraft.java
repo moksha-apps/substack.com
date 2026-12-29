@@ -68,9 +68,15 @@ final class NoteDraft {
     }
 
     /** Earlier versions left "pending" while Substack had not answered. */
-    private static boolean sent(SharedPreferences prefs) { return prefs.getBoolean("transferred", false) || prefs.contains("pending"); }
+    private static boolean sent(SharedPreferences prefs) {
+        // An answer of another type can't be read, so the words may be there.
+        Object transferred = prefs.getAll().get("transferred");
+        return transferred != null && !Boolean.FALSE.equals(transferred) || prefs.contains("pending");
+    }
 
+    /** The open note. Words whose last write failed come before what the phone holds. */
     private static Kept working(SharedPreferences prefs) {
+        if (Prefs.held(prefs, "note") instanceof Kept held) return held;
         return new Kept(prefs.getString("body", ""), prefs.getLong("edited", 0), sent(prefs), prefs.getString("plan", ""));
     }
 
@@ -79,15 +85,23 @@ final class NoteDraft {
         return settled(prefs).remove("body").remove("edited").remove("plan");
     }
 
+    /** Every change that takes over the working copy ends here. Words that wait in memory are let go when it is written. */
+    private static boolean done(SharedPreferences prefs, boolean written) { return written && Prefs.settle(prefs, "note", null, true); }
+
     /** What the working copy holds and this edit can't read stays on the phone, apart from the notes. */
     private static SharedPreferences.Editor spared(SharedPreferences prefs, SharedPreferences.Editor edit) {
+        return Prefs.spare(prefs, edit, (key, words) -> key.equals("plan") && NotePlan.torn(words), "body", "plan", "copied");
+    }
+
+    /** The same for a write that leaves "copied" alone. */
+    private static SharedPreferences.Editor torn(SharedPreferences prefs, SharedPreferences.Editor edit) {
         return Prefs.spare(prefs, edit, (key, words) -> key.equals("plan") && NotePlan.torn(words), "body", "plan");
     }
 
     /** Nothing is open about where the working copy went. */
     private static SharedPreferences.Editor settled(SharedPreferences prefs) {
-        return prefs.edit().remove("transferred").remove("pending").remove("reviewed").remove("looked")
-            .remove("attempt").remove("copied").remove("seen").remove("picked").remove("pickedFor").remove("id");
+        return Picks.clear(prefs.edit(), "").remove("transferred").remove("pending").remove("reviewed").remove("looked")
+            .remove("attempt").remove("copied").remove("seen");
     }
 
     /**
@@ -109,11 +123,12 @@ final class NoteDraft {
     /** Puts the working copy with the other drafts, so another note can begin. */
     private static boolean putAside(SharedPreferences prefs, boolean sent) {
         Kept note = working(prefs);
-        if (note.empty()) return spared(prefs, emptied(prefs)).commit();
+        if (note.empty()) return done(prefs, spared(prefs, emptied(prefs)).commit());
         List<Kept> notes = aside(prefs);
         if (notes == null) return false;
         notes.add(0, new Kept(note.text(), note.time(), sent, note.plan()));
-        return emptied(prefs).putString("kept", pack(notes)).commit();
+        // The list takes this plan as it is, so it needs no second copy.
+        return done(prefs, Prefs.spare(prefs, emptied(prefs), (key, words) -> key.equals("plan") && NotePlan.torn(words) && !words.equals(note.plan()), "body", "plan", "copied").putString("kept", pack(notes)).commit());
     }
 
     /**
@@ -127,7 +142,7 @@ final class NoteDraft {
         List<Kept> notes = aside(prefs);
         if (notes == null) return false;
         if (!old.empty() && notes.stream().noneMatch(one -> one.sent() && one.text().equals(old.text()) && one.plan().equals(old.plan()))) notes.add(0, old);
-        return settled(prefs).putString("kept", pack(notes)).commit();
+        return Prefs.spare(prefs, settled(prefs), "copied").putString("kept", pack(notes)).commit();
     }
 
     static List<Kept> kept(SharedPreferences prefs) {
@@ -139,26 +154,30 @@ final class NoteDraft {
         return notes;
     }
 
-    /** The notes put aside, or null when the list can't be read. Nothing may write over it then. */
+    /**
+     * The notes put aside, or null when any part of the list can't be read. Nothing may write over it then. The
+     * stored types are looked at first, because a usual value in place of a damaged one would hide the damage.
+     */
     private static List<Kept> aside(SharedPreferences prefs) {
         List<Kept> notes = new ArrayList<>();
+        Object stored = prefs.getAll().get("kept");
+        if (stored == null) return notes;
+        if (!(stored instanceof String list)) return null;
         try {
-            JSONArray rows = new JSONArray(prefs.getString("kept", "[]"));
+            JSONArray rows = new JSONArray(list);
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.getJSONObject(i);
-                notes.add(new Kept(row.getString("text"), row.getLong("time"), row.optBoolean("sent"), row.optString("plan")));
+                Object sent = row.opt("sent"), plan = row.opt("plan");
+                int known = 2 + (sent == null ? 0 : 1) + (plan == null ? 0 : 1);
+                if (!(row.opt("text") instanceof String text) || !(row.opt("time") instanceof Number time) || row.length() != known
+                    || sent != null && !(sent instanceof Boolean) || plan != null && !(plan instanceof String)) return null;
+                notes.add(new Kept(text, time.longValue(), Boolean.TRUE.equals(sent), plan == null ? "" : (String) plan));
             }
-        } catch (JSONException | ClassCastException broken) { return null; }
+        } catch (JSONException broken) { return null; }
         return notes;
     }
 
     static boolean unreadable(SharedPreferences prefs) { return aside(prefs) == null; }
-
-    /** What an unreadable list held, set apart by {@link #repair}. Empty when there is nothing. */
-    static String damaged(SharedPreferences prefs) { return prefs.getString("damaged", ""); }
-
-    /** Deletes the text the person saw. Text that came later stays. */
-    static boolean dropDamaged(SharedPreferences prefs, String shown) { return damaged(prefs).equals(shown) && prefs.edit().remove("damaged").commit(); }
 
     /** Starts a new list with the notes that still read, and keeps the old one whole beside it. */
     static boolean repair(SharedPreferences prefs) {
@@ -170,12 +189,13 @@ final class NoteDraft {
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject row = rows.optJSONObject(i);
                 if (row == null || !(row.opt("text") instanceof String text)) continue;
-                Kept note = new Kept(text, row.optLong("time"), row.optBoolean("sent"), row.optString("plan"));
+                // An answer that can't be read leaves it open whether the words are on Substack.
+                Object sent = row.opt("sent");
+                Kept note = new Kept(text, row.optLong("time"), sent != null && !Boolean.FALSE.equals(sent), row.optString("plan"));
                 if (!note.empty()) notes.add(note);
             }
         } catch (JSONException broken) { notes.clear(); }
-        String before = damaged(prefs);
-        return prefs.edit().putString("damaged", before.isEmpty() ? raw : before + "\n\n" + raw).putString("kept", pack(notes)).commit();
+        return prefs.edit().putString("damaged", Prefs.apart(prefs, raw)).putString("kept", pack(notes)).commit();
     }
 
     private static String pack(List<Kept> notes) {
@@ -196,36 +216,24 @@ final class NoteDraft {
         List<Kept> notes = aside(prefs);
         if (notes == null || !notes.remove(note)) return false;
         if (!open.empty()) notes.add(0, open);
-        return spared(prefs, settled(prefs).putString("body", note.text()).putString("plan", note.plan()).putLong("edited", note.time())
-            .putBoolean("transferred", note.sent()).putString("kept", pack(notes))).commit();
+        return done(prefs, spared(prefs, settled(prefs).putString("body", note.text()).putString("plan", note.plan()).putLong("edited", note.time())
+            .putBoolean("transferred", note.sent()).putString("kept", pack(notes))).commit());
     }
 
     static boolean drop(SharedPreferences prefs, Kept note) {
-        if (working(prefs).equals(note)) return emptied(prefs).commit();
+        // Details that don't read were never on the screen, so deleting the note keeps them apart.
+        if (working(prefs).equals(note)) return done(prefs, spared(prefs, emptied(prefs)).commit());
         List<Kept> notes = aside(prefs);
-        return notes != null && notes.remove(note) && prefs.edit().putString("kept", pack(notes)).commit();
-    }
-
-    private static String keptPlan(SharedPreferences prefs) { return NotePlan.read(prefs.getString("plan", "")).write(); }
-
-    /** One state of what a picture goes into. */
-    static String revision(String words) { return Integer.toHexString(words.hashCode()) + "-" + words.length(); }
-
-    /**
-     * Names one draft and one state of it, for a picture that comes later. The name ends with the draft, so a new
-     * draft in the same place never takes that picture. Null when the phone can't write it.
-     */
-    static String ticket(SharedPreferences prefs, String prefix, String words) {
-        String id = prefs.getString(prefix + "id", "");
-        if (id.isEmpty()) {
-            id = java.util.UUID.randomUUID().toString();
-            if (!prefs.edit().putString(prefix + "id", id).commit()) return null;
-        }
-        return id + "/" + revision(words);
+        if (notes == null || !notes.remove(note)) return false;
+        SharedPreferences.Editor edit = prefs.edit().putString("kept", pack(notes));
+        return (NotePlan.torn(note.plan()) ? edit.putString("damaged", Prefs.apart(prefs, note.plan())) : edit).commit();
     }
 
     private Editor editor;
     boolean editing() { return editor != null && editor.page.isShowing(); }
+
+    /** The applet goes to the back. What was typed since the last pause is written now. */
+    void flush() { if (flush != null && editing()) flush.run(); }
 
     /** A picture arrived. An open editor shows it now, otherwise the next one does. */
     void picked() { if (active() && editing()) editor.takePicture(); }
@@ -265,8 +273,11 @@ final class NoteDraft {
         final LinearLayout warning;
         final Panel page;
         Runnable after;
-        boolean dirty, saving, sent = sent(prefs);
-        NotePlan plan = NotePlan.read(prefs.getString("plan", ""));
+        final Kept open = working(prefs);
+        boolean dirty = Prefs.held(prefs, "note") != null, saving, sent = sent(prefs);
+        /** Which edit of the draft this is. A picture asked for in another one doesn't go in by itself. */
+        long edits = Picks.edits(prefs, "") + (dirty ? 1 : 0);
+        NotePlan plan = NotePlan.read(open.plan());
         final LinearLayout extras = kit.column(), late = kit.column();
 
         Editor() {
@@ -276,7 +287,7 @@ final class NoteDraft {
             input.setLineSpacing(0, 1.3f);
             input.setPadding(0, kit.dp(3), 0, kit.dp(16));
             input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-            input.setText(prefs.getString("body", ""));
+            input.setText(open.text());
             input.setSelection(input.length());
 
             LinearLayout words = kit.column();
@@ -325,11 +336,13 @@ final class NoteDraft {
             margins();
             draw(null);
             takePicture();
+            if (dirty) input.postDelayed(this, 400);
         }
 
         private void changed() {
             if (!active()) return;
             revision++;
+            edits++;
             dirty = true;
             after = null;
             input.removeCallbacks(this);
@@ -351,8 +364,16 @@ final class NoteDraft {
             changed();
         }
 
+        /** Runs once the phone has the last words, so the request names an edit that is written. */
         private void pick() {
-            CompletableFuture.supplyAsync(() -> ticket(prefs, "", keptPlan(prefs)), worker).whenCompleteAsync((ticket, error) -> {
+            String waiting = Picks.waiting(prefs, "");
+            if (waiting.isEmpty() || waiting.equals(plan.photo())) choosePhoto();
+            else Picks.instead(reader, "Use it", () -> { if (active() && page.isShowing()) use(waiting); }, () -> kept(this::choosePhoto));
+        }
+
+        private void choosePhoto() {
+            long at = edits;
+            CompletableFuture.supplyAsync(() -> Picks.ask(prefs, "", at, 0), worker).whenCompleteAsync((ticket, error) -> {
                 if (!active() || !page.isShowing()) return;
                 if (ticket != null) app.pickPhoto(-1, ticket); else reader.notice("The phone couldn’t save the draft. Try again.");
             }, main);
@@ -360,9 +381,9 @@ final class NoteDraft {
 
         /** The picture goes into the note as it was when the person chose it. A note that changed since asks first. */
         private void takePicture() {
-            String id = prefs.getString("picked", "");
+            String id = Picks.waiting(prefs, "");
             if (id.isEmpty() || id.equals(plan.photo())) return;
-            if (prefs.getString("pickedFor", "").equals(revision(plan.write()))) use(id);
+            if (Picks.same(prefs, "", edits)) use(id);
             else input.post(() -> { if (active() && page.isShowing()) reader.notice("Your picture is ready", "Use it", () -> { if (active() && page.isShowing()) use(id); }); });
         }
 
@@ -565,9 +586,16 @@ final class NoteDraft {
             boolean nothing = blank();
             String extra = plan.write();
             String photo = plan.photo();
+            long edit = edits;
+            boolean gone = sent;
             // A picture that arrived a moment ago is not in this plan yet, so only the one that is counts as taken.
-            CompletableFuture.supplyAsync(() -> spared(prefs, nothing ? emptied(prefs)
-                : (photo.equals(prefs.getString("picked", "")) ? prefs.edit().remove("picked").remove("pickedFor") : prefs.edit()).putString("body", body).putString("plan", extra).putLong("edited", System.currentTimeMillis())).commit(), worker).whenCompleteAsync((saved, error) -> {
+            CompletableFuture.supplyAsync(() -> {
+                long now = System.currentTimeMillis();
+                SharedPreferences.Editor write = nothing ? emptied(prefs)
+                    : (photo.equals(Picks.waiting(prefs, "")) ? Picks.taken(prefs.edit(), "") : prefs.edit()).putString("body", body).putString("plan", extra).putLong("edited", now);
+                return Prefs.settle(prefs, "note", new Kept(body, now, gone, extra),
+                    (nothing ? spared(prefs, write) : torn(prefs, write)).putLong("edits", edit).commit());
+            }, worker).whenCompleteAsync((saved, error) -> {
                 if (ticket != revision) return;
                 boolean ok = error == null && Boolean.TRUE.equals(saved);
                 saving = false;
@@ -615,15 +643,16 @@ final class NoteDraft {
             }
             String body = input.getText().toString(), extra = plan.write();
             int ticket = ++revision;
+            long edit = ++edits;
             CompletableFuture.supplyAsync(() -> {
-                SharedPreferences.Editor write = emptied(prefs);
+                SharedPreferences.Editor write = spared(prefs, emptied(prefs)).putLong("edits", edit);
                 if (keep) {
                     List<Kept> notes = aside(prefs);
                     if (notes == null) return false;
                     notes.add(0, new Kept(body, System.currentTimeMillis(), sent, extra));
                     write.putString("kept", pack(notes));
                 }
-                return write.commit();
+                return done(prefs, write.commit());
             }, worker).whenCompleteAsync((saved, error) -> {
                 if (!active() || ticket != revision) return;
                 if (error != null || !saved) {
@@ -686,7 +715,7 @@ final class NoteDraft {
             String body = input.getText().toString();
             if (!active() || sent || blank()) return;
             String attempt = java.util.UUID.randomUUID().toString();
-            kept(() -> write(() -> prefs.edit().putBoolean("transferred", true).putString("attempt", attempt)
+            kept(() -> write(() -> Prefs.spare(prefs, prefs.edit(), "copied").putBoolean("transferred", true).putString("attempt", attempt)
                 .putString("copied", body).remove("seen").commit(), () -> {
                 if (!body.isBlank()) reader.menus.copy(body, null);
                 page.dismiss();

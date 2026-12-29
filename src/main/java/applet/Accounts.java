@@ -4,10 +4,6 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.View;
 import android.widget.LinearLayout;
-import java.io.File;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.security.SecureRandom;
 import java.util.Map;
 
@@ -27,7 +23,7 @@ final class Accounts {
     /** The account to open, or 0 when only the person can say. */
     static int selected(Context app, SharedPreferences prefs) {
         Map<String, ?> all = prefs.getAll();
-        if (unreadable(app, all)) return 0;
+        if (Prefs.unreadable(app, "reader")) return 0;
         Object chosen = all.get("slot");
         if (chosen == null) {
             // Only a phone that never had an account starts with the first one by itself.
@@ -53,28 +49,10 @@ final class Accounts {
         return id.toString();
     }
 
-    private static File file(Context app) { return new File(app.getDataDir(), "shared_prefs/reader.xml"); }
-
-    /** Android answers a settings file it can't read with an empty list, and the next write would replace the file. */
-    private static boolean unreadable(Context app, Map<String, ?> all) {
-        File file = file(app);
-        if (!all.isEmpty() || !file.exists()) return false;
-        try { return !new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
-            .matches("\\s*(?:<\\?xml\\s+version\\s*=\\s*(['\"])1\\.0\\1(?:\\s+encoding\\s*=\\s*(['\"])(?i:utf-8)\\2)?"
-                + "(?:\\s+standalone\\s*=\\s*(['\"])(?:yes|no)\\3)?\\s*\\?>\\s*)?<map(?:\\s*/>|\\s*>\\s*</map>)\\s*"); }
-        catch (IOException error) { return true; }
-    }
-
-    /** Writes down the person's choice. An entry that can't be read is put aside first, never dropped. */
+    /** Writes down the person's choice. A file or an entry that can't be read is put aside first, never dropped. */
     static boolean choose(Context app, SharedPreferences prefs, int slot) {
         Map<String, ?> all = prefs.getAll();
-        if (unreadable(app, all)) {
-            File from = file(app), aside = new File(app.getNoBackupFilesDir(), "reader-unreadable-" + System.currentTimeMillis());
-            try {
-                Files.copy(from.toPath(), aside.toPath());
-                if (aside.length() != from.length()) return false;
-            } catch (IOException error) { return false; }
-        }
+        if (!Prefs.preserve(app, "reader")) return false;
         SharedPreferences.Editor edit = prefs.edit().putInt("slot", slot);
         Sign sign = sign(all, slot);
         if (sign == Sign.DAMAGED) edit.putString("aside-profile-" + slot + "-" + System.currentTimeMillis(), String.valueOf(all.get("profile-" + slot)));
@@ -87,7 +65,7 @@ final class Accounts {
     static View chooser(MainActivity app, Reader reader, SharedPreferences prefs) {
         Kit kit = reader.kit;
         Map<String, ?> all = prefs.getAll();
-        boolean unreadable = unreadable(app, all);
+        boolean unreadable = Prefs.unreadable(app, "reader");
         LinearLayout box = kit.column();
         box.addView(kit.empty(true, "Which account?", unreadable
             ? "The list of sign-ins on this phone can't be read. Nothing was opened or changed. Close the applet and open it again first. If you choose an account here, the unreadable list is kept aside and you sign in again."

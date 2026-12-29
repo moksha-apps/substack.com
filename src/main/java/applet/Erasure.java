@@ -153,6 +153,8 @@ final class Erasure {
             clean &= Copies.erase(home, owner);
             clean &= gone(Pictures.folder(app, owner));
             for (String name : STORES) {
+                Prefs.forget(name + owner);
+                for (File aside : Prefs.asides(app, name + owner)) clean &= gone(aside);
                 SharedPreferences store = app.getSharedPreferences(name + owner, Context.MODE_PRIVATE);
                 clean &= store.edit().clear().commit() && store.getAll().isEmpty() && app.deleteSharedPreferences(name + owner);
             }

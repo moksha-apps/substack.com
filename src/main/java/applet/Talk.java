@@ -388,6 +388,9 @@ final class Talk {
             .contains(MainActivity.replyKey(reader.destination, id));
     }
 
+    /** The applet goes to the back. What was typed since the last pause is written now. */
+    void flush() { if (editing()) flush.run(); }
+
     void compose(String id, SharedPreferences drafts, String key, java.util.concurrent.Executor worker, Runnable failure) {
         JSONObject row = selected(id);
         if (row == null || editing()) return;
@@ -406,7 +409,9 @@ final class Talk {
         kit.plain(input);
         input.setGravity(Gravity.TOP | Gravity.START);
         input.setMinLines(6);
-        input.setText(drafts.getString(key, ""));
+        // Words whose last write failed come before what the phone holds.
+        String held = Prefs.held(drafts, key) instanceof String words ? words : null;
+        input.setText(held != null ? held : drafts.getString(key, ""));
         input.setSelection(input.length());
         panel.addView(input, -1, -2);
         TextView status = kit.note(chat ? "Kept on this phone. Opening the chat may mark messages as read."
@@ -450,15 +455,18 @@ final class Talk {
         reader.contents = editor;
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
         int[] revision = {0};
-        boolean[] changed = {false}, saving = {false};
+        boolean[] changed = {held != null}, saving = {false};
         Runnable save = () -> {
             if (!changed[0]) return;
+            input.removeCallbacks(flush);
             changed[0] = false;
             saving[0] = true;
+            status.setText("Saving…");
             String value = input.getText().toString();
             int version = revision[0];
             worker.execute(() -> {
-                boolean saved = (value.isEmpty() ? drafts.edit().remove(key) : drafts.edit().putString(key, value)).commit();
+                SharedPreferences.Editor write = Prefs.spare(drafts, drafts.edit(), key);
+                boolean saved = Prefs.settle(drafts, key, value, (value.isEmpty() ? write.remove(key) : write.putString(key, value)).commit());
                 app.runOnUiThread(() -> {
                     if (revision[0] != version) return;
                     saving[0] = false;
@@ -509,6 +517,7 @@ final class Talk {
                 .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();
         };
         editor.show();
+        if (held != null) input.postDelayed(save, 450);
         input.requestFocus();
     }
 }
