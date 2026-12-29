@@ -278,52 +278,6 @@ final class Cards {
         words.addView(card, at);
     }
 
-    /** Another post, shown inside an article. It opens on a tap and has its own Save. */
-    View linked(JSONObject row) {
-        Kit kit = reader.kit;
-        LinearLayout card = kit.column();
-        card.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
-        card.setPadding(kit.dp(1), kit.dp(1), kit.dp(1), kit.dp(1)); // The picture stays inside the line.
-        card.setClipToOutline(true);
-        LinearLayout about = kit.column();
-        if (!row.optString("src").isEmpty()) {
-            double ratio = Math.max(.3, Math.min(.6, row.optDouble("ratio", .5)));
-            ImageView cover = picture(row.optString("src"), "", 0, 1280);
-            cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            int width = Math.max(kit.dp(160), reader.screen.getWidth() - 2 * kit.dp(20));
-            about.addView(cover, new LinearLayout.LayoutParams(-1, (int) (width * ratio)));
-        }
-        LinearLayout words = kit.column();
-        words.setPadding(kit.dp(14), kit.dp(13), kit.dp(14), kit.dp(12));
-        String pub = row.optString("pub"), deck = row.optString("deck");
-        if (!pub.isEmpty()) words.addView(Kit.clamp(kit.text(pub, 13, 700, kit.p.muted), 1));
-        TextView title = kit.text(row.optString("headline"), 17, 700, kit.p.heading);
-        title.setPadding(0, kit.dp(3), 0, 0);
-        words.addView(Kit.clamp(title, 3));
-        if (!deck.isEmpty()) {
-            TextView below = kit.text(deck, 15, 400, kit.p.muted);
-            below.setPadding(0, kit.dp(3), 0, 0);
-            words.addView(Kit.clamp(below, 3));
-        }
-        about.addView(words, -1, -2);
-        Kit.role(about, android.widget.Button.class);
-        kit.tap(about, () -> app.link(Shelf.link(row)));
-        card.addView(about, -1, -2);
-        card.addView(kit.hairline());
-        LinearLayout foot = kit.row();
-        foot.setGravity(Gravity.CENTER_VERTICAL);
-        foot.setPadding(kit.dp(14), 0, kit.dp(4), 0);
-        int minutes = row.optInt("minutes");
-        String length = minutes > 0 ? minutes + " min read" : row.optString("reading");
-        foot.addView(Kit.clamp(kit.text(length, 13.5f, 400, kit.p.muted), 1), new LinearLayout.LayoutParams(0, -2, 1));
-        foot.addView(new Keep(kit, row, true), new LinearLayout.LayoutParams(-2, kit.dp(48)));
-        card.addView(foot, -1, -2);
-        LinearLayout holder = kit.column();
-        holder.setPadding(0, kit.dp(10), 0, kit.dp(10));
-        holder.addView(card, -1, -2);
-        return holder;
-    }
-
     // Posts and episodes
 
     private View post(JSONObject row) {
@@ -713,27 +667,14 @@ final class Cards {
     final class Keep extends FrameLayout {
         private final JSONObject row;
         private final ImageView icon;
-        private final TextView word;
         private final Kit kit;
 
-        Keep(Kit kit, JSONObject row) { this(kit, row, false); }
-
-        /** With its name beside the bookmark, or the bookmark alone. */
-        Keep(Kit kit, JSONObject row, boolean named) {
+        Keep(Kit kit, JSONObject row) {
             super(app);
             this.kit = kit;
             this.row = row;
             icon = kit.glyph("bookmark", kit.p.muted, 20);
-            word = named ? kit.text("Save", 14, 700, kit.p.accent) : null;
-            if (named) {
-                LinearLayout both = kit.row();
-                both.setGravity(Gravity.CENTER_VERTICAL);
-                both.setPadding(kit.dp(12), 0, kit.dp(12), 0);
-                both.addView(icon, kit.dp(20), kit.dp(20));
-                word.setPadding(kit.dp(8), 0, 0, 0);
-                both.addView(word);
-                addView(both, new FrameLayout.LayoutParams(-2, -1, Gravity.CENTER));
-            } else addView(icon, new FrameLayout.LayoutParams(kit.dp(20), kit.dp(20), Gravity.CENTER));
+            addView(icon, new FrameLayout.LayoutParams(kit.dp(20), kit.dp(20), Gravity.CENTER));
             setBackground(kit.touch(null, 22));
             Kit.role(this, android.widget.Button.class);
             kit.tap(this, () -> {
@@ -755,9 +696,8 @@ final class Cards {
         void draw() {
             boolean saved = app.shelf != null && app.shelf.has(Shelf.link(row));
             Glyph glyph = (Glyph) icon.getDrawable();
-            glyph.color(saved || word != null ? kit.p.accent : kit.p.muted);
+            glyph.color(saved ? kit.p.accent : kit.p.muted);
             glyph.fill(saved ? kit.p.accent : Color.TRANSPARENT);
-            if (word != null) word.setText(saved ? "Saved" : "Save");
             setContentDescription(saved ? "Saved. Change categories" : "Save");
         }
     }

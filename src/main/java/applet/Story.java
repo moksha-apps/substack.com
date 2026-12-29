@@ -348,7 +348,6 @@ final class Story {
                 else if (!row.optString("src").isEmpty()) box.addView(photo(row, false));
                 else box.addView(embedded(row));
             }
-            case "linked" -> box.addView(reader.cards.linked(row));
             case "pre" -> {
                 android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(app);
                 scroll.setBackground(kit.shape(kit.p.cream, 3));
@@ -756,7 +755,7 @@ final class Story {
         for (int i = 0; i < rows.length() && found.size() < 999; i++) {
             JSONObject block = rows.optJSONObject(i);
             String kind = block.optString("kind"), value = searchable(block.optString("text"));
-            if (kind.equals("embed") || kind.equals("linked") || kind.equals("player") || kind.equals("byline")) continue;
+            if (kind.equals("embed") || kind.equals("player") || kind.equals("byline")) continue;
             for (int at = 0; at <= value.length() - phrase.length(); at++)
                 if (value.regionMatches(true, at, phrase, 0, phrase.length())) { found.add(new Match(i, at)); at += phrase.length() - 1; }
         }
