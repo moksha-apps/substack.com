@@ -351,10 +351,13 @@ final class Reader {
     }
 
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
-    /** The marks of the account whose rows are on screen. Its earlier copy shows them as well, so no post looks new until the proof. */
-    boolean readBefore(String link) { return readHere != null && readHere.contains(link); }
+    /**
+     * Whether this post is marked as read, by any link it is known by. The cards, the menu and the filters all ask here,
+     * so they can't disagree. The marks are those of the account whose rows are on screen. Its earlier copy shows them
+     * too, so no post looks new until the proof. Changing them still needs the proof.
+     */
     boolean isRead(JSONObject row) {
-        if (!proven() || readHere == null) return false;
+        if (readHere == null) return false;
         for (String link : links(row)) if (readHere.contains(link)) return true;
         return false;
     }
@@ -406,10 +409,13 @@ final class Reader {
     /** Another order or list was asked for, so opened posts count as read in it. */
     void settleRead() { opened.clear(); }
 
-    private boolean unreadHere(JSONObject row) {
-        for (String link : links(row)) if (readHere.contains(link) && !opened.contains(link)) return false;
-        return true;
+    /** Read, but opened from this very list, so it may stay in it. */
+    private boolean openedHere(JSONObject row) {
+        for (String link : links(row)) if (opened.contains(link)) return true;
+        return false;
     }
+
+    private boolean unreadHere(JSONObject row) { return !isRead(row) || openedHere(row); }
 
     /** Marks and listening history show and change only while Substack confirms whose they are. */
     boolean proven() { return anchorOwner != null && anchorOwner.equals(app.owner()); }

@@ -55,7 +55,7 @@ final class Cards {
 
     /** A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it. */
     private Shown sign(JSONObject row, int index) {
-        return new Shown(row, heading(row, index), reader.kit, reader.readBefore(Shelf.link(row)), reader.heard(row), reader.hideCounts(),
+        return new Shown(row, heading(row, index), reader.kit, reader.inbox() && reader.isRead(row), reader.heard(row), reader.hideCounts(),
             "directory".equals(row.optString("kind")) && reader.places.yours(Publication.from(row.optString("target"))) != null);
     }
 
@@ -284,8 +284,7 @@ final class Cards {
         Kit kit = reader.kit;
         boolean episode = "episode".equals(row.optString("kind"));
         boolean compact = episode || reader.destination.startsWith("/inbox/podcasts") || MainActivity.isProfile(reader.destination);
-        String link = Shelf.link(row);
-        boolean read = reader.inbox() && reader.readBefore(link);
+        boolean read = reader.inbox() && reader.isRead(row);
         boolean fresh = reader.marksNew() && !read && row.optBoolean("unread", true);
         LinearLayout line = kit.row();
         line.setPadding(kit.dp(16), kit.dp(13), kit.dp(4), kit.dp(12));
