@@ -168,7 +168,7 @@ final class Panel {
                 says.setVisibility(View.VISIBLE);
                 if (!main.checking()) { says.setText(main.offline() ? "You’re offline" : "No answer yet"); return; }
                 says.setText("Checking…");
-                waits = main.await(null, go, chosen -> says.setText(chosen ? "Press again" : "No answer yet"));
+                waits = main.await(go, chosen -> says.setText(chosen ? "Press again" : "No answer yet"));
             });
             lines.add(mine[0]);
             return this;

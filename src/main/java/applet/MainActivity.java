@@ -918,9 +918,9 @@ public final class MainActivity extends ComponentActivity {
     /** The one choice that waits for the account. Any later press, another page and a lost proof end it. */
     private Choice waiting;
 
-    Choice await(String section, Runnable then, java.util.function.Consumer<Boolean> over) {
+    Choice await(Runnable then, java.util.function.Consumer<Boolean> over) {
         unask();
-        Choice next = waiting = new Choice(lastOwner, section, then, over);
+        Choice next = waiting = new Choice(lastOwner, then, over);
         handler.postDelayed(() -> { if (waiting == next) expire(); }, Choice.LIMIT);
         return next;
     }
@@ -948,7 +948,7 @@ public final class MainActivity extends ComponentActivity {
     void drop(Choice one) { if (one != null && waiting == one) waiting = null; }
 
     private void waitFor(String section) {
-        await(section, () -> reader.openSection(section), chosen -> {
+        await(() -> reader.openSection(section), chosen -> {
             if (!chosen) reader.notice((section.equals("/chat") ? "Chat" : "Activity") + " didn’t open. Press it again.");
         });
     }
@@ -982,7 +982,10 @@ public final class MainActivity extends ComponentActivity {
     /** Whether the account has answered and its files can be reached, or were closed on purpose. */
     boolean settled() { return observedScope != null && (shelf != null || Erasure.closed(observedScope)); }
 
-    /** The account has answered. Whether the choice was meant for it, and is still wanted, is asked once more here. */
+    /**
+     * The page that was asked for has arrived and the account has answered on it. This is the only place where a choice
+     * goes on. Whether it was meant for this account, and is still wanted, is asked once more here.
+     */
     private void goOn() {
         Choice next = take();
         if (next == null) return;
@@ -1177,12 +1180,6 @@ public final class MainActivity extends ComponentActivity {
             }
             lastOwner = carried = scope.get();
             if (resume(lastOwner)) return;
-            // From a wrong page nothing opens, not even what was chosen after it came. The right one goes on with it.
-            if (!strayed && waiting != null && waiting.target() != null && waiting.live(lastOwner)
-                && prefs().getBoolean("opens-" + lastOwner + waiting.target(), false)) {
-                openConfirmed(waiting.target());
-                return;
-            }
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             // The last copy of this page shows now that the same account has answered. The live page then replaces it.
             JSONObject copy = trip == null && !reader.hasRows() ? reader.keptPage(path) : null;
@@ -1355,6 +1352,7 @@ public final class MainActivity extends ComponentActivity {
                 String actual = page.optString("path");
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
                     ownProfile = false;
+                    if (page.optBoolean("unsupported")) expire(); // Nothing goes on from a list that isn't shown.
                     reader.artwork.clear();
                     reader.message(page.optBoolean("unsupported") ? "Open this filter on Substack"
                         : "Waiting for this profile tab…", true, true);
