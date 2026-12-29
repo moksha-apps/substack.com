@@ -675,6 +675,8 @@ function enrich(row: Json) {
   if (!fact) return;
   const {body, cover, face, date, by, seconds, paid, open, at, ...rest} = fact;
   Object.assign(row, rest);
+  // The title came from Substack's own data about a post that is open to everyone.
+  if (open === true && rest.headline) row.openTitle = true;
   if (body && row.kind === 'note' && !row.poll) row.text = body;
   if (cover && !row.src && row.kind !== 'note') row.src = cover;
   if (face && !row.avatar) row.avatar = face;

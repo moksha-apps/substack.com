@@ -13,6 +13,8 @@ final class Library {
         final String link, author, text;
         final long saved;
         String note = "";
+        /** The title and publication Substack shows to everyone. Empty when nothing said so, and never taken from the text. */
+        String title = "", pub = "";
         final Set<String> tags = new LinkedHashSet<>();
 
         Item(String link, String author, String text, long saved) {
@@ -29,6 +31,7 @@ final class Library {
         }
     }
 
+    private static final int PUBLIC = 1;
     final Map<String, Item> items = new LinkedHashMap<>();
     final List<String> categories = new ArrayList<>();
     final Map<String, Integer> colors = new HashMap<>();
@@ -160,6 +163,8 @@ final class Library {
             Item cloned = new Item(item.link,item.author,item.text,item.saved);
             cloned.tags.addAll(item.tags);
             cloned.note = item.note;
+            cloned.title = item.title;
+            cloned.pub = item.pub;
             copy.items.put(item.link,cloned);
         }
         copy.queue.addAll(queue);
@@ -198,6 +203,18 @@ final class Library {
             for (String url : queue) {
                 out.writeUTF(url);
                 out.writeUTF(titles.getOrDefault(url,""));
+            }
+            // Public titles come last, so a list from before they were kept still opens. It has none.
+            List<Item> open = new ArrayList<>();
+            for (Item item : items.values()) if (!item.title.isEmpty()) open.add(item);
+            if (!open.isEmpty()) {
+                out.writeByte(PUBLIC);
+                out.writeInt(open.size());
+                for (Item item : open) {
+                    out.writeUTF(item.link);
+                    out.writeUTF(item.title);
+                    out.writeUTF(item.pub);
+                }
             }
         }
         out.flush();
@@ -246,7 +263,19 @@ final class Library {
                 result.queue.add(link);
             }
         }
-        if (in.read() != -1) throw new IOException();
+        int more = in.read();
+        if (local && more == PUBLIC) {
+            int open = count(in, LIMIT);
+            for (int i = 0; i < open; i++) {
+                Item item = result.items.get(in.readUTF());
+                String title = in.readUTF(), pub = in.readUTF();
+                if (item == null || !item.title.isEmpty() || title.isBlank() || title.length() > 500 || pub.length() > 200) throw new IOException();
+                item.title = title;
+                item.pub = pub;
+            }
+            more = in.read();
+        }
+        if (more != -1) throw new IOException();
         return result;
     }
 

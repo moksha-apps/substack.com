@@ -796,6 +796,8 @@ final class Reader {
     /** The saved copy that could not be read, so it is not tried again on its own. */
     private String unreadable = "";
 
+    private static final String HELD = "This copy shows once Substack confirms your account";
+
     private JSONObject copied() { return page != null && page.has("copied") ? page : null; }
 
     /** Shows the copy kept on this phone. False when there is none. */
@@ -811,6 +813,7 @@ final class Reader {
             shelf.copies.read(link, copy -> {
                 if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
                 if (copy == null) { unreadable = link; message("The copy on this phone can't be read", true); return; }
+                if (!shelf.mine() && !Copies.everyone(copy)) { unreadable = link; message(HELD, true); return; }
                 artwork.clear();
                 artwork.from(shelf.copies.pictures(link));
                 show(copy);
@@ -838,7 +841,7 @@ final class Reader {
 
     private View missing() {
         String link = currentLink();
-        TextView saved = app.shelf != null && (app.shelf.has(link) || app.shelf.copies.has(link))
+        TextView saved = app.shelf != null && (app.shelf.mine() && app.shelf.has(link) || app.shelf.copies.has(link))
             ? kit.button("Read your saved copy", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null && !openCopy()) app.shelf.copy(link); }) : null;
         if (MainActivity.isProfile(destination)) return kit.empty(true, "Nobody here", "The profile was removed, or the handle changed.");
         if (note) return kit.empty(true, "This note isn't here", "The writer removed it, or it was never public.",
@@ -898,7 +901,7 @@ final class Reader {
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
-        if (offline) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
+        if (offline && !status.equals(HELD)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (confirmed && (status.startsWith("No ") || status.startsWith("You") || status.startsWith("Nothing"))) {
             if (destination.startsWith("/inbox/podcasts")) return new String[]{"No episodes yet", "Shows you follow put new episodes here.", "explore"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are under You.", "site"};
@@ -913,6 +916,7 @@ final class Reader {
             if (MainActivity.isProfile(destination)) return new String[]{"Nothing here yet", "Notes, likes and restacks show here.", own() ? "write" : "site"};
             return new String[]{"Nothing here yet", status, "site"};
         }
+        if (status.equals(HELD)) return new String[]{HELD, "It was kept before the applet noted which posts are open to everyone. While signed in, remove the offline copy and keep it again to read it any time.", ""};
         if (status.equals(UNFINISHED))
             return new String[]{UNFINISHED, "The link or code may be old, or it was opened somewhere else. You can ask for a new one.", ""};
         if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
@@ -1408,7 +1412,7 @@ final class Reader {
     void keepOffline() {
         Shelf shelf = app.shelf;
         JSONObject post = page;
-        if (shelf == null || !shelf.ready() || post == null || !article || note) return;
+        if (shelf == null || !shelf.ready() || !shelf.mine() || post == null || !article || note) return;
         String link = currentLink();
         if (!shelf.has(link) && !shelf.hold(item())) return;
         notice("Keeping this post…");
@@ -1505,6 +1509,9 @@ final class Reader {
                 excerpt.append(row.optString("text")).append('\n');
         }
         String copy = excerpt.toString().trim();
-        return new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)), System.currentTimeMillis());
+        Library.Item item = new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)), System.currentTimeMillis());
+        JSONObject about = page.optJSONObject("about");
+        if (article && !note && about != null && about.optBoolean("open")) Shelf.name(item, about);
+        return item;
     }
 }

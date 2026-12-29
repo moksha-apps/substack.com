@@ -26,7 +26,7 @@ import org.json.JSONObject;
 final class Copies {
     private static final int PICTURES = 40;
     private static final String WORDS = "post", OLD_WORDS = "page";
-    private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied"},
+    private static final String[] PAGE = {"path", "source", "media", "rows", "about", "copied", "everyone"},
         ABOUT = {"headline", "text", "deck", "author", "by", "avatar", "face", "pub", "home", "logo", "cover", "date", "minutes", "seconds"},
         ROW = {"kind", "text", "rich", "anchors", "src", "alt", "ratio", "author", "avatar", "when", "stamp"};
 
@@ -66,6 +66,9 @@ final class Copies {
     static boolean allowed(JSONObject page) {
         return page != null && !page.optString("offlineText").isBlank() && !page.optBoolean("truncated");
     }
+
+    /** Whether the copy itself says its post was open to everyone. One from before that was noted doesn't. */
+    static boolean everyone(JSONObject copy) { return copy.optBoolean("everyone"); }
 
     private File place(String link) {
         String id = id(link);
@@ -126,7 +129,7 @@ final class Copies {
             JSONArray rows = post.getJSONArray("rows");
             for (int i = 0; i < rows.length() && pictures.size() < PICTURES; i++)
                 for (String name : new String[]{"src", "avatar"}) pictures.add(rows.getJSONObject(i).optString(name));
-            words = post.put("copied", System.currentTimeMillis()).toString().getBytes(StandardCharsets.UTF_8);
+            words = post.put("copied", System.currentTimeMillis()).put("everyone", true).toString().getBytes(StandardCharsets.UTF_8);
             pictures.remove("");
         } catch (JSONException damaged) { finish(place, job); done.accept(false); return; }
         // Pictures come over the network, so they never hold up the line that writes saved posts.

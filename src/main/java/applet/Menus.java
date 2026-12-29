@@ -75,7 +75,7 @@ final class Menus {
     private void save(JSONObject row) { if (!app.heldBack() && app.shelf != null) app.shelf.save(Shelf.item(row), true); }
 
     private void saveLines(Panel.Builder sheet, JSONObject row, String link) {
-        if (app.shelf == null || !Library.allowed(link)) return;
+        if (app.shelf == null || !app.shelf.mine() || !Library.allowed(link)) return;
         boolean kept = app.shelf.has(link);
         sheet.item("bookmark", kept ? "Saved. Change category" : "Save", () -> save(row));
     }
@@ -387,7 +387,7 @@ final class Menus {
         String link = reader.currentLink();
         Publication pub = Publication.from(reader.page.optString("source"));
         Panel.Builder sheet = sheet("This post");
-        if (app.shelf != null) {
+        if (app.shelf != null && app.shelf.mine()) {
             boolean saved = app.shelf.has(link);
             sheet.item("bookmark", saved ? "Remove from saved" : "Save", () -> { if (saved) app.shelf.remove(java.util.Set.of(link)); else reader.saveStory(false); })
                 .item("folder", saved ? "Change categories" : "Save to a category", () -> reader.saveStory(true));
@@ -395,14 +395,14 @@ final class Menus {
         sheet.item("link", "Copy link", () -> copy(link, "Link copied"))
             .item("search", "Find in post", reader.story::find)
             .item("list", "Contents", reader.story::contents);
-        if (app.shelf != null && app.shelf.has(link) && app.shelf.copies.has(link)) {
+        if (app.shelf != null && app.shelf.mine() && app.shelf.has(link) && app.shelf.copies.has(link)) {
             sheet.item("check", "Kept on this phone", "Tap to remove the offline copy", null, false, () -> {
-                if (app.shelf == null) return;
+                if (app.shelf == null || !app.shelf.mine()) return;
                 app.shelf.copies.remove(link, gone -> {
                     if (!app.isDestroyed()) reader.notice(gone ? "Offline copy removed" : "The offline copy couldn't be removed. Try again.");
                 });
             });
-        } else if (app.shelf != null && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
+        } else if (app.shelf != null && app.shelf.mine() && Copies.allowed(reader.page) && !app.shelf.copies.busy(link)) sheet.item("download", "Keep offline", reader::keepOffline);
         download(sheet, row);
         if (!reader.page.optString("offlineText").isBlank() && !reader.page.optBoolean("truncated"))
             sheet.item("download", "Save as a file", "A text file you choose where to put", null, false, this::offlineFile);

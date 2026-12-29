@@ -161,6 +161,8 @@ final class Shelf {
         pages.redraw();
     }
 
+    static final String UNCONFIRMED = "This works once Substack confirms your account.";
+
     static String link(JSONObject row) {
         String link = row.optString("target");
         return link.startsWith("/") ? "https://substack.com" + link : link;
@@ -168,7 +170,26 @@ final class Shelf {
 
     static Library.Item item(JSONObject row) {
         String text = row.optString("text");
-        return new Library.Item(link(row), row.optString("author"), text.substring(0, Math.min(4000, text.length())), System.currentTimeMillis());
+        Library.Item item = new Library.Item(link(row), row.optString("author"), text.substring(0, Math.min(4000, text.length())), System.currentTimeMillis());
+        if (row.optBoolean("openTitle")) name(item, row);
+        return item;
+    }
+
+    /** Keeps the title and publication of a post Substack itself calls open to everyone. */
+    static void name(Library.Item item, JSONObject post) {
+        String title = post.optString("headline").strip(), pub = post.optString("pub").strip();
+        item.title = title.substring(0, Math.min(500, title.length()));
+        item.pub = item.title.isEmpty() ? "" : pub.substring(0, Math.min(200, pub.length()));
+    }
+
+    /** Whether Substack just confirmed that this list belongs to the person holding the phone. */
+    boolean mine() { return owner.equals(app.owner()); }
+
+    /** The list can be changed. Without a confirmed account it only shows what is public. */
+    private boolean editable() {
+        if (!ready()) return false;
+        if (!mine()) reader.notice(UNCONFIRMED);
+        return mine();
     }
 
     boolean has(String link) { return book != null && book.items.containsKey(link); }
@@ -179,7 +200,7 @@ final class Shelf {
 
     /** Saves to the phone first. Choosing categories comes after, so closing that sheet loses nothing. */
     void save(Library.Item item, boolean choose) {
-        if (!ready()) return;
+        if (!editable()) return;
         if (has(item.link)) { pages.choose(Set.of(item.link), false); return; }
         if (!hold(item)) return;
         if (choose || asks()) pages.choose(Set.of(item.link), true);
@@ -189,6 +210,7 @@ final class Shelf {
 
     /** Adds a post to Saved without asking anything. */
     boolean hold(Library.Item item) {
+        if (!editable()) return false;
         if (!book.save(item, book.defaultTag)) {
             reader.notice(book.items.size() >= Library.LIMIT ? "Saved holds " + Library.LIMIT + " posts. Remove some first." : "This page can't be saved.");
             return false;
@@ -201,7 +223,7 @@ final class Shelf {
     void copy(String link) { if (ready() && has(link)) pages.copy(book.items.get(link), true); }
 
     void remove(Collection<String> links) {
-        if (!ready()) return;
+        if (!editable()) return;
         List<Library.Item> gone = new ArrayList<>();
         for (String link : links) {
             Library.Item item = book.items.remove(link);

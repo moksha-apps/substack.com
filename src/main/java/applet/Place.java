@@ -256,6 +256,7 @@ final class Place {
         put(row, "date", post.optString("post_date"));
         put(row, "when", when(day));
         if (!audience.isEmpty()) put(row, "paid", !audience.equals("everyone") && !audience.equals("only_free"));
+        if (audience.equals("everyone") && !text(post, "title").isEmpty()) put(row, "openTitle", true);
         if (!episode && post.optInt("wordcount") > 0) put(row, "minutes", Math.max(1, Math.round(post.optInt("wordcount") / 230f)));
         if (post.optDouble("podcast_duration", 0) > 0) put(row, "seconds", (int) post.optDouble("podcast_duration"));
         if (episode && audience.equals("everyone") && sound.matches("[0-9a-f-]{36}")) put(row, "sound", sound);

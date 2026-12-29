@@ -110,13 +110,15 @@ final class Saved {
     // Without a proven account
 
     /**
-     * Nobody proved whose list this is. Then it shows only what Substack shows everybody: links, writers, titles and
-     * the text of posts known to be open. Categories, notes, searches and everything that changes the list wait.
+     * Nobody proved whose list this is. Then a row shows only a title Substack itself gave as open to everyone, and
+     * every other row looks the same. Saved text, people, notes, categories and dates wait, and so does every change.
      */
-    private boolean unproven() { return !shelf.owner.equals(app.owner()); }
+    private boolean unproven() { return !shelf.mine(); }
 
-    /** Offline copies are only made of posts anybody can read. Notes are public on Substack. */
-    private boolean open(Library.Item item) { return note(item) || shelf.copies.has(item.link); }
+    /** The name a row may show now. */
+    private String label(Library.Item item) {
+        return !unproven() ? headline(item) : item.title.isEmpty() ? "Saved post" : item.title;
+    }
 
     // Home
 
@@ -196,13 +198,15 @@ final class Saved {
 
     private List<Library.Item> pick(Filter view) {
         List<Library.Item> found = new ArrayList<>();
+        boolean mine = !unproven();
         for (Library.Item item : book().items.values()) {
+            if (!mine) { found.add(item); continue; }
             if (view.tag != null && !(view.tag.isEmpty() ? item.tags.isEmpty() : item.tags.contains(view.tag))) continue;
-            if (!unproven() && view.notes && item.note.isEmpty() || view.type == 1 && note(item) || view.type == 2 && !note(item)) continue;
+            if (view.notes && item.note.isEmpty() || view.type == 1 && note(item) || view.type == 2 && !note(item)) continue;
             found.add(item);
         }
         Comparator<Library.Item> newest = Comparator.comparingLong((Library.Item item) -> item.saved).reversed();
-        found.sort(switch (view.order) {
+        found.sort(switch (mine ? view.order : 0) {
             case 1 -> newest.reversed();
             case 2 -> Comparator.comparingInt((Library.Item item) -> item.text.length()).reversed().thenComparing(newest);
             case 3 -> Comparator.comparing((Library.Item item) -> item.author.toLowerCase(Locale.ROOT)).thenComparing(newest);
@@ -211,8 +215,10 @@ final class Saved {
         return found;
     }
 
-    /** The words a search may match before the account is proved. A match on hidden text would tell what it says. */
-    private String shown(Library.Item item) { return item.author + "\n" + (open(item) ? item.text : headline(item)); }
+    /** Before the account is proved a search only finds public titles. A match on hidden words would tell what they say. */
+    private static boolean finds(Library.Item item, String words) {
+        return (item.title + "\n" + item.pub).toLowerCase(Locale.ROOT).contains(words.toLowerCase(Locale.ROOT));
+    }
 
     private static boolean note(Library.Item item) { return item.link.contains("/note/"); }
 
@@ -244,7 +250,7 @@ final class Saved {
             view.picked.retainAll(book().items.keySet());
             if (page.body.getChildCount() == 0) page.body.addView(box, -1, -1);
             rows.redraw = page.draw;
-            if (view.selecting) {
+            if (view.selecting && !unproven()) {
                 String count = view.picked.isEmpty() ? "Choose posts" : view.picked.size() + " selected";
                 View add = kit.icon("folder", "Add to a category", kit.p.ink, () -> { if (choose == null) choose(new LinkedHashSet<>(view.picked), false); });
                 View share = kit.icon("share", "Share the links", kit.p.ink, () -> share(view.picked));
@@ -301,7 +307,7 @@ final class Saved {
                 view.tag == null ? "Tap the bookmark on any post." : "Posts you save without a category wait here."));
             else if (found.isEmpty()) blank.addView(kit.empty(false, "Nothing matches", "Take a filter off to see more.",
                 kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = false; page.draw.run(); })));
-            else if (unproven()) blank.addView(kit.banner("info", "Your notes and categories show once Substack confirms your account.", null, null));
+            else if (unproven()) blank.addView(kit.banner("info", "Only titles that are open to everyone show here. The rest, with your notes and categories, shows once Substack confirms your account.", null, null));
             else if ("".equals(view.tag) && !view.selecting) blank.addView(kit.banner("folder", "Sort these when you have a minute.", "Select",
                 () -> { view.selecting = true; page.draw.run(); }));
             rows.notifyDataSetChanged();
@@ -340,10 +346,11 @@ final class Saved {
             Library.Item item = found.get(index);
             Kit kit = kit();
             LinearLayout line = kit.row();
-            boolean on = view.picked.contains(item.link);
+            boolean mine = !unproven(), note = mine && note(item), selecting = mine && view.selecting, on = selecting && view.picked.contains(item.link);
+            String from = mine ? item.author : item.pub;
             line.setBackground(kit.ruled(on ? kit.p.cream : 0));
-            line.setPadding(kit.dp(16), kit.dp(13), kit.dp(view.selecting ? 16 : 4), kit.dp(13));
-            if (view.selecting) {
+            line.setPadding(kit.dp(16), kit.dp(13), kit.dp(selecting ? 16 : 4), kit.dp(13));
+            if (selecting) {
                 View mark = kit.mark(on, true);
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(kit.dp(21), kit.dp(21));
                 at.setMarginEnd(kit.dp(14));
@@ -351,23 +358,24 @@ final class Saved {
                 line.addView(mark, at);
             }
             LinearLayout words = kit.column();
-            if (!item.author.isEmpty()) {
+            if (!from.isEmpty()) {
                 LinearLayout who = kit.row();
                 who.setGravity(Gravity.CENTER_VERTICAL);
                 who.setPadding(0, 0, 0, kit.dp(5));
-                who.addView(kit.avatar(item.author, 20, note(item)));
-                TextView name = Kit.clamp(kit.text(item.author, 13, 500, kit.p.soft), 1);
+                who.addView(kit.avatar(from, 20, note));
+                TextView name = Kit.clamp(kit.text(from, 13, 500, kit.p.soft), 1);
                 name.setPadding(kit.dp(8), 0, 0, 0);
                 who.addView(name);
                 words.addView(who);
             }
-            TextView title = Kit.clamp(kit.text(headline(item), note(item) ? 15 : 16, note(item) ? 400 : 700, kit.p.heading), 3);
+            TextView title = Kit.clamp(kit.text(label(item), note ? 15 : 16, note ? 400 : 700, kit.p.heading), 3);
             title.setLineSpacing(0, 1.15f);
             words.addView(title);
-            TextView when = kit.note(ago(item.saved) + (note(item) ? " · Note" : ""));
-            when.setPadding(0, kit.dp(5), 0, 0);
-            words.addView(when);
-            boolean mine = !unproven();
+            if (mine) {
+                TextView when = kit.note(ago(item.saved) + (note ? " · Note" : ""));
+                when.setPadding(0, kit.dp(5), 0, 0);
+                words.addView(when);
+            }
             if (mine && !item.tags.isEmpty()) {
                 TextView tags = Kit.clamp(kit.text(String.join(", ", item.tags), 13, 500, kit.p.accent), 1);
                 Glyph mark = new Glyph("folder", kit.p.accent, kit.dp(14));
@@ -378,18 +386,18 @@ final class Saved {
                 words.addView(tags);
             }
             if (mine && !item.note.isEmpty()) {
-                TextView note = Kit.clamp(kit.text(item.note, 14, 400, kit.p.ink), 3);
-                note.setBackground(kit.shape(on ? kit.p.paper : kit.p.cream, 3));
-                note.setPadding(kit.dp(10), kit.dp(8), kit.dp(10), kit.dp(8));
+                TextView remark = Kit.clamp(kit.text(item.note, 14, 400, kit.p.ink), 3);
+                remark.setBackground(kit.shape(on ? kit.p.paper : kit.p.cream, 3));
+                remark.setPadding(kit.dp(10), kit.dp(8), kit.dp(10), kit.dp(8));
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.topMargin = kit.dp(8);
-                words.addView(note, at);
+                words.addView(remark, at);
             }
             line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-            if (mine && !view.selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(48), kit.dp(48));
+            if (mine && !selecting) line.addView(kit.icon("dots", "Options for " + headline(item), kit.p.muted, () -> menu(item, view, redraw)), kit.dp(48), kit.dp(48));
             line.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             kit.tap(line, () -> {
-                if (!view.selecting) { visit(item, view.tag); return; }
+                if (!view.selecting || unproven()) { visit(item, view.tag); return; }
                 if (!view.picked.remove(item.link)) view.picked.add(item.link);
                 redraw.run();
             });
@@ -418,7 +426,7 @@ final class Saved {
 
     private void visit(Library.Item item, String from) {
         // Without an account Substack can't answer for this post, so what is on the phone opens instead.
-        if (app.owner() == null) {
+        if (unproven()) {
             if (shelf.copies.has(item.link)) {
                 Panel.closeAll();
                 app.readKept(android.net.Uri.parse(item.link).getPath());
@@ -468,16 +476,17 @@ final class Saved {
     void copy(Library.Item item, boolean gone) {
         open("Saved copy", page -> {
             Kit kit = kit();
-            boolean closed = unproven() && !open(item);
+            boolean closed = unproven();
+            String by = closed ? item.pub : item.author;
             fill(page.top, kit.header("Saved copy", () -> page.panel.cancel(),
-                gone || app.owner() == null ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
+                gone || closed ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
             LinearLayout box = kit.column();
-            box.addView(kit.banner("info", closed ? "This post may be for subscribers. Its saved text shows once Substack confirms your account." : gone ? "The original is gone from substack.com. This is the text you saved." : "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
-            TextView title = kit.text(headline(item), 24, 700, kit.p.heading);
+            box.addView(kit.banner("info", closed ? "Its saved text shows once Substack confirms your account." : gone ? "The original is gone from substack.com. This is the text you saved." : "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
+            TextView title = kit.text(label(item), 24, 700, kit.p.heading);
             title.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), kit.dp(6));
             box.addView(title);
-            if (!item.author.isEmpty()) {
-                TextView who = kit.note(item.author);
+            if (!by.isEmpty()) {
+                TextView who = kit.note(by);
                 who.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(10));
                 box.addView(who);
             }
@@ -487,7 +496,7 @@ final class Saved {
             text.setTextIsSelectable(true);
             text.setPadding(kit.dp(16), kit.dp(6), kit.dp(16), kit.dp(gone ? 20 : 40));
             box.addView(text);
-            if (gone && !unproven()) for (View choice : new View[]{kit.button("Keep the copy", Kit.Look.OUTLINED, page.panel::cancel),
+            if (gone && !closed) for (View choice : new View[]{kit.button("Keep the copy", Kit.Look.OUTLINED, page.panel::cancel),
                     kit.button("Remove", Kit.Look.DANGER, () -> { page.panel.cancel(); shelf.remove(Set.of(item.link)); })}) {
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(10));
@@ -798,7 +807,7 @@ final class Saved {
     void find(String where, String start) {
         Kit kit = kit();
         String[] in = {where};
-        EditText field = reader.field(unproven() ? "Search titles and people" : "Search text, people and notes", 160);
+        EditText field = reader.field(unproven() ? "Search public titles" : "Search text, people and notes", 160);
         field.setSingleLine();
         field.setText(start);
         field.setSelection(field.length());
@@ -846,7 +855,7 @@ final class Saved {
             }
             if (mine) box.addView(kit.chips(chips.toArray(new View[0])));
             found.clear();
-            for (Library.Item item : book().items.values()) if ((in[0] == null || item.tags.contains(in[0])) && (mine ? item.matches(words) : shown(item).toLowerCase(Locale.ROOT).contains(words.toLowerCase(Locale.ROOT)))) found.add(item);
+            for (Library.Item item : book().items.values()) if ((in[0] == null || item.tags.contains(in[0])) && (mine ? item.matches(words) : finds(item, words))) found.add(item);
             found.sort(Comparator.comparingLong((Library.Item item) -> item.saved).reversed());
             rows.redraw = page.draw;
             if (found.isEmpty()) {
