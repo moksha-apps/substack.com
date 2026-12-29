@@ -695,17 +695,24 @@ function enrich(row: Json) {
 const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
 const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
 const suggestionsPath = '/home/suggestions';
-// Lists that only arrive as replies, kept for the page that asked for them. Each address answers for its own part.
-type Part = {first: string; next: string; empty?: boolean; sent: number; ranked: Json[]; people: Map<string, string>; feed?: {read: boolean; end: boolean}};
-let listing: {path: string; parts: Map<string, Part>} | undefined;
+/**
+ * Lists that only arrive as replies, kept for one visit to the page that asked for them. Each address answers for its
+ * own part. `more` is what the last answer said about a next page, and undefined where it said nothing.
+ */
+type Part = {first: string; next: string; page: number; more?: boolean; sent: number; empty?: boolean; ranked: Json[];
+  people: Map<string, string>; feed?: {read: boolean; end: boolean}};
+let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined;
 
 /** The page this document shows and since when, where the browser tells of a change without a new document. */
-let route = {path: '', since: 0, told: false};
+let route = {key: '', since: 0, told: false};
+/** A chart's query chooses what is ranked, so another query is another page. */
+const routeKey = ({pathname, search}: Location) => boardPath.test(pathname) ? pathname + search : pathname;
 function followRoute(doc: Document) {
   const history = (doc.defaultView as unknown as {navigation?: EventTarget} | null)?.navigation;
-  route = {path: doc.location.pathname, since: 0, told: !!history?.addEventListener};
+  route = {key: routeKey(doc.location), since: 0, told: !!history?.addEventListener};
   history?.addEventListener('currententrychange', () => {
-    if (doc.location.pathname !== route.path) route = {path: doc.location.pathname, since: Date.now(), told: true};
+    const key = routeKey(doc.location);
+    if (key !== route.key) route = {key, since: Date.now(), told: true};
   });
 }
 
@@ -713,67 +720,93 @@ function followRoute(doc: Document) {
  * Whether a reply asked for at this time belongs to the page that shows now. Without word of changes a new page counts
  * from when it was first seen, so an earlier reply is left out rather than given to the wrong page.
  */
-function onRoute(path: string, sent: number) {
-  if (!route.told && route.path !== path) route = {path, since: Date.now(), told: false};
-  return route.path === path && sent >= route.since;
+function onRoute(key: string, sent: number) {
+  if (!route.told && route.key !== key) route = {key, since: Date.now(), told: false};
+  return route.key === key && sent >= route.since;
 }
 
-// Substack's own code goes on in these by the query name cursor, with the nextCursor of the answer before.
-const cursorLists = /^\/api\/v1\/reader\/feed(?:\/user-suggestions|\/profile\/\d+)?$/;
-const placeName = /cursor|offset|after|before|page|start|skip|token/i;
+// Substack's own code goes on in these by the query name cursor, with the cursor the answer before gave.
+const cursorLists = /^\/api\/v1\/(?:reader\/feed(?:\/user-suggestions|\/profile\/\d+)?|users\/\d+\/reads)$/;
+// These count their pages from 0, and each answer says whether there is another.
+const pageLists = /^\/api\/v1\/category\/leaderboard\/\d+\/[a-z-]+$/;
+// This one answers with everything it has.
+const wholeLists = /^\/api\/v1\/reader\/publications\/recommended$/;
+const placeName = /cursor|offset|after|before|page|start|skip|token/i, sizeName = /^(?:page_?size|per_?page)$/i;
 
 /** What a request asks for besides the place in the list. The order says nothing. */
-function filters(search: string) {
+function filters(search: string, place: string) {
   const query = new URLSearchParams(search);
-  query.delete('cursor');
+  query.delete(place);
   query.sort();
   return query.toString();
 }
 
-function learnList(path: string, url: URL, reply: Json, sent: number) {
+const namesIn = (search: string) => [...new Set(new URLSearchParams(search).keys())].sort().join();
+
+function learnList(doc: Document, url: URL, reply: Json, sent: number) {
+  const path = doc.location.pathname;
   // The page before this one asked for it, so it says nothing about this one.
-  if (!onRoute(path, sent)) return;
+  if (!onRoute(routeKey(doc.location), sent)) return;
   const items: Json[] | undefined = Array.isArray(reply.items) ? reply.items : undefined;
   const board = boardPath.test(path) && !!items && !!(items[0]?.publication || !items.length);
   const feed = /^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && !!items;
+  const reads = /^\/@[\w.-]+\/reads$/.test(path) && /^\/api\/v1\/users\/\d+\/reads$/.test(url.pathname);
   const offered = [reply.suggestions, ...(items ?? []).map(item => item?.userSuggestions)].filter(group => Array.isArray(group));
-  if (!board && !feed && !offered.length) return;
-  if (listing?.path !== path) listing = {path, parts: new Map()};
-  const known = listing.parts.get(url.pathname), last = known && known.sent >= route.since ? known : undefined;
+  if (!board && !feed && !reads && !offered.length) return;
+  if (listing?.visit !== route) listing = {visit: route, path, parts: new Map()};
+  const last = listing.parts.get(url.pathname);
   if (last && sent < last.sent) return;
-  const paged = cursorLists.test(url.pathname), from = paged ? url.searchParams.get('cursor') ?? '' : '';
-  // Only the place where the last answer stopped goes on, with the same filters. A request without a place begins the list again.
-  if (last && from && (from !== last.next || filters(url.search) !== filters(last.first))) return;
-  // Nobody has seen how any other list goes on, so only its first page counts. Substack has the rest.
-  if (!paged && (last ? url.search !== last.first :
-    [...url.searchParams].some(([name, value]) => placeName.test(name) && !['', '0', '1'].includes(value)))) return;
-  const part: Part = last && from ? last : {first: url.search, next: '', sent, ranked: [], people: new Map()};
+  const cursors = cursorLists.test(url.pathname), pages = pageLists.test(url.pathname), place = cursors ? 'cursor' : pages ? 'page' : '';
+  const at = place && url.searchParams.get(place) || '';
+  const further = pages ? !/^0?$/.test(at) : !!at;
+  // Any other name that points into a list means this isn't its beginning, and nothing says what came before.
+  if ([...url.searchParams].some(([name, value]) => name !== place && placeName.test(name) && !sizeName.test(name) && !['', '0'].includes(value))) {
+    if (last) last.more = true;
+    return;
+  }
+  if (further) {
+    // Only the place where the last answer stopped goes on, with the same filters.
+    if (!last || filters(url.search, place) !== filters(last.first, place)) return;
+    if (pages ? last.more !== true || at !== String(last.page + 1) : at !== last.next) return;
+  } else if (last && !place && namesIn(url.search) !== namesIn(last.first)) {
+    // Neither clearly the same list with another filter nor clearly its next page.
+    last.more = true;
+    return;
+  }
+  const part: Part = further ? last! : {first: url.search, next: '', page: 0, sent, ranked: [], people: new Map()};
+  const next = cursors ? reply.nextCursor ?? reply.next_cursor : undefined;
   part.sent = sent;
-  part.next = paged && reply.nextCursor ? String(reply.nextCursor) : '';
+  part.page = further && pages ? last!.page + 1 : 0;
+  // A place that leads back to itself goes nowhere.
+  part.next = next && String(next) !== at ? String(next) : '';
+  part.more = cursors ? !!part.next : wholeLists.test(url.pathname) ? false : typeof reply.more === 'boolean' ? reply.more : undefined;
   if (board) for (const item of items!) {
-    const place = publicationFact(item.publication);
-    if (place.home && part.ranked.length < 120 && !part.ranked.some(row => row.target === place.home))
-      part.ranked.push({kind: 'directory', category: 'publication', rank: part.ranked.length + 1, title: place.pub, avatar: place.logo,
-        text: words(item.publication.hero_text, 200), author: words(item.user?.name ?? item.publication.author_name, 120), target: place.home});
+    const home = publicationFact(item.publication);
+    if (home.home && part.ranked.length < 120 && !part.ranked.some(row => row.target === home.home))
+      part.ranked.push({kind: 'directory', category: 'publication', rank: part.ranked.length + 1, title: home.pub, avatar: home.logo,
+        text: words(item.publication.hero_text, 200), author: words(item.user?.name ?? item.publication.author_name, 120), target: home.home});
   }
   for (const group of offered) for (const {user} of group.filter((item: Json) => item?.user))
     if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && Number.isInteger(user.id) && part.people.size < 120)
       part.people.set(String(user.id), user.handle);
   // The first answer can say that there is nothing. One that holds something this can't read doesn't say so.
   // Suggestions come wrapped, so the people inside count and not the wrappers.
-  part.empty = !from && !reply.nextCursor && !part.people.size && !part.ranked.length &&
-    (board ? !items!.length && /leaderboard|categor|rank/i.test(url.pathname) :
+  part.empty = !further && !next && part.more !== true && !part.people.size && !part.ranked.length &&
+    (board ? !items!.length && /leaderboard|categor|rank|recommended/i.test(url.pathname) :
       offered.length > 0 && (items ?? []).every(item => Array.isArray(item?.userSuggestions)) && offered.every(group => !group.length));
-  // Only the site's own last page proves that a feed is empty or has ended. A place means that something came before it.
-  if (feed) part.feed = {read: !!from || !!part.feed?.read || items!.length > 0, end: !reply.nextCursor};
+  // Only the site's own last page proves that a feed is empty or has ended.
+  if (feed) part.feed = {read: further || items!.length > 0, end: !next};
   listing.parts.set(url.pathname, part);
 }
 
-const partsOf = (path: string) => listing?.path === path ? [...listing.parts.values()] : [];
+/** What the lists of this visit hold. Nothing from an earlier visit to the same page comes back. */
+const partsOf = (path: string) => listing?.visit === route && listing.path === path ? [...listing.parts.values()] : [];
+/** Whether Substack said that one of this page's lists goes on. */
+const goesOn = (path: string) => partsOf(path).some(part => part.more === true);
 const ranked = (path: string) => partsOf(path).flatMap(part => part.ranked);
 
-function suggested() {
-  return [...new Map([...listing?.parts.values() ?? []].flatMap(part => [...part.people]))].slice(0, 120).map(([id, handle]): Json => {
+function suggested(path: string) {
+  return [...new Map(partsOf(path).flatMap(part => [...part.people]))].slice(0, 120).map(([id, handle]): Json => {
     const person = people.get(id) ?? {};
     return {kind: 'directory', category: 'profile', title: person.name || '@' + handle, text: person.bio ?? '',
       avatar: person.face ?? '', target: '/@' + handle, person: id, follows: person.follows};
@@ -819,7 +852,7 @@ function extract(doc: Document, profile: string, visible: number) {
   bindReader(profile);
   const limit = visible + 1;
   const pathname = doc.location.pathname;
-  onRoute(pathname, 0); // Notes the change of page as early as anything here looks.
+  onRoute(routeKey(doc.location), 0); // Notes the change of page as early as anything here looks.
   const filter = new URLSearchParams(doc.location.search).get('searching');
   const directory = pathname.startsWith('/search/') && filter && ['profile','publication','podcast'].includes(filter);
   if (pathname.startsWith('/search/') && filter && !directory && filter !== 'all_posts')
@@ -926,7 +959,9 @@ function extract(doc: Document, profile: string, visible: number) {
     data.media = media[0].tagName === 'VIDEO' ? 'Video' : 'Audio';
     data.rows.push({kind: 'player', text: data.media});
   }
-  if (person?.[1] === 'posts' || person?.[1] === 'reads') {
+  if (person?.[1] === 'reads') {
+    data.overflow = goesOn(path);
+  } else if (person?.[1] === 'posts') {
     data.overflow = true;
   } else if (notePath.test(path)) {
     data.closed = discussion(doc, path, data.rows) ?? true;
@@ -1006,9 +1041,8 @@ function extract(doc: Document, profile: string, visible: number) {
       if (empty && doc.querySelector<HTMLElement>('main,[role="main"]')?.innerText?.includes(empty)) data.empty = empty;
     }
   } else if (boardPath.test(path) || path === suggestionsPath) {
-    if (listing?.path === path) data.rows = (path === suggestionsPath ? suggested() : ranked(path)).slice(0, limit);
-    // What was read may be the first page alone, and Substack has the whole list.
-    data.overflow = data.rows.length > 0;
+    data.rows = (path === suggestionsPath ? suggested(path) : ranked(path)).slice(0, limit);
+    data.overflow = data.rows.length > 0 && goesOn(path);
     // Said outright, so the last copy of a list that has since emptied isn't shown again.
     if (!data.rows.length && partsOf(path).some(part => part.empty))
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
@@ -1053,8 +1087,8 @@ function extract(doc: Document, profile: string, visible: number) {
   for (const row of data.rows) enrich(row);
   const feeds = partsOf(path).flatMap(part => part.feed ?? []);
   const ended = feeds.length > 0 && feeds.every(feed => feed.end), read = feeds.some(feed => feed.read);
-  if (feedPath.test(path) && listing?.path === path) {
-    const near = suggested().filter(person => !person.follows).slice(0, 12);
+  if (feedPath.test(path) && partsOf(path).length) {
+    const near = suggested(path).filter(person => !person.follows).slice(0, 12);
     if (near.length) Object.assign(data, {people: near});
     if (ended && read) Object.assign(data, {end: true});
     if (ended && !read && !data.rows.length) data.empty = 'You have nothing here yet';
@@ -1223,7 +1257,7 @@ startAgent(definePageModule({
           const reply = JSON.parse(response.body);
           learn(reply, Number(response.sentAt));
           if (Number(response.sentAt) < readerSince) return;
-          learnList(doc.location.pathname, url, reply, Number(response.sentAt));
+          learnList(doc, url, reply, Number(response.sentAt));
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
           if (!accept(response.url, response.method, Number(response.sentAt), response.requestBody)) return;
