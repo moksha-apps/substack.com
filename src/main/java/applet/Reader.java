@@ -427,7 +427,7 @@ final class Reader {
         }
         boolean inInbox = inbox(), home = Topics.feed(destination);
         String query = localQuery.toLowerCase(Locale.ROOT);
-        if (source != null && subscriptions()) { visibleRows = subscribed(source, query); return; }
+        if (source != null && subscriptions()) { if (proven()) places.subscribed(source); visibleRows = subscribed(source, query); return; }
         if (source == null || article || !inInbox && !home && query.isEmpty() && "All".equals(category) && !newest && !destination.startsWith("/inbox/podcasts")) {
             visibleRows = source;
             return;

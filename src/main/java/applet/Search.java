@@ -114,6 +114,14 @@ final class Search {
             () -> { if (reader.app.shelf != null) reader.app.shelf.search(words); }));
         if (reader.page == null) return;
         boolean first = true;
+        if (reader.proven()) for (JSONObject row : reader.places.matching(words)) {
+            if (first) matches.addView(heading("Your subscriptions"));
+            first = false;
+            String title = row.optString("title");
+            matches.addView(kit.line(reader.cards.face(row.optString("logo", row.optString("src")), title, 40, false), title, Reader.plan(row),
+                kit.chevron(), kit.p.ink, () -> { panel.dismiss(); reader.cards.openPlace(row); }));
+        }
+        first = true;
         for (String match : reader.recent.suggestions(query.getText().toString(), labels())) {
             if (first) matches.addView(heading("On this page"));
             first = false;

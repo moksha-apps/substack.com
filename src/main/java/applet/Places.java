@@ -42,5 +42,24 @@ final class Places {
         for (Place place : open) if (place.leftFor(path)) place.comeBack();
     }
 
-    void clear() { open.clear(); }
+    /** The reader's own subscriptions, as their list last showed them while the account was proved. */
+    private org.json.JSONArray subscriptions = new org.json.JSONArray();
+
+    void subscribed(org.json.JSONArray rows) { subscriptions = rows; }
+
+    /** Up to three of them whose name holds these words. */
+    java.util.List<JSONObject> matching(String words) {
+        java.util.List<JSONObject> found = new java.util.ArrayList<>();
+        String looked = words.toLowerCase(java.util.Locale.ROOT);
+        for (int i = 0; i < subscriptions.length() && found.size() < 3; i++) {
+            JSONObject row = subscriptions.optJSONObject(i);
+            if (row != null && row.optString("title").toLowerCase(java.util.Locale.ROOT).contains(looked)) found.add(row);
+        }
+        return found;
+    }
+
+    void clear() {
+        open.clear();
+        subscriptions = new org.json.JSONArray();
+    }
 }
