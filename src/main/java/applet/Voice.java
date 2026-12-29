@@ -4,10 +4,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
-import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +24,9 @@ final class Voice implements Sound.Holder, Sound.Output {
     private final List<String> parts = new ArrayList<>();
     final LinearLayout bar;
     private final TextView detail;
+    private final ProgressBar line;
+    /** How many words come before each part, and all of them at the end. The line and the time left follow from it. */
+    private final int[] before;
     private final ImageButton toggle;
     private final View back;
     private TextToSpeech speech;
@@ -59,24 +62,35 @@ final class Voice implements Sound.Holder, Sound.Output {
             String text = row.optString("text");
             for (int from = 0; from < text.length(); from += 3000) parts.add(text.substring(from, Math.min(text.length(), from + 3000)));
         }
-        bar = kit.row();
-        bar.setGravity(Gravity.CENTER_VERTICAL);
+        before = new int[parts.size() + 1];
+        for (int i = 0; i < parts.size(); i++) before[i + 1] = before[i] + parts.get(i).trim().split("\\s+").length;
+        bar = kit.column();
         bar.setBackgroundColor(kit.p.night);
-        bar.setPadding(kit.dp(16), kit.dp(7), kit.dp(4), kit.dp(7));
+        LinearLayout top = kit.row();
+        top.setPadding(kit.dp(16), kit.dp(7), kit.dp(4), kit.dp(4));
+        bar.addView(top);
         LinearLayout words = kit.column();
         words.addView(Kit.clamp(kit.text(reader.headline(), 14, 700, kit.p.onNight), 1));
         detail = kit.text("Starting the phone's voice…", 12.5f, 400, kit.p.nightMuted);
         words.addView(detail);
-        bar.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        top.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         back = kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); if (speaking) speak(); else face(); });
         back.setVisibility(View.INVISIBLE);
-        bar.addView(back);
+        top.addView(back);
         toggle = Press.on(kit.icon("pause", "Pause", kit.p.onNight, () -> { }), () -> speaking, () -> String.valueOf(presses), pause -> {
             if (pause) { sound.calm(); halt(); } else if (press()) speak();
         });
         toggle.setVisibility(View.INVISIBLE);
-        bar.addView(toggle);
-        bar.addView(Grasp.silences(kit.icon("x", "Stop reading", kit.p.nightMuted, () -> { sound.calm(); reader.stopVoice(); })));
+        top.addView(toggle);
+        top.addView(Grasp.silences(kit.icon("x", "Stop reading", kit.p.nightMuted, () -> { sound.calm(); reader.stopVoice(); })));
+        line = new ProgressBar(reader.app, null, android.R.attr.progressBarStyleHorizontal);
+        line.setMax(before[parts.size()]);
+        line.setProgressTintList(android.content.res.ColorStateList.valueOf(kit.p.peach));
+        line.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Palette.fade(kit.p.onNight, .18f)));
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO); // The time left above says the same in words.
+        LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, kit.dp(3));
+        under.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(10));
+        bar.addView(line, under);
         reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new LinearLayout.LayoutParams(-1, -2));
         Motion.fadeIn(bar);
     }
@@ -250,9 +264,9 @@ final class Voice implements Sound.Holder, Sound.Output {
         Kit kit = reader.kit;
         toggle.setImageDrawable(new Glyph(speaking ? "pause" : "play", kit.p.onNight, kit.dp(21)));
         toggle.setContentDescription(speaking ? "Pause" : "Play");
-        int words = 0;
-        for (int i = at; i < parts.size(); i++) words += parts.get(i).split("\\s+").length;
-        String left = Cards.minutes(Math.max(1, words / 160)) + " left";
+        // It moves on with each paragraph, because the voice doesn't say where in one it is.
+        line.setProgress(before[at], Motion.on(reader.app));
+        String left = Cards.minutes(Math.max(1, (before[parts.size()] - before[at]) / 160)) + " left";
         detail.setText(speaking ? "Phone voice · " + left : "Paused · " + left);
         reader.app.playback.tell();
     }
