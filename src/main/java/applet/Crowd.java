@@ -15,7 +15,7 @@ import org.json.JSONObject;
 
 /** The people who liked or restacked a post or note. Substack shows these lists to everyone. */
 final class Crowd {
-    private static final int LIKES = 0, RESTACKS = 1;
+    private static final int RESTACKS = 0, LIKES = 1;
 
     private static final class Part {
         final List<JSONObject> rows = new ArrayList<>();
@@ -43,8 +43,11 @@ final class Crowd {
         if (key == null) { app.verifiedVisit(null, "Choose the like or restack count to see who"); return; }
         Kit kit = reader.kit;
         tab = restacks ? RESTACKS : LIKES;
+        // A note has both lists on one page. A post has a page for each, named after its count.
+        boolean both = key.startsWith("c-");
         LinearLayout whole = kit.column();
-        whole.addView(kit.tabs(true, tab, at -> { tab = at; show(true); }, name(row, "likes", "Likes"), name(row, "restacks", "Restacks")), -1, -2);
+        String[] names = {name(row, "restacks", "restack"), name(row, "likes", "like")};
+        if (both) whole.addView(kit.tabs(true, tab, at -> { tab = at; show(true); }, names), -1, -2);
         body = new FrameLayout(app);
         whole.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         adapter = new BaseAdapter() {
@@ -53,14 +56,14 @@ final class Crowd {
             public long getItemId(int i) { return i; }
             public View getView(int i, View old, ViewGroup parent) { return line(getItem(i)); }
         };
-        panel = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header("Reactions", () -> panel.dismiss())).setView(whole).create();
+        panel = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header(both ? "Reactions" : names[tab], () -> panel.dismiss())).setView(whole).create();
         panel.show();
         show(false);
     }
 
     private String name(JSONObject row, String count, String name) {
         String total = reader.hideCounts() ? "" : Cards.amount(row.optInt(count));
-        return total.isEmpty() ? name : name + " " + total;
+        return total.isEmpty() ? name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + name.substring(1) + "s" : total + " " + name + (total.equals("1") ? "" : "s");
     }
 
     private void show(boolean moving) {
