@@ -96,8 +96,11 @@ final class Tape {
     private boolean proven;
     /** This episode began while the owner was not proved, so it still has to leave Up next. */
     private boolean owed;
-    /** This episode ended while the owner was not proved, and what follows it waits. */
+    /** This episode ended while the owner was not proved, and what follows it waits until this moment, or for Play. */
     private boolean over;
+    private long overUntil;
+    /** The last place of this stay in the player. */
+    private int heard;
     private LocalAudio audio;
     /** The episode in the player, also while it loads or after it failed. */
     private JSONObject row;
@@ -146,7 +149,7 @@ final class Tape {
         if (!proven) return;
         proven = false;
         if (places != null) places.save();
-        if (watch != null) watch.run(); // Next goes from the controls outside too.
+        report(); // Next, seeking and the place in the episode go from every control.
     }
 
     /** The same owner is proved again, so what waited for that goes on. */
@@ -154,8 +157,9 @@ final class Tape {
         if (!on() || !personal()) return;
         if (owed) leaveQueue(Downloads.id(row));
         owed = false;
-        if (over && wants(plays)) next(false);
-        else if (watch != null) watch.run();
+        // The timer can come late on a phone that slept, so the clock decides.
+        if (over && SystemClock.elapsedRealtime() >= overUntil) settle();
+        if (over && wants(plays)) next(asked); else report();
     }
 
     private boolean personal() { return proven && !apart; }
@@ -189,6 +193,11 @@ final class Tape {
     boolean hasNext() { return !locked() && (!ahead.isEmpty() || following() != null); }
 
     private String following() {
+        return personal() ? upcoming() : null;
+    }
+
+    /** What the owner has waiting, to know if there is anything to wait for. It is neither named nor played from here. */
+    private String upcoming() {
         if (apart) return null;
         for (String link : queue.keySet()) {
             String id = Downloads.id(link);
@@ -202,6 +211,8 @@ final class Tape {
     /** Starts one episode. A negative time carries on from where it stopped before. */
     void play(JSONObject episode, int at, boolean proven) {
         ask();
+        // A list goes on only under the proof it was started with.
+        if (!proven || apart) ahead.clear();
         apart = !proven;
         skipped.remove(Downloads.id(episode));
         turn(episode, at, true);
@@ -228,7 +239,7 @@ final class Tape {
         ask();
         wanted = true;
         held = false;
-        if (!begun) for (String link : queue.keySet()) if (playing(Downloads.id(link))) skipped.add(Downloads.id(link));
+        if (!begun && personal()) for (String link : queue.keySet()) if (playing(Downloads.id(link))) skipped.add(Downloads.id(link));
         next(false);
     }
 
@@ -236,7 +247,7 @@ final class Tape {
     void next(boolean asked) {
         String link = ahead.isEmpty() ? following() : ahead.pollFirst();
         if (link == null) { end(); return; }
-        JSONObject known = queue.get(link);
+        JSONObject known = personal() ? queue.get(link) : null;
         turn(known == null ? named(link) : known, -1, asked);
     }
 
@@ -337,7 +348,7 @@ final class Tape {
         hush();
         String id = Downloads.id(links.get(0));
         if (about == null && parted != null && id.equals(Downloads.id(parted))) about = parted;
-        for (JSONObject one : queue.values()) if (about == null && id.equals(Downloads.id(one))) about = one;
+        if (personal()) for (JSONObject one : queue.values()) if (about == null && id.equals(Downloads.id(one))) about = one;
         row = about == null ? named(links.get(0)) : about;
         ahead.clear();
         ahead.addAll(links.subList(1, links.size()));
@@ -433,12 +444,19 @@ final class Tape {
 
     /** The episode is over while nobody is proved. What follows waits a moment for its owner, then for the person. */
     private void await() {
-        if (ahead.isEmpty() && following() == null) { end(); return; }
+        if (ahead.isEmpty() && upcoming() == null) { end(); return; }
         hush();
         from = 0;
+        asked = false;
         over = true;
-        handler.postDelayed(patience, PATIENCE);
+        patient();
         report();
+    }
+
+    private void patient() {
+        handler.removeCallbacks(patience);
+        overUntil = SystemClock.elapsedRealtime() + PATIENCE;
+        handler.postDelayed(patience, PATIENCE);
     }
 
     private void settle() {
@@ -478,11 +496,17 @@ final class Tape {
             case "resume" -> {
                 ask();
                 asked = true;
-                if (broken || over) { turn(row, from, true); return; }
+                // This one was heard to its end, so Play is for the one after it.
+                if (over && personal()) { next(true); return; }
+                if (broken) { turn(row, from, true); return; }
                 if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) awake();
                 wanted = true;
                 held = false;
                 back();
+                if (over) {
+                    patient();
+                    if (screen != null) screen.say("The next episode waits until Substack confirms your account");
+                }
             }
             case "pause" -> {
                 callOff();
@@ -497,16 +521,16 @@ final class Tape {
         beat();
     }
 
-    private void skip(int seconds) { if (audio != null && audio.ready()) audio.seek(audio.elapsed() + seconds); }
+    private void skip(int seconds) { if (audio != null && audio.ready() && !locked()) audio.seek(audio.elapsed() + seconds); }
 
     void seek(String key, int seconds) {
-        if (!on() || !key.equals(key())) return;
+        if (!on() || locked() || !key.equals(key())) return;
         if (audio == null) from = seconds; else audio.seek(seconds);
         beat();
     }
 
     private void broke() {
-        if (begun) from = personal() ? -1 : state.optInt("elapsed"); // The last place that was written down.
+        if (begun) from = personal() ? -1 : heard; // The last place that was written down.
         hush();
         broken = true;
         wanted = false;
@@ -581,12 +605,14 @@ final class Tape {
     void report() {
         if (!on()) return;
         boolean ready = audio != null && audio.ready(), ended = audio != null && audio.ended();
+        heard = audio == null ? Math.max(0, from) : audio.elapsed();
         JSONObject state = new JSONObject();
         try {
             state.put("key", ended ? "" : key()).put("endedKey", ended ? key() : "").put("rate", Math.round(rate() * 100) / 100d)
                 .put("failed", broken).put("loading", !broken && wanted && (!ready || audio.waiting()))
-                .put("paused", ready ? !audio.running() : !wanted).put("seekable", ready)
-                .put("elapsed", audio == null ? Math.max(0, from) : audio.elapsed())
+                .put("paused", ready ? !audio.running() : !wanted).put("seekable", ready && !locked())
+                // It may go on from where the owner stopped before, so the place shows only to the owner.
+                .put("veiled", locked()).put("elapsed", locked() ? 0 : heard)
                 .put("duration", ready ? audio.duration() : row.optInt("seconds"));
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
         if (begun && ready && personal()) places.observe(row.optString("target"), key(), state);

@@ -635,11 +635,17 @@ final class Playback implements Tape.Screen {
             return;
         }
         if (asked) playPages(links, at);
-        else reader.notice("The next episode plays on its own page", "Open", () -> {
-            if (tape.on()) stop();
-            tape.ask();
-            playPages(links, at);
-        });
+        else {
+            // The list belongs to this owner and to the Play it came from. A later one has nothing to do with it.
+            String owner = app.owner();
+            int wish = tape.wish();
+            reader.notice("The next episode plays on its own page", "Open", () -> {
+                if (owner == null || !owner.equals(app.owner()) || tape.wish() != wish) return;
+                if (tape.on()) stop();
+                tape.ask();
+                playPages(links, at);
+            });
+        }
     }
 
     @Override public void broke(boolean kept) {

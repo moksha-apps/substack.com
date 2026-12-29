@@ -221,8 +221,9 @@ final class Player extends LinearLayout {
         if (transcript != null) transcript.update(next);
         if (toggle == null) return;
         int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
-        line.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
-        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("loading") ? "Loading…" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+        boolean veiled = next.optBoolean("veiled");
+        line.setProgress(!veiled && length > 0 ? (int) (1000L * elapsed / length) : 0);
+        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("loading") ? "Loading…" : veiled ? paused ? "Paused" : "Playing" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
             : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
         if (!at.contentEquals(detail.getText())) detail.setText(at);
         face(toggle, paused, p.onNight, 21);
@@ -389,7 +390,8 @@ final class Player extends LinearLayout {
             boolean allowed = bound && length > 0 && next.optBoolean("seekable");
             seek.setVisibility(allowed ? VISIBLE : GONE);
             if (dragging != null && !dragging.equals(key)) dragging = "";
-            if (dragging == null || !allowed) clock(next.optInt("elapsed"), length);
+            if (next.optBoolean("veiled")) { from.setText(""); to.setText(""); to.setContentDescription(""); }
+            else if (dragging == null || !allowed) clock(next.optInt("elapsed"), length);
             if (!allowed && dragging != null) dragging = "";
             if (allowed && dragging == null) {
                 seek.setMax(length);
@@ -412,7 +414,7 @@ final class Player extends LinearLayout {
 
         public void onStartTrackingTouch(SeekBar bar) { if (dragging == null) dragging = key; }
         public void onProgressChanged(SeekBar bar, int seconds, boolean user) {
-            if (user) clock(seconds, seek.getMax());
+            if (user && bar.getVisibility() == VISIBLE) clock(seconds, seek.getMax());
             if (user && dragging == null) app.playback.seekMedia(key, seconds);
         }
         public void onStopTrackingTouch(SeekBar bar) {

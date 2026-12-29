@@ -137,10 +137,11 @@ public final class PlaybackService extends Service {
         JSONObject state = state();
         int at = state.optInt("elapsed");
         double rate = state.optDouble("rate", 1);
-        boolean moves = playing() && !state.optBoolean("loading");
+        // While no account is proved, the place in the episode stays inside.
+        boolean veiled = state.optBoolean("veiled"), moves = playing() && !state.optBoolean("loading") && !veiled;
         long now = SystemClock.elapsedRealtime();
         String next = tape.key() + tape.turn() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
-            + state.optBoolean("seekable") + state.optInt("duration") + rate + tape.hasNext();
+            + state.optBoolean("seekable") + veiled + state.optInt("duration") + rate + tape.hasNext();
         boolean changed = !next.equals(drawn);
         double expected = shownAt + (moves ? (now - shownTime) / 1000d * rate : 0);
         if (!changed && Math.abs(at - expected) < 2) return;
@@ -151,7 +152,7 @@ public final class PlaybackService extends Service {
         if (!changed) return;
         MediaMetadata.Builder about = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, tape.title())
             .putString(MediaMetadata.METADATA_KEY_ARTIST, tape.show());
-        if (state.optInt("duration") > 0) about.putLong(MediaMetadata.METADATA_KEY_DURATION, state.optInt("duration") * 1000L);
+        if (!veiled && state.optInt("duration") > 0) about.putLong(MediaMetadata.METADATA_KEY_DURATION, state.optInt("duration") * 1000L);
         session.setMetadata(about.build());
         refresh();
     }
@@ -168,7 +169,7 @@ public final class PlaybackService extends Service {
         if (tape.hasNext()) can |= PlaybackState.ACTION_SKIP_TO_NEXT;
         PlaybackState.Builder now = new PlaybackState.Builder().setActions(can)
             .setState(loading ? PlaybackState.STATE_BUFFERING : playing() ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED,
-                at * 1000L, playing() && !loading ? (float) rate : 0);
+                state.optBoolean("veiled") ? PlaybackState.PLAYBACK_POSITION_UNKNOWN : at * 1000L, playing() && !loading ? (float) rate : 0);
         // From Android 13 on, the buttons come from here and not from the notification.
         if (Build.VERSION.SDK_INT >= 33 && seekable) now.addCustomAction("rewind", "Back 15 seconds", R.drawable.play_back)
             .addCustomAction("forward", "Forward 15 seconds", R.drawable.play_forward);
@@ -190,12 +191,12 @@ public final class PlaybackService extends Service {
         Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
         if (Build.VERSION.SDK_INT >= 31) made.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
         if (tape.on()) {
-            boolean playing = playing();
-            made.addAction(button(R.drawable.play_back, "Back 15 seconds", "rewind", 1))
-                .addAction(button(playing ? R.drawable.play_pause : R.drawable.play_start, playing ? "Pause" : "Play", playing ? "pause" : "resume", playing ? 2 : 3))
-                .addAction(button(R.drawable.play_forward, "Forward 15 seconds", "forward", 4));
+            boolean playing = playing(), seekable = state().optBoolean("seekable");
+            if (seekable) made.addAction(button(R.drawable.play_back, "Back 15 seconds", "rewind", 1));
+            made.addAction(button(playing ? R.drawable.play_pause : R.drawable.play_start, playing ? "Pause" : "Play", playing ? "pause" : "resume", playing ? 2 : 3));
+            if (seekable) made.addAction(button(R.drawable.play_forward, "Forward 15 seconds", "forward", 4));
             if (tape.hasNext()) made.addAction(button(R.drawable.play_next, "Next episode", "next", 5));
-            style.setShowActionsInCompactView(0, 1, 2);
+            if (seekable) style.setShowActionsInCompactView(0, 1, 2); else style.setShowActionsInCompactView(0);
         }
         return made.setStyle(style);
     }

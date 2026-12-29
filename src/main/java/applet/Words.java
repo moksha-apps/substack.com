@@ -191,6 +191,11 @@ final class Words {
 
     void update(JSONObject state) {
         if (page == null) return;
+        if (state.optBoolean("veiled")) { // No account is proved, so the text doesn't tell how far it got.
+            progress.setProgress(0);
+            if (now >= 0 && adapter != null) { now = -1; adapter.notifyDataSetChanged(); }
+            return;
+        }
         int elapsed = state.optInt("elapsed"), length = state.optInt("duration");
         progress.setProgress(length > 0 ? (int) (1000L * elapsed / length) : 0);
         if (lines == null || state.optBoolean("loading")) return;
