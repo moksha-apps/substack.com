@@ -46,7 +46,7 @@ final class ArticleDraft {
     static boolean erase(SharedPreferences storage, int index) {
         String key = prefix(index);
         SharedPreferences.Editor editor = storage.edit().remove(key + "cursor").remove(key + "modified").remove(key + "version-current")
-            .remove(key + "settings").remove(key + "picked").remove(key + "pickedAt");
+            .remove(key + "settings").remove(key + "picked").remove(key + "pickedAt").remove(key + "pickedFor").remove(key + "id");
         for (String part : PARTS) editor.remove(key + part);
         for (int i = 0; i < 5; i++) {
             editor.remove(key + "version-" + i + "-time");
@@ -310,10 +310,11 @@ final class ArticleDraft {
     /** The picker covers the applet, so the place for the picture is written down first. */
     private void pick(int at) {
         saved(() -> worker.execute(() -> {
-            boolean noted = storage.edit().putInt(prefix + "pickedAt", at).commit();
+            String place = at == COVER ? PostPlan.read(storage.getString(prefix + "settings", "")).cover() : read(storage, prefix).body();
+            String ticket = storage.edit().putInt(prefix + "pickedAt", at).commit() ? NoteDraft.ticket(storage, prefix, place) : null;
             main.post(() -> {
                 if (!active()) return;
-                if (noted) app.pickPhoto(index); else reader.notice("The phone couldn’t save the draft. Try again.");
+                if (ticket != null) app.pickPhoto(index, ticket); else reader.notice("The phone couldn’t save the draft. Try again.");
             });
         }));
     }
@@ -324,6 +325,14 @@ final class ArticleDraft {
         String id = storage.getString(prefix + "picked", "");
         if (id.isEmpty() || id.equals(settings.cover()) || body.getText().toString().contains(id)) return;
         int at = storage.getInt(prefix + "pickedAt", body.length());
+        // The place was chosen in one state of the article. In another one the person points to it again.
+        if (storage.getString(prefix + "pickedFor", "").equals(NoteDraft.revision(at == COVER ? settings.cover() : body.getText().toString()))) use(id, at);
+        else reader.notice("Your picture is ready", at == COVER ? "Use as cover" : "Insert here", () -> {
+            if (active()) use(id, at == COVER ? COVER : body.getSelectionStart());
+        });
+    }
+
+    private void use(String id, int at) {
         if (at == COVER) settings = settings.cover(id);
         else {
             at = Math.max(0, Math.min(at, body.length()));
@@ -755,7 +764,10 @@ final class ArticleDraft {
         else pending.putString(prefix + "settings", settings.write());
         String taken = storage.getString(prefix + "picked", "");
         if (!taken.isEmpty() && (taken.equals(settings.cover()) || body.getText().toString().contains(taken)))
-            pending.remove(prefix + "picked").remove(prefix + "pickedAt");
+            pending.remove(prefix + "picked").remove(prefix + "pickedAt").remove(prefix + "pickedFor");
+        // Anything in this place that couldn't be read whole goes apart in the same write.
+        Prefs.spare(storage, pending, (key, words) -> key.endsWith("settings") && PostPlan.torn(words),
+            java.util.stream.Stream.concat(java.util.stream.Stream.of("settings"), java.util.Arrays.stream(PARTS)).map(part -> prefix + part).toArray(String[]::new));
         dirty = false;
         worker.execute(() -> {
             boolean saved = pending.commit();

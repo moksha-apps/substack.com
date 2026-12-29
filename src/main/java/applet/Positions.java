@@ -2,7 +2,11 @@ package applet;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import org.json.JSONObject;
 
 /**
@@ -44,17 +48,38 @@ final class Positions {
 
     int size() { return heard.size(); }
 
-    /** The owner takes these places as their own. They replace the owner's places in the same episodes. */
-    void join(Positions other) {
-        changed |= heard.join(other.heard);
-        save();
-        other.clear();
+    /**
+     * The owner says whether the places kept apart are theirs. Theirs replace their own places in the same episodes.
+     * Both lists go to the phone in one write, and nothing changes here before it worked.
+     */
+    void settle(Positions apart, boolean mine, Executor files, Consumer<Boolean> done) {
+        EpisodeProgress next = new EpisodeProgress(heard.snapshot());
+        if (mine) next.join(apart.heard);
+        SharedPreferences.Editor edit = put(store.edit(), next.snapshot());
+        apart.put(edit, "");
+        Handler main = new Handler(Looper.getMainLooper());
+        files.execute(() -> {
+            boolean saved = !Erasure.closed(owner) && edit.commit();
+            main.post(() -> {
+                if (closed || apart.closed) return;
+                if (saved) {
+                    // Either list may have moved on while the phone was writing.
+                    if (mine) changed |= heard.join(apart.heard);
+                    apart.heard.clear();
+                    changed = apart.changed = true;
+                    save();
+                    apart.save();
+                }
+                done.accept(saved);
+            });
+        });
     }
 
-    void clear() {
-        heard.clear();
-        changed = true;
-        save();
+    /** What this list couldn't read stays with it, and a value of another type moves aside in the same write. */
+    private SharedPreferences.Editor put(SharedPreferences.Editor edit, String places) {
+        Object before = store.getAll().get(name);
+        if (before != null && !(before instanceof String)) edit.putString(name + "-unread", String.valueOf(before));
+        return edit.putString(name, places + heard.rest());
     }
 
     /** The account's files are going. A copy that is still held may not bring them back. */
@@ -87,7 +112,7 @@ final class Positions {
 
     void save() {
         if (!changed || closed) return;
-        store.edit().putString(name, heard.snapshot()).apply();
+        put(store.edit(), heard.snapshot()).apply();
         written = SystemClock.elapsedRealtime();
         changed = false;
     }

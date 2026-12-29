@@ -112,9 +112,12 @@ final class Listening {
 
     private void settle(boolean mine) {
         if (!reader.confirmed() || app.playback.tape.unclaimed() == 0) return;
-        app.playback.tape.claim(mine);
-        if (store.watcher != null) store.watcher.run();
-        reader.notice(mine ? "Those places are yours now" : "Those places are gone. Yours didn't change.");
+        app.playback.tape.claim(mine, saved -> {
+            if (!reader.confirmed()) return;
+            if (store.watcher != null) store.watcher.run();
+            if (!saved) reader.notice("Your phone couldn't save that. Nothing changed.", "Try again", () -> settle(mine));
+            else reader.notice(mine ? "Those places are yours now" : "Those places are gone. Yours didn't change.");
+        });
     }
 
     private void ask(List<JSONObject> played) {

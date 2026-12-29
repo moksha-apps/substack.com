@@ -22,6 +22,22 @@ final class Prefs implements SharedPreferences {
         return value == null || value instanceof Set;
     }
 
+    /**
+     * Puts a stored text apart that this edit would write over, when it is of another type or the caller can't read
+     * all of it. It stays whole under "damaged" until the person deletes it.
+     */
+    static Editor spare(SharedPreferences store, Editor edit, java.util.function.BiPredicate<String, String> torn, String... keys) {
+        Map<String, ?> all = store.getAll();
+        StringBuilder kept = new StringBuilder(all.get("damaged") == null ? "" : String.valueOf(all.get("damaged")));
+        int before = kept.length();
+        for (String key : keys) {
+            Object value = all.get(key);
+            if (value == null || value instanceof String words && !torn.test(key, words)) continue;
+            kept.append(kept.length() == 0 ? "" : "\n\n").append(value);
+        }
+        return kept.length() == before ? edit : edit.putString("damaged", kept.toString());
+    }
+
     private static <T> T read(Supplier<T> value, T usual) {
         try { return value.get(); } catch (ClassCastException other) { return usual; }
     }

@@ -30,12 +30,27 @@ record NotePlan(String photo, String about, List<String> choices, int days, Stri
     }
 
     /** Empty when there is nothing to keep. */
-    String write() {
-        if (equals(NONE)) return "";
+    String write() { return equals(NONE) ? "" : whole().toString(); }
+
+    private JSONObject whole() {
         try {
             return new JSONObject().put("photo", photo).put("about", about).put("choices", new JSONArray(choices))
-                .put("days", days).put("time", time).put("who", who).toString();
+                .put("days", days).put("time", time).put("who", who);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
+    }
+
+    /** Whether a stored record holds anything that writing it again would lose. */
+    static boolean torn(String text) { return !text.isEmpty() && torn(text, read(text).whole()); }
+
+    static boolean torn(String text, JSONObject again) {
+        try {
+            JSONObject from = new JSONObject(text);
+            for (var names = from.keys(); names.hasNext();) {
+                String name = names.next();
+                if (!again.has(name) || !String.valueOf(from.opt(name)).equals(String.valueOf(again.opt(name)))) return true;
+            }
+            return false;
+        } catch (JSONException broken) { return true; }
     }
 
     static LocalDateTime moment(String time) {
@@ -57,7 +72,7 @@ record NotePlan(String photo, String about, List<String> choices, int days, Stri
     boolean more() { return !bare() || !time.isEmpty() || !who.isEmpty(); }
 
     /** Stands in for the first words in a list. */
-    String title() { return !photo.isEmpty() ? "A photo" : "A poll: " + String.join(", ", answers()); }
+    String title() { return equals(NONE) ? "Details that can't be read" : !photo.isEmpty() ? "A photo" : "A poll: " + String.join(", ", answers()); }
 
     String search() { return about + "\n" + String.join("\n", choices); }
 

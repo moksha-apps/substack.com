@@ -10,6 +10,9 @@ final class EpisodeProgress {
     private static final Pattern POST = Pattern.compile("/(?:inbox|home)/post/(?:p-)?([0-9]{1,24})");
     private final LinkedHashMap<String, Position> positions = new LinkedHashMap<>();
 
+    /** Lines that don't read as a position, as they were stored. */
+    private final StringBuilder rest = new StringBuilder();
+
     record Position(int elapsed, int duration, boolean ended) {
         String label() {
             return ended ? "Finished on this phone" : "On this phone · " + stamp(elapsed) + " / " + stamp(duration);
@@ -25,15 +28,26 @@ final class EpisodeProgress {
         for (String line : saved.split("\n")) {
             String[] fields = line.split(" ", -1);
             if (fields.length != 4 || !fields[0].matches("[0-9]{1,24}") ||
-                !fields[3].equals("0") && !fields[3].equals("1")) continue;
+                !fields[3].equals("0") && !fields[3].equals("1")) { rest(line); continue; }
             try {
-                remember(fields[0], Integer.parseInt(fields[1]), Integer.parseInt(fields[2]), fields[3].equals("1"));
-            } catch (NumberFormatException ignored) { }
+                int elapsed = Integer.parseInt(fields[1]), duration = Integer.parseInt(fields[2]);
+                if (real(elapsed, duration, fields[3].equals("1"))) remember(fields[0], elapsed, duration, fields[3].equals("1"));
+                else rest(line);
+            } catch (NumberFormatException unread) { rest(line); }
         }
     }
 
+    private void rest(String line) { if (!line.isEmpty()) rest.append(line).append('\n'); }
+
+    /** What this copy couldn't read. It goes back into storage beside the positions. */
+    String rest() { return rest.toString(); }
+
+    private static boolean real(int elapsed, int duration, boolean ended) {
+        return elapsed >= 0 && duration > 0 && elapsed <= duration && (ended || elapsed > 0);
+    }
+
     private boolean remember(String id, int elapsed, int duration, boolean ended) {
-        if (elapsed < 0 || duration <= 0 || elapsed > duration || !ended && elapsed == 0) return false;
+        if (!real(elapsed, duration, ended)) return false;
         Position mark = new Position(elapsed, duration, ended);
         if (mark.equals(positions.get(id))) return false;
         positions.remove(id);

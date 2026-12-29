@@ -135,13 +135,13 @@ final class Drafts {
                 .setMessage("Drafts that still read come back to the list. What can't be read is kept apart, so you can copy it.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Fix", (d, which) -> write(() -> NoteDraft.repair(notes),
                     "Drafts can be read again", "Your phone couldn't write that. Nothing was changed.")).show());
-        String kept = NoteDraft.damaged(notes);
+        String some = NoteDraft.damaged(notes), more = NoteDraft.damaged(articles), kept = (some + "\n\n" + more).strip();
         if (kept.isEmpty()) return null;
-        return kit.banner("info", "Drafts that couldn't be read are kept apart.", "See", () ->
+        return kit.banner("info", "Parts of drafts that couldn't be read are kept apart.", "See", () ->
             reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Unread drafts").setMessage("Copy the text to look through it.")
                 .item("copy", "Copy everything", null, null, false, () -> reader.menus.copy(kept, "Text copied"))
                 .item("trash", "Delete", null, null, true, () -> reader.readerDialog().setTitle("Delete this text?").setMessage("This can’t be undone.").danger()
-                    .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> write(() -> NoteDraft.dropDamaged(notes),
+                    .setNegativeButton("Cancel", null).setPositiveButton("Delete", (d, which) -> write(() -> NoteDraft.dropDamaged(notes, some) & NoteDraft.dropDamaged(articles, more),
                         "Deleted", "It couldn't be deleted. Try again.")).show())
                 .show());
     }

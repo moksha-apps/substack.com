@@ -307,25 +307,30 @@ final class Shelf {
     }
 
     /** Takes the title Substack shows now. Only the person's own choice may run this. */
-    void rename(String link) {
-        if (!editable() || !has(link)) return;
-        Library.Item old = book.items.get(link);
-        Name now = newer(old);
-        if (now == null) return;
+    void rename(Library.Item old, Name now) {
+        if (!editable()) return;
+        String link = old.link;
+        if (book.items.get(link) != old || !now.equals(newer(old))) {
+            reader.notice("This post changed since you opened the menu. Look at it again first.");
+            return;
+        }
         String[] words = old.text.split("\\n", 2);
         // The saved words begin with the title for most posts. Words of the person's own choosing stay as they are.
         boolean titled = !old.title.isEmpty() && words[0].strip().equals(old.title);
         String text = titled ? now.title() + (words.length > 1 ? "\n" + words[1] : "") : old.text;
-        Library.Item item = new Library.Item(old.link, old.author, text.substring(0, Math.min(4000, text.length())), old.saved);
+        // A longer title may push the end out of what one saved post holds. Then the words stay as they were.
+        Library.Item item = new Library.Item(old.link, old.author, text.length() > 4000 ? old.text : text, old.saved);
         item.note = old.note;
         item.tags.addAll(old.tags);
         item.title = now.title();
         item.pub = now.pub();
         book.items.put(link, item);
         confirm(item);
-        forgetName(link);
-        changed();
-        tell("Title updated", null, null);
+        changed(null, saved -> {
+            if (!saved || closed) return;
+            forgetName(link);
+            tell("Title updated", null, null);
+        });
     }
 
     /** Whether Substack just confirmed that this list belongs to the person holding the phone. */

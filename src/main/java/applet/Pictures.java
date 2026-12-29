@@ -155,8 +155,10 @@ final class Pictures {
         if (files == null || files.length == 0) return;
         StringBuilder named = new StringBuilder();
         for (String store : new String[]{"note-", "article-"}) {
-            SharedPreferences prefs = Prefs.of(app, store + owner);
-            for (Object value : prefs.getAll().values()) if (value instanceof String words) named.append(words).append('\n');
+            var all = Prefs.of(app, store + owner).getAll();
+            // A drafts file that can't be read comes back empty. It may still name every picture here.
+            if (all.isEmpty() && new File(app.getDataDir(), "shared_prefs/" + store + owner + ".xml").length() > 100) return;
+            for (Object value : all.values()) named.append(value).append('\n');
         }
         long now = System.currentTimeMillis();
         for (File file : files)

@@ -288,9 +288,17 @@ final class Tape {
     int unclaimed() { return proven && !unsure && aside != null ? aside.size() : 0; }
 
     /** The owner takes those places, or lets them go. What plays now follows the same answer. */
-    void claim(boolean mine) {
+    void claim(boolean mine, java.util.function.Consumer<Boolean> done) {
         if (unclaimed() == 0) return;
-        if (mine) places.join(aside); else aside.clear();
+        Positions from = aside;
+        String part = turn();
+        places.settle(from, mine, FILES, saved -> {
+            if (saved && from == aside && part.equals(turn())) claimed(mine);
+            done.accept(saved);
+        });
+    }
+
+    private void claimed(boolean mine) {
         if (!on() || !apart || !kept) return;
         kept = false;
         if (!mine) return;

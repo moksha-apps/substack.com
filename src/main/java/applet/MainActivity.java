@@ -117,15 +117,15 @@ public final class MainActivity extends ComponentActivity {
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
-    /** The draft that waits for a picture: its owner and the article's number, or -1 for the note. */
+    /** The draft that waits for a picture: the article's number or -1 for the note, the draft's own name and state, and its owner. */
     private String picking;
     private final androidx.activity.result.ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest> photos =
         registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(), this::picked);
 
     /** The person's own picker shows one picture to the applet. It needs no access to the others. */
-    void pickPhoto(int article) {
+    void pickPhoto(int article, String draft) {
         if (observedScope == null || !current(generation)) return;
-        picking = article + ":" + observedScope;
+        picking = article + ":" + draft + ":" + observedScope;
         try {
             photos.launch(new androidx.activity.result.PickVisualMediaRequest.Builder()
                 .setMediaType(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
@@ -140,15 +140,19 @@ public final class MainActivity extends ComponentActivity {
         String target = picking;
         picking = null;
         if (from == null || target == null) return;
-        int article = Integer.parseInt(target.substring(0, target.indexOf(':')));
-        String owner = target.substring(target.indexOf(':') + 1);
+        String[] parts = target.split(":", 3), asked = parts.length == 3 ? parts[1].split("/", 2) : new String[0];
+        if (asked.length != 2) { reader.notice("Choose the picture again in your draft."); return; }
+        int article = Integer.parseInt(parts[0]);
+        String owner = parts[2], prefix = article < 0 ? "" : ArticleDraft.prefix(article);
         worker.execute(() -> {
-            String id = Pictures.take(getApplicationContext(), owner, from);
-            boolean kept = id != null && !Erasure.closed(owner) && (article < 0 ? NoteDraft.storage(this, owner).edit().putString("picked", id)
-                : Prefs.of(this, "article-" + owner).edit().putString(ArticleDraft.prefix(article) + "picked", id)).commit();
+            SharedPreferences drafts = article < 0 ? NoteDraft.storage(this, owner) : Prefs.of(this, "article-" + owner);
+            boolean there = !Erasure.closed(owner) && drafts.getString(prefix + "id", "").equals(asked[0]);
+            String id = there ? Pictures.take(getApplicationContext(), owner, from) : null;
+            boolean kept = id != null && drafts.edit().putString(prefix + "picked", id).putString(prefix + "pickedFor", asked[1]).commit();
             main.execute(() -> {
                 if (isDestroyed()) return;
-                if (!kept) reader.notice("That picture couldn’t be opened.");
+                if (!there) { if (owner.equals(observedScope)) reader.notice("That draft was put away, so the picture wasn’t added."); }
+                else if (!kept) reader.notice("That picture couldn’t be opened.");
                 else if (!owner.equals(observedScope)) return;
                 else if (article < 0 && draft != null) draft.picked();
                 else if (article >= 0 && articleDraft != null && articleDraft.index == article) articleDraft.picked();

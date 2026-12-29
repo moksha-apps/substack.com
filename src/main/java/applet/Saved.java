@@ -460,7 +460,7 @@ final class Saved {
                 redraw.run();
             });
         Shelf.Name now = shelf.newer(item);
-        if (now != null) menu.item("refresh", "Use the title Substack shows now", now.title() + (now.pub().isEmpty() ? "" : " · " + now.pub()), null, false, () -> shelf.rename(item.link));
+        if (now != null) menu.item("refresh", "Use the title Substack shows now", now.title() + (now.pub().isEmpty() ? "" : " · " + now.pub()), null, false, () -> shelf.rename(item, now));
         if (view.tag != null && !view.tag.isEmpty()) {
             String tag = view.tag;
             menu.item("minus", "Take out of " + tag, () -> {

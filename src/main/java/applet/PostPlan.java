@@ -18,11 +18,15 @@ record PostPlan(String summary, String address, String section, String tags, Str
     }
 
     /** Empty when nothing is set. */
-    String write() {
-        if (equals(NONE)) return "";
+    String write() { return equals(NONE) ? "" : whole().toString(); }
+
+    /** Whether a stored record holds anything that writing it again would lose. */
+    static boolean torn(String text) { return !text.isEmpty() && NotePlan.torn(text, read(text).whole()); }
+
+    private JSONObject whole() {
         try {
             return new JSONObject().put("summary", summary).put("address", address).put("section", section).put("tags", tags)
-                .put("comments", comments).put("time", time).put("writers", writers).put("cover", cover).toString();
+                .put("comments", comments).put("time", time).put("writers", writers).put("cover", cover);
         } catch (JSONException impossible) { throw new IllegalStateException(impossible); }
     }
 
