@@ -1810,14 +1810,26 @@ final class Reader {
         return last < 0 || last < next.rows.length() && keys(next.rows).subList(0, last + 1).equals(keys(visibleRows).subList(0, last + 1));
     }
 
+    /** The most rows that a list grows to by itself, twice what Substack's page is ever read for. */
+    private static final int GROWN = 240;
+
     /**
      * The drawn list with what may join it now: the new content of known rows, and the rows that follow the last known one.
-     * Null when the order or the filter of this list would let even that move something.
+     * When rows join, those below the screen that the answer no longer has go, so the list stays as short as what was
+     * read plus one answer. Beyond the most rows, new ones wait for the person. Null when the order or the filter of this
+     * list would let even that move something.
      */
     private JSONObject joined(JSONObject data, JSONArray rows) {
         LinkedHashMap<String, JSONObject> known = new LinkedHashMap<>();
         List<String> before = keys(rows()), now = keys(rows);
-        for (int i = 0; i < before.size(); i++) known.put(before.get(i), rows().optJSONObject(i));
+        java.util.Set<JSONObject> read = new java.util.HashSet<>(); // Down to the last one that can be seen.
+        for (int i = 0, last = lastSeen(); i <= last; i++) read.add(visibleRows.optJSONObject(i));
+        java.util.Set<String> stays = new java.util.HashSet<>(now);
+        for (int i = 0; i < before.size(); i++) {
+            JSONObject row = rows().optJSONObject(i);
+            known.put(before.get(i), row);
+            if (read.contains(row)) stays.add(before.get(i));
+        }
         List<JSONObject> after = new ArrayList<>();
         boolean met = false;
         for (int i = 0; i < rows.length(); i++) {
@@ -1826,8 +1838,10 @@ final class Reader {
         }
         for (boolean longer : new boolean[]{true, false}) {
             if (longer && (!met || after.isEmpty())) continue;
-            ArrayList<JSONObject> all = new ArrayList<>(known.values());
+            ArrayList<JSONObject> all = new ArrayList<>();
+            known.forEach((name, row) -> { if (!longer || stays.contains(name)) all.add(row); });
             if (longer) all.addAll(after);
+            if (longer && all.size() > GROWN) continue;
             JSONArray whole = new JSONArray(all);
             if (fits(filtered(whole))) return with(data, whole);
         }
