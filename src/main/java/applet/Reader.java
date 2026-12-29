@@ -977,8 +977,7 @@ final class Reader {
         capturePosition();
         talk.clear();
         stopVoice();
-        if (contents != null) contents.dismiss();
-        contents = null;
+        if (contents != null && !contents.plain()) { contents.dismiss(); contents = null; } // A plain menu belongs to no page.
         story.clear();
         scrolling = false;
         episodesLine = null;
@@ -1006,12 +1005,14 @@ final class Reader {
     void expire() { proofs++; }
 
     /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
-    void wipe() {
+    void wipe() { wipe(false); }
+
+    void wipe(boolean asks) {
         expire();
         hush();
         screen.letGo();
         leave();
-        Panel.closeAll();
+        if (asks) Panel.closePrivate(); else Panel.closeAll();
         places.clear();
         Snack.clear(app);
         stage.wipe(shapes);
@@ -1026,6 +1027,9 @@ final class Reader {
         return app.expected() && lastMessage != null && !java.util.Set.of("Welcome", "Signed out", "Unsure").contains(lastMessage)
             && (!lastRetry || app.offline() || !lastMessage.toLowerCase(Locale.ROOT).contains("sign"));
     }
+
+    /** Whether the page has given up and offers to try again. */
+    boolean stuck() { return lastRetry; }
 
     /** Draws the bars again. They change only where they say something new. */
     void frame() { bars.draw(); }

@@ -57,6 +57,7 @@ final class Bars {
 
     void draw() {
         header();
+        shade();
         strip();
         footer();
     }
@@ -73,6 +74,7 @@ final class Bars {
         headerKey = key;
         me = null;
         header.removeAllViews();
+        waits.clear();
         header.setPadding(0, 0, 0, 0);
         if (reader.article) searching = false;
         if (seeking()) {
@@ -98,16 +100,16 @@ final class Bars {
         } else if (MainActivity.isProfile(route)) {
             boolean own = reader.own() && known;
             bar = kit.header(title, app::back,
-                kit.icon("search", own ? "Search your posts" : known ? "Search their posts" : "Search these posts", kit.p.ink, this::find),
+                finds(own ? "Search your posts" : known ? "Search their posts" : "Search these posts"),
                 // Large text needs the room for the name. Sharing is in the options as well.
                 app.getResources().getConfiguration().fontScale > 1.3f ? null
-                    : kit.icon("share", own ? "Share your profile" : "Share this profile", kit.p.ink, once(reader::shareProfile)),
-                kit.icon("dots", "Options", kit.p.ink, once(reader::profileMenu)));
+                    : waits("share", own ? "Share your profile" : "Share this profile", this::known, Shelf.UNCONFIRMED, reader::shareProfile),
+                waits("dots", "Options", this::known, Shelf.UNCONFIRMED, reader::profileMenu));
         } else if (Topics.branch(route)) {
             bar = kit.header(title, app::back,
                 Topics.of(route) != null ? kit.button("Follow", null, Kit.Look.OUTLINED, true, reader.topics::interests) : null,
                 route.equals("/explore") ? kit.icon("search", "Search", kit.p.ink, reader::search) : null,
-                Topics.board(route) ? kit.icon("search", "Find in this list", kit.p.ink, this::find) : null);
+                Topics.board(route) ? finds("Find in this list") : null);
         } else bar = root(kit, route, title);
         header.addView(bar, -1, -2);
     }
@@ -128,9 +130,26 @@ final class Bars {
         return at < 0 ? reader.sectionName() : NAMES[at];
     }
 
-    /** An action that needs the account says so while it is still being checked. */
-    private Runnable once(Runnable action) {
-        return () -> { if (known()) action.run(); else reader.notice(Shelf.UNCONFIRMED); };
+    /** The buttons in the header that wait for an answer from Substack, and what tells that it is there. */
+    private final java.util.Map<View, java.util.function.BooleanSupplier> waits = new java.util.LinkedHashMap<>();
+
+    /** A button that has nothing to do before Substack has answered. Until then it is pale, and a press says why. */
+    private View waits(String icon, String label, java.util.function.BooleanSupplier ready, String why, Runnable action) {
+        View button = reader.kit.icon(icon, label, reader.kit.p.ink, () -> { if (ready.getAsBoolean()) action.run(); else reader.notice(why); });
+        waits.put(button, ready);
+        return button;
+    }
+
+    private View finds(String label) { return waits("search", label, this::searchable, "Search opens once this page has loaded", this::find); }
+
+    private boolean searchable() { return reader.page != null || reader.confirmed; }
+
+    private void shade() {
+        waits.forEach((button, ready) -> {
+            boolean on = ready.getAsBoolean();
+            button.setAlpha(on ? 1 : .38f);
+            if (android.os.Build.VERSION.SDK_INT >= 30) button.setStateDescription(on ? null : "Waiting for Substack");
+        });
     }
 
     /** Puts the account's picture in the header, or a plain mark until it is confirmed. */
@@ -156,22 +175,20 @@ final class Bars {
         switch (at) {
             case 0 -> {
                 first = kit.icon("search", "Explore and search", kit.p.ink, reader::search);
-                second = kit.icon("plus", "Create", kit.p.ink, once(reader::create));
+                second = kit.icon("plus", "Create", kit.p.ink, reader::create);
             }
             case 1 -> {
-                first = kit.icon("search", "Search the inbox", kit.p.ink, this::find);
-                second = kit.icon("dots", "Inbox options", kit.p.ink, once(reader::inboxOptions));
+                first = finds("Search the inbox");
+                second = kit.icon("dots", "Inbox options", kit.p.ink, reader::inboxOptions);
             }
             case 2 -> {
                 first = kit.icon("search", "Search podcasts", kit.p.ink, reader::search);
-                second = kit.icon("download", "Downloads", kit.p.ink, () -> { if (app.shelf == null) reader.notice(Shelf.UNCONFIRMED); else reader.downloads(); });
+                second = waits("download", "Downloads", () -> app.shelf != null, Shelf.UNCONFIRMED, reader::downloads);
             }
             case 3 -> {
-                first = kit.icon("search", "Search chats", kit.p.ink, this::find);
-                second = kit.icon("compose", "New message", kit.p.ink, () -> {
-                    if (app.owner() == null) reader.notice(Shelf.UNCONFIRMED);
-                    else app.verifiedVisit(null, "Choose New message and check the recipient before sending");
-                });
+                first = finds("Search chats");
+                second = waits("compose", "New message", () -> app.owner() != null, Shelf.UNCONFIRMED,
+                    () -> app.verifiedVisit(null, "Choose New message and check the recipient before sending"));
             }
             case 4 -> second = kit.icon("gear", "Alerts", kit.p.ink, reader::alerts);
             default -> { }
@@ -196,7 +213,7 @@ final class Bars {
             name.setGravity(Gravity.CENTER_VERTICAL);
             name.setContentDescription(title + ", choose what to show");
             Kit.role(name, android.widget.Button.class);
-            kit.tap(name, once(reader::chooseFeed));
+            kit.tap(name, reader::chooseFeed);
             bar.addView(new View(app), 2, new LinearLayout.LayoutParams(0, 1, 1));
         }
         return bar;
@@ -226,7 +243,7 @@ final class Bars {
 
     /** Finds words in what is already loaded, as they are typed. */
     void find() {
-        if (reader.page == null && !reader.confirmed) { reader.notice("Search opens once this page has loaded"); return; }
+        if (!searchable()) { reader.notice("Search opens once this page has loaded"); return; }
         searching = typing = true;
         headerKey = "";
         header();

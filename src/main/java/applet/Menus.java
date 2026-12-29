@@ -39,7 +39,7 @@ final class Menus {
     void openSection(String route) {
         if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
         String owner = app.owner();
-        if (owner == null) { reader.notice("Still checking your account"); return; }
+        if (owner == null) { reader.notice(app.later(route) ? "Checking your account first" : "Still checking your account"); return; }
         if (reader.prefs.getBoolean("opens-" + owner + route, false)) app.openConfirmed(route); else askSection(route);
     }
 
@@ -334,13 +334,13 @@ final class Menus {
     // Tabs
 
     void create() {
-        show(sheet("Create")
-            .item("edit", "Note", "Short, shows in Home", null, false, () -> app.writeNote())
-            .item("draft", "Article", "Goes out from your publication", null, false, app::writeArticle)
-            .item("video", "Video", () -> studio("Video"))
-            .item("podcast", "Podcast episode", () -> studio("Podcast episode"))
-            .item("radio", "Go live", () -> studio("Go live"))
-            .item("mic", "Recording studio", () -> studio("Recording studio")));
+        show(sheet("Create").plain()
+            .proved(app, "edit", "Note", "Short, shows in Home", () -> app.writeNote())
+            .proved(app, "draft", "Article", "Goes out from your publication", app::writeArticle)
+            .proved(app, "video", "Video", null, () -> studio("Video"))
+            .proved(app, "podcast", "Podcast episode", null, () -> studio("Podcast episode"))
+            .proved(app, "radio", "Go live", null, () -> studio("Go live"))
+            .proved(app, "mic", "Recording studio", null, () -> studio("Recording studio")));
     }
 
     private void studio(String choice) {
@@ -349,7 +349,7 @@ final class Menus {
 
     void feed() {
         String[] names = {"Everything", "Notes only", "Posts only", "Hidden here"}, keys = {"All", "Notes", "Posts", "Hidden here"};
-        Panel.Builder sheet = sheet("Show")
+        Panel.Builder sheet = sheet("Show").plain()
             .line(reader.kit.choice("For you", "Picked by Substack", reader.destination.equals("/"), false, () -> home("/")))
             .line(reader.kit.choice("Following", "People and publications you follow", !reader.destination.equals("/"), false, () -> home(Topics.FOLLOWING)))
             .line(reader.kit.eyebrow("From what is loaded"));
@@ -368,20 +368,20 @@ final class Menus {
     void inbox() {
         Kit kit = reader.kit;
         boolean unread = reader.category.equals("Unread here"), first = reader.prefs.getBoolean("unreadFirst", false);
-        show(sheet("Inbox")
+        show(sheet("Inbox").plain()
             .line(kit.eyebrow("Show"))
             .line(kit.choice("All posts", null, !unread, false, () -> { Panel.closeAll(); reader.pick("All"); }))
             .line(kit.choice("Unread only", null, unread, false, () -> { Panel.closeAll(); reader.pick("Unread here"); }))
             .line(kit.eyebrow("Order"))
             .line(kit.choice("Newest first", null, !first, false, () -> order(false)))
             .line(kit.choice("Unread first", null, first, false, () -> order(true)))
-            .item("news", "Manage subscriptions", () -> {
+            .proved(app, "news", "Manage subscriptions", null, () -> {
                 if (reader.myPath().isEmpty()) app.manageSubscriptions(); else app.navigate(reader.myPath() + "/reads");
             })
-            .item("check", "Mark all as read", reader::markLoadedRead)
+            .proved(app, "check", "Mark all as read", null, reader::markLoadedRead)
             .line(kit.eyebrow("More"))
             .item("archive", "Archived on this phone", () -> reader.pick("Archived here"))
-            .item("queue", "Up next", () -> { if (app.shelf != null) app.shelf.queue(); }));
+            .proved(app, "queue", "Up next", null, () -> { if (app.shelf != null) app.shelf.queue(); }));
     }
 
     /** The publications in the loaded part of the inbox. */

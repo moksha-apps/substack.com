@@ -629,7 +629,9 @@ public final class MainActivity extends ComponentActivity {
      */
     private void askOnceMore(boolean now) {
         rememberEditor();
-        loseProof();
+        Again next = again;
+        loseProof(now);
+        if (now) again = next;
         long ticket = generation;
         reader.message("Checking your account…", false);
         if (!now) return; // The next start asks again.
@@ -637,6 +639,7 @@ public final class MainActivity extends ComponentActivity {
         if (++proofAttempts <= 4)
             handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), proofAttempts == 1 ? 100 : proofAttempts == 2 ? 400 : 800);
         else {
+            Panel.closeAll();
             playback.leave();
             reader.unbuild(); // Nobody answered, so no list is kept for them either.
             reader.message("Check your sign-in", true);
@@ -679,13 +682,16 @@ public final class MainActivity extends ComponentActivity {
      * Nobody is proved here any more, whether the proof was withdrawn, someone else came or the window was away. Rows,
      * messages and their Undo belong to the account that was open, so they go at once and nothing moves.
      */
-    private void loseProof() {
+    private void loseProof() { loseProof(false); }
+
+    /** When the account is asked for again right away, a menu that shows nothing of it may stay open. */
+    private void loseProof(boolean asks) {
         reader.expire(); // First, as closing the editors below makes the keyboard hand over what it has.
         carried = null;
         Snack.clear(this);
         playback.aside();
         retire();
-        reader.wipe();
+        reader.wipe(asks);
     }
 
     /** Ends every request for the page that was open. */
@@ -726,7 +732,10 @@ public final class MainActivity extends ComponentActivity {
     private void recoverRoute(long ticket) {
         if (++recoveryAttempts > 2) return;
         handler.postDelayed(() -> {
-            if (current(ticket) && (!reader.hasRows() || reader.preview)) read(true);
+            if (!current(ticket) || reader.hasRows() && !reader.preview) return;
+            Again next = again;
+            read(true);
+            again = next;
         }, 1200);
     }
 
@@ -923,6 +932,34 @@ public final class MainActivity extends ComponentActivity {
         reader.notice("Checking your account first");
     }
 
+    /** Chat or Activity, picked while the page here is still being checked. It opens once the same account has answered. */
+    boolean later(String target) {
+        if (!expected() || offline()) return false;
+        Again next = new Again(lastOwner, target);
+        if (!checking()) navigate("/"); // The check here has ended without an answer.
+        again = next;
+        return true;
+    }
+
+    /** Whether the account that was open is being asked for right now. */
+    boolean checking() { return expected() && !offline() && !reader.stuck(); }
+
+    void unask() { again = null; }
+
+    /** What a menu line waits to do. The menu decides whether it still may. */
+    private Runnable proved;
+    void whenProved(Runnable next) { proved = next; }
+    void giveUp(Runnable next) { if (proved == next) proved = null; }
+
+    /** Whether the account has answered and its files can be reached, or were closed on purpose. */
+    boolean settled() { return observedScope != null && (shelf != null || Erasure.closed(observedScope)); }
+
+    private void goOn() {
+        Runnable next = proved;
+        proved = null;
+        if (next != null) next.run();
+    }
+
     private void read(boolean load) { read(load, false); }
 
     private void read(boolean load, boolean confirmedVisit) {
@@ -1065,7 +1102,7 @@ public final class MainActivity extends ComponentActivity {
                 if (reader.previewing()) {
                     noAnswer();
                     carried = null;
-                    reader.wipe();
+                    reader.wipe(true);
                     reader.message("Checking your account…", false);
                 }
                 if (error != null || offline() || !arriving) noAnswer();
@@ -1290,6 +1327,7 @@ public final class MainActivity extends ComponentActivity {
                             if (!current(ticket) || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
+                            reader.frame(); // The button for the files waited for this.
                             reader.downloads(shelf.downloads); // Marks show from here on, also on a page that was there before.
                             boolean unsaved = owner.equals(failedDraft);
                             if (unsaved) {
@@ -1305,8 +1343,9 @@ public final class MainActivity extends ComponentActivity {
                             askAgain();
                             oldChange();
                             copySaves();
+                            goOn();
                         });
-                        if (firstProof && shut) askAgain();
+                        if (firstProof && shut) { askAgain(); goOn(); }
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {

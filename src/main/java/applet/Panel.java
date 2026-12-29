@@ -49,6 +49,11 @@ final class Panel {
         for (Panel panel : new ArrayList<>(open)) panel.finish();
     }
 
+    /** The same while the account is asked for once more. A plain menu shows nothing of it, so it may wait for the answer. */
+    static void closePrivate() {
+        for (Panel panel : new ArrayList<>(open)) if (!panel.spec.plain) panel.finish();
+    }
+
     private final Builder spec;
     private final Kit kit;
     private final ViewGroup host;
@@ -89,7 +94,7 @@ final class Panel {
         private final List<View> lines = new ArrayList<>();
         private final String[] labels = new String[3];
         private final Action[] actions = new Action[3];
-        private boolean danger, many, fades;
+        private boolean danger, many, fades, plain;
         private CharSequence[] choices;
         private Action pick;
         private Runnable dismissed, cancelled;
@@ -111,6 +116,8 @@ final class Panel {
         /** A page that was here before returns in place instead of sliding in. */
         Builder fades(boolean value) { fades = value; return this; }
         Builder danger() { danger = true; return this; }
+        /** It names nobody and shows nothing of the account. */
+        Builder plain() { plain = true; return this; }
         Builder setPositiveButton(String label, Action action) { return button(0, label, action); }
         Builder setNegativeButton(String label, Action action) { return button(1, label, action); }
         Builder setNeutralButton(String label, Action action) { return button(2, label, action); }
@@ -130,6 +137,41 @@ final class Panel {
         }
         Builder item(String icon, CharSequence label, Runnable action) { return item(icon, label, null, null, false, action); }
         Builder line(View line) { lines.add(line); return this; }
+
+        /** Ends the wait of a line, when another one is picked instead. */
+        private Runnable unwait;
+
+        /**
+         * A menu line that needs the account. While that is still being checked the menu stays and the line says so. Once
+         * the same account has answered it goes on, unless the menu was closed, is covered, or something else was picked.
+         */
+        Builder proved(MainActivity main, String icon, CharSequence label, CharSequence detail, Runnable action) {
+            TextView says = kit.note("");
+            says.setVisibility(View.GONE);
+            says.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            View[] mine = new View[1];
+            Runnable go = () -> {
+                if (current == null || current.leaving || !front(mine[0])) return;
+                current.dismiss();
+                action.run();
+            };
+            Runnable late = () -> { main.giveUp(go); says.setText("No answer yet"); };
+            mine[0] = kit.line(kit.glyph(icon, kit.p.muted, 21), label, detail, says, kit.p.ink, () -> {
+                if (current == null || current.leaving) return;
+                if (unwait != null) unwait.run();
+                unwait = null;
+                main.whenProved(null);
+                if (main.settled() || !main.expected()) { go.run(); return; }
+                says.setVisibility(View.VISIBLE);
+                if (!main.checking()) { says.setText(main.offline() ? "You’re offline" : "No answer yet"); return; }
+                says.setText("Checking…");
+                says.postDelayed(late, 15000);
+                unwait = () -> { says.removeCallbacks(late); says.setVisibility(View.GONE); };
+                main.whenProved(go);
+            });
+            lines.add(mine[0]);
+            return this;
+        }
 
         /** One choice out of several. Picking closes the sheet. */
         Builder options(CharSequence[] labels, int selected, Action action) {
@@ -289,6 +331,7 @@ final class Panel {
     void setMessage(CharSequence value) { if (message != null) message.setText(value); }
     void setTitle(CharSequence value) { if (heading != null) heading.setText(value); }
     boolean isShowing() { return showing && !leaving; }
+    boolean plain() { return spec.plain; }
     void setOnDismissListener(Runnable action) { dismissed = action; }
     void setOnCancelListener(Runnable action) { spec.cancelled = action; }
     /** A write in progress must not lose its own window. */
@@ -349,7 +392,10 @@ final class Panel {
     void show() {
         if (showing || leaving || spec.app.isDestroyed()) return;
         showing = true;
-        if (spec.app instanceof MainActivity main && main.reader != null) main.reader.hush(); // A Listen that waits doesn't play behind a sheet.
+        if (spec.app instanceof MainActivity main && main.reader != null) {
+            main.reader.hush(); // A Listen that waits doesn't play behind a sheet.
+            main.unask(); // Nor does a tab that waits open below it.
+        }
         open.add(this);
         for (int i = 0; i < host.getChildCount(); i++) {
             View under = host.getChildAt(i);
