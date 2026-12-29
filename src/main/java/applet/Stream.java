@@ -4,7 +4,9 @@ import android.media.MediaDataSource;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URL;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.TreeMap;
 import java.util.function.Function;
 import javax.net.ssl.HttpsURLConnection;
@@ -37,6 +39,9 @@ final class Stream extends MediaDataSource {
     /** Where the next byte of the open connection belongs. */
     private long place;
     private long wanted;
+    /** How often each part was asked for, and when it was last, in milliseconds. Only the thread that reads ahead uses it. */
+    private final Map<Integer, long[]> asked = new HashMap<>();
+    private static final int FEW = 4, MOST = 20, PAUSE = 5_000;
     private boolean closed, cut;
     private IOException trouble;
 
@@ -156,12 +161,17 @@ final class Stream extends MediaDataSource {
                 next = missing();
             }
             try {
+                if (!may(next)) continue;
                 byte[] got = part(next);
                 tried = 0;
                 synchronized (this) {
                     parts.put(next, got);
                     long here = wanted / PART;
-                    while (parts.size() > KEPT) parts.remove(here - parts.firstKey() > parts.lastKey() - here ? parts.firstKey() : parts.lastKey());
+                    // The parts from the player's place up to the read-ahead limit are still needed, so only others go.
+                    while (parts.size() > KEPT) {
+                        boolean behind = parts.firstKey() < here, beyond = parts.lastKey() >= here + AHEAD;
+                        parts.remove(beyond && (!behind || parts.lastKey() - here > here - parts.firstKey()) ? parts.lastKey() : parts.firstKey());
+                    }
                     notifyAll();
                 }
             } catch (IOException | RuntimeException failure) {
@@ -185,6 +195,27 @@ final class Stream extends MediaDataSource {
         for (int one = (int) (wanted / PART), last = one + AHEAD; one < last && (long) one * PART < size; one++)
             if (!parts.containsKey(one)) return one;
         return -1;
+    }
+
+    /**
+     * Whether this part may be asked for now. Nothing should need the same one often, so after a few requests each
+     * further one waits, and in the end the recording stops. That keeps any mistake here from flooding the site.
+     * False when the player has moved on or left in the meantime.
+     */
+    private synchronized boolean may(int number) throws IOException {
+        // Reading on in the same answer asks for nothing.
+        if (in != null && (place == (long) number * PART || version == null)) return true;
+        long[] last = asked.computeIfAbsent(number, one -> new long[2]);
+        if (last[0] >= MOST) throw new Refused("This part of the recording was asked for too often. Play starts it again.");
+        while (last[0] >= FEW) {
+            long left = last[1] + PAUSE - System.nanoTime() / 1_000_000;
+            if (left <= 0) break;
+            try { wait(left); } catch (InterruptedException stopped) { closed = true; }
+            if (closed || missing() != number) return false;
+        }
+        last[0]++;
+        last[1] = System.nanoTime() / 1_000_000;
+        return true;
     }
 
     private byte[] part(int number) throws IOException {
