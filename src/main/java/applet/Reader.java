@@ -675,7 +675,7 @@ final class Reader {
         takePending();
         filterRows();
         adapter.notifyDataSetChanged();
-        if (episodesLine != null) { episodesLine.removeAllViews(); fillEpisodes(); }
+        fillEpisodes();
         if (requests != null) requests.setVisibility(category.equals("All") ? View.VISIBLE : View.GONE);
         list.setSelection(0);
         settleMore();
@@ -1108,7 +1108,7 @@ final class Reader {
         filterRows();
         if (!alike(before, visibleRows)) {
             adapter.notifyDataSetChanged();
-            if (episodesLine != null) { episodesLine.removeAllViews(); fillEpisodes(); }
+            fillEpisodes();
             settleMore();
             if (restore) { resolveAnchor(page.optString("path")); restoreListPosition(); }
         } else {
@@ -1656,6 +1656,7 @@ final class Reader {
         filterRows();
         bars.draw();
         if (restore) resolveAnchor(path);
+        fillEpisodes();
         settleMore();
         app.restoreExpansion();
         adapter.notifyDataSetChanged();
@@ -1841,8 +1842,13 @@ final class Reader {
     private LinearLayout episodesLine;
     private View requests;
 
+    /** The number of episodes is the number that is drawn, so it is taken again whenever the rows change. */
     private void fillEpisodes() {
-        View play = playAllLine();
+        if (episodesLine == null) return;
+        View play = playAllLine(), shown = episodesLine.getChildAt(0);
+        // The same words stay as they are, since a finger may be on the button.
+        if (play != null && shown != null && play.getTag().equals(shown.getTag())) return;
+        episodesLine.removeAllViews();
         if (play != null) episodesLine.addView(play);
     }
 
@@ -1877,6 +1883,7 @@ final class Reader {
         LinearLayout line = kit.row();
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(dp(16), dp(8), dp(12), dp(8));
+        line.setTag(label + links);
         line.setBackground(kit.ruled(paper));
         line.addView(kit.text(label, 14, 500, muted), new LinearLayout.LayoutParams(0, -2, 1));
         if (show) line.addView(kit.icon("sort", "Order", kit.p.ink, this::showOrder));

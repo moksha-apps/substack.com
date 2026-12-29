@@ -1019,6 +1019,8 @@ function extract(doc: Document, profile: string, visible: number) {
   const path = posts || directory ? pathname + '?searching=' + filter + narrowed : pathname;
   const activityBadge = !!doc.querySelector('a[href="/activity"][data-unread="true"],a[href="/activity"] [aria-label="Unread"]');
   const data = { path, activityBadge, source: '', offlineText: '', rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
+  // Shows and collections beside a list of episodes. They are counted apart, so neither takes the other's place.
+  const shows: Json[] = [];
   const person = path.match(/^\/@[\w.-]+(?:\/(posts|likes|replies|reads))?$/);
   const main = doc.querySelector('main,[role="main"]');
   if (path === '/activity' || path === '/chat' || path === '/settings') {
@@ -1155,9 +1157,9 @@ function extract(doc: Document, profile: string, visible: number) {
         // A link that only says "See all" names no show.
         if (!title || /^see (?:all|more)$/i.test(title)) continue;
         seen.add(target);
-        data.rows.push({kind: 'directory', title, category: target.includes('/show/') ? 'show' : 'collection',
-          target, external: false});
-        if (data.rows.length >= limit) break;
+        shows.push({kind: 'directory', title, category: target.includes('/show/') ? 'show' : 'collection',
+          target, external: false, ...artwork(link)});
+        if (shows.length >= limit) break;
       }
     }
     // One list can hold both kinds of link, and a card can change from one to the other. They are read together in the
@@ -1194,7 +1196,7 @@ function extract(doc: Document, profile: string, visible: number) {
       data.rows.push({kind, text: text.slice(0, 500), seconds: audio ? episodeSeconds(text) : 0,
         ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), ...(disputed ? {disputed} : {}), target});
     }
-    if (!data.rows.length) {
+    if (!data.rows.length && !shows.length) {
       const messages: Record<string,string> = {
         '/inbox/paid': 'You’re all caught up.',
         '/inbox/saved': 'You’re all caught up.',
@@ -1249,7 +1251,7 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   }
   readFacts(doc);
-  for (const row of data.rows) enrich(row);
+  for (const row of [...data.rows, ...shows]) enrich(row);
   const feeds = partsOf(path).flatMap(part => part.feed ?? []);
   const ended = feeds.length > 0 && feeds.every(feed => feed.end), read = feeds.some(feed => feed.read);
   if (feedPath.test(path) && partsOf(path).length) {
@@ -1265,13 +1267,16 @@ function extract(doc: Document, profile: string, visible: number) {
     Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...known, blocked: true} : known});
   }
   // Offer continuation only when the signed-in document contains another row.
-  if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && data.rows.length > visible) {
-    data.rows.length = visible;
+  if (!notePath.test(path) && !/^\/(home|inbox)\/post\//.test(path) && (data.rows.length > visible || shows.length > visible)) {
+    data.rows.splice(visible);
+    shows.splice(visible);
     data.more = visible < 120;
     // Rows that are here already say nothing about more on the site, until this page can't show them.
     if (!data.more) data.overflow = true;
     delete (data as {end?: boolean}).end;
   }
+  // Episodes first. What the site adds late to its shows moves none of them.
+  data.rows.push(...shows);
   // Reserve room for record metadata and escaping under the page SDK's 200 KB limit.
   const encoder = new TextEncoder();
   if (body && /^\/(home|inbox)\/post\//.test(path)) {
