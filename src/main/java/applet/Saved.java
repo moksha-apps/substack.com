@@ -131,6 +131,7 @@ final class Saved {
                 kit.icon("search", "Search saved posts", kit.p.ink, () -> find(null)),
                 kit.icon("gear", "Saved settings", kit.p.ink, this::settings)));
             LinearLayout box = kit.column();
+            if (shelf.missing() != null) box.addView(kit.banner("warn", shelf.missing(), null, null));
             if (book().items.isEmpty() && book().categories.isEmpty()) {
                 box.addView(kit.empty(false, "Nothing saved yet", "Tap the bookmark on any post. Or bring over what you already keep on substack.com.",
                     kit.button("Bring them over", Kit.Look.FILLED, this::bring), kit.button("New category", Kit.Look.OUTLINED, () -> edit(null, null))));
@@ -982,7 +983,8 @@ final class Saved {
             box.addView(wipe);
             LinearLayout leftovers = kit.column();
             box.addView(leftovers);
-            shelf.unlisted((copies, recordings) -> {
+            // A post that couldn't be read may own some of these files.
+            if (shelf.missing() == null) shelf.unlisted((copies, recordings) -> {
                 if (!page.panel.isShowing()) return;
                 if (copies == null || recordings == null) {
                     leftovers.addView(kit.banner("warn", "This phone couldn't list the offline files, so leftover ones can't be shown.", null, null));

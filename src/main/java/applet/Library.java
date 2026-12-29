@@ -222,64 +222,117 @@ final class Library {
         out.flush();
     }
 
+    /** Entries of this phone's own list that couldn't be read, or only in part. */
+    int skipped;
+    /** Whether the file ended early or stopped making sense, so nobody can tell how much more it held. */
+    boolean cut;
+    /** A backup is taken whole or not at all. */
+    private boolean strict;
+    /** What the section being read still has to give. It is lost if the file ends there. */
+    private int expected;
+
+    /** The file no longer says where the next entry begins. */
+    private static final class Lost extends IOException {}
+
     private static int count(DataInputStream in, int max) throws IOException {
         int value = in.readInt();
-        if (value < 0 || value > max) throw new IOException();
+        if (value < 0 || value > max) throw new Lost();
         return value;
     }
 
+    /** One text, or null if its letters are damaged. Its length is known, so the next one can still be found. */
+    private String words(DataInputStream in) throws IOException {
+        try { return in.readUTF(); }
+        catch (UTFDataFormatException damaged) {
+            if (strict) throw damaged;
+            return null;
+        }
+    }
+
+    private void skip() throws IOException {
+        if (strict) throw new IOException();
+        skipped++;
+    }
+
+    /**
+     * Reads a list. A backup has to be right to its last byte. This phone's own list gives every entry that can be
+     * read and counts the others, and is refused only when nothing in it can be.
+     */
     static Library read(InputStream stream, boolean local) throws IOException {
         DataInputStream in = new DataInputStream(new BufferedInputStream(stream));
         if (!in.readUTF().equals("Substack phone library")) throw new IOException();
         Library result = new Library();
-        int categories = count(in, CATEGORIES);
-        for (int i = 0; i < categories; i++) {
-            String name = in.readUTF();
-            if (!name.equals(name.trim()) || !result.category(null, name, in.readInt())) throw new IOException();
+        result.strict = !local;
+        try { result.fill(in, local); }
+        catch (EOFException | Lost end) {
+            if (!local) throw end;
+            result.skipped += result.expected;
+            result.cut = true;
         }
-        int total = count(in, LIMIT);
-        for (int i = 0; i < total; i++) {
-            String url = in.readUTF(), text = in.readUTF(), author = in.readUTF();
-            Item item = new Item(url, author, text, in.readLong());
-            if (!result.save(item, "")) throw new IOException();
-            item.note = in.readUTF();
-            if (item.note.length() > 1000) throw new IOException();
-            int tags = count(in, categories);
-            for (int j = 0; j < tags; j++) {
-                String name = in.readUTF();
-                if (!result.colors.containsKey(name) || !item.tags.add(name)) throw new IOException();
+        if ((result.skipped > 0 || result.cut) && result.items.isEmpty() && result.categories.isEmpty() && result.queue.isEmpty()) throw new IOException();
+        return result;
+    }
+
+    private void fill(DataInputStream in, boolean local) throws IOException {
+        // A category that is lost here is counted once, not again with every post that was in it.
+        Set<String> lost = new HashSet<>();
+        int named = count(in, CATEGORIES);
+        for (expected = named; expected > 0; expected--) {
+            String name = words(in);
+            int color = in.readInt();
+            if (name != null && name.equals(name.trim()) && category(null, name, color)) continue;
+            if (name != null) lost.add(name);
+            skip();
+        }
+        for (expected = count(in, LIMIT); expected > 0; expected--) {
+            String url = words(in), text = words(in), author = words(in);
+            long saved = in.readLong();
+            String note = words(in);
+            boolean whole = note != null && note.length() <= 1000;
+            Set<String> tags = new LinkedHashSet<>();
+            for (int left = count(in, named); left > 0; left--) {
+                String name = words(in);
+                if (name != null && colors.containsKey(name) && tags.add(name)) continue;
+                if (strict || !lost.contains(name)) whole = false;
             }
+            Item item = url == null || text == null || author == null ? null : new Item(url, author, text, saved);
+            boolean kept = item != null && save(item, "");
+            if (!kept || !whole) skip();
+            if (!kept) continue;
+            if (note != null && note.length() <= 1000) item.note = note;
+            item.tags.addAll(tags);
         }
         if (local) {
-            result.prompt = in.readBoolean();
-            result.checkAtLaunch = in.readBoolean();
-            result.defaultTag = in.readUTF();
-            result.importTag = in.readUTF();
-            int queued = count(in, LIMIT);
-            for (int i = 0; i < queued; i++) {
-                String link = in.readUTF();
-                if (!allowed(link) || result.queue.contains(link)) throw new IOException();
-                String title = in.readUTF();
-                if (title.length() > 500) throw new IOException();
-                if (!title.isEmpty()) result.titles.put(link,title);
-                result.queue.add(link);
+            prompt = in.readBoolean();
+            checkAtLaunch = in.readBoolean();
+            defaultTag = known(words(in));
+            importTag = known(words(in));
+            for (expected = count(in, LIMIT); expected > 0; expected--) {
+                String link = words(in), title = words(in);
+                if (link == null || !allowed(link) || queue.contains(link)) { skip(); continue; }
+                if (title == null || title.length() > 500) skip();
+                else if (!title.isEmpty()) titles.put(link,title);
+                queue.add(link);
             }
         }
         int more = in.read();
         if (local && more == PUBLIC) {
-            int open = count(in, LIMIT);
-            for (int i = 0; i < open; i++) {
-                Item item = result.items.get(in.readUTF());
-                String title = in.readUTF(), pub = in.readUTF();
-                if (item == null || !item.title.isEmpty() || title.isBlank() || title.length() > 500 || pub.length() > 200) throw new IOException();
+            for (expected = count(in, LIMIT); expected > 0; expected--) {
+                String link = words(in), title = words(in), pub = words(in);
+                Item item = link == null ? null : items.get(link);
+                // Without its post a public title says nothing, and the post is already counted.
+                if (item == null) continue;
+                if (!item.title.isEmpty() || title == null || pub == null || title.isBlank() || title.length() > 500 || pub.length() > 200) { skip(); continue; }
                 item.title = title;
                 item.pub = pub;
             }
             more = in.read();
         }
-        if (more != -1) throw new IOException();
-        return result;
+        if (more != -1) throw new Lost();
     }
+
+    /** A setting can only name a category that is there. */
+    private String known(String tag) { return tag != null && colors.containsKey(tag) ? tag : ""; }
 
     private static String html(String s) {
         return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");

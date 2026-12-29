@@ -148,6 +148,7 @@ final class Erasure {
             new android.util.AtomicFile(shelf).delete();
             // The atomic writer keeps its spare copy beside the file under one of these names.
             for (String end : new String[]{"", ".new", ".bak"}) clean &= gone(new File(home, "shelf-" + owner + end));
+            for (File aside : Shelf.asides(home, owner)) clean &= gone(aside);
             // A download that was just stopped may still be putting its file in place.
             synchronized (Downloads.class) { clean &= gone(new File(home, "episodes-" + owner)); }
             clean &= Copies.erase(home, owner);

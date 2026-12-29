@@ -24,6 +24,10 @@ final class Shelf {
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     Library book;
     private boolean closed, damaged;
+    /** Some entries couldn't be read. Until the person changes the list, its file stays exactly as it was found. */
+    private Library partial;
+    /** The same for the thread that writes: the file still holds something this list doesn't. */
+    private boolean unread;
     private final List<java.util.function.Consumer<Boolean>> waiting = new ArrayList<>();
     final Downloads downloads;
     /** The open list of downloads, which shows this account's history and so closes with it. */
@@ -52,6 +56,8 @@ final class Shelf {
                     loaded = new Library();
                 }
                 Library result = loaded;
+                unread = result.skipped > 0 || result.cut;
+                boolean some = unread;
                 Map<String, JSONObject> looked = new HashMap<>();
                 looks().getAll().forEach((link, look) -> { if (result.items.containsKey(link) && look instanceof String text) looked.put(link, parse(text)); });
                 Map<String, JSONObject> next = new HashMap<>();
@@ -70,10 +76,12 @@ final class Shelf {
                     names.putAll(titled);
                     // Opening only reads. What began leaves Up next here, and the file follows with the next change.
                     book.queue.removeAll(started());
+                    if (some) partial = result;
                     answer(true);
                     if (closed) return;
                     tell();
-                    app.libraryReady(this, owner, result.checkAtLaunch);
+                    if (some) reader.notice(missing());
+                    app.libraryReady(this, owner, result.checkAtLaunch && !some);
                 });
             } catch (IOException | SecurityException invalid) {
                 handler.post(() -> {
@@ -112,6 +120,40 @@ final class Shelf {
 
     boolean loaded() { return book != null; }
 
+    /** Says how much of the list is missing, or null when nothing is. */
+    String missing() {
+        if (partial == null) return null;
+        int lost = partial.skipped;
+        String end = " The original file is kept.";
+        if (lost == 0) return "The end of your saved list couldn't be read." + end;
+        return (partial.cut ? "At least " : "") + lost + (lost == 1 ? " saved entry" : " saved entries") + " couldn't be read or lost a part." + end;
+    }
+
+    /** Copies of files that held entries nobody could read. */
+    static File[] asides(File home, String owner) {
+        File[] found = home.listFiles((at, name) -> name.startsWith("shelf-" + owner + ".aside"));
+        return found == null ? new File[0] : found;
+    }
+
+    /** Keeps the bytes of a list that couldn't be read whole, before the person's own change replaces it. */
+    private void putAside() throws IOException {
+        File from = file.getBaseFile();
+        byte[] bytes = java.nio.file.Files.readAllBytes(from.toPath());
+        for (File kept : asides(app.getNoBackupFilesDir(), owner))
+            if (Arrays.equals(bytes, java.nio.file.Files.readAllBytes(kept.toPath()))) return;
+        File to = new File(from.getPath() + ".aside-" + System.currentTimeMillis());
+        try {
+            try (FileOutputStream out = new FileOutputStream(to)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+            if (!Arrays.equals(bytes, java.nio.file.Files.readAllBytes(to.toPath()))) throw new IOException("Not copied");
+        } catch (IOException failure) {
+            to.delete();
+            throw failure;
+        }
+    }
+
     boolean ready() {
         if (!closed && book == null) reader.notice(damaged ? "Saved posts can't be read. The file was left as it is." : "Saved posts are still opening. Try again in a moment.");
         return !closed && book != null;
@@ -144,6 +186,7 @@ final class Shelf {
         worker.execute(() -> {
             FileOutputStream out = null;
             try {
+                if (unread) putAside();
                 out = file.startWrite();
                 BufferedOutputStream buffer = new BufferedOutputStream(out);
                 snapshot.write(buffer, true, true);
@@ -153,6 +196,13 @@ final class Shelf {
                 if (!base.isFile() || new File(base.getPath() + ".new").exists() || new File(base.getPath() + ".bak").exists())
                     throw new IOException("Not replaced");
                 written = true;
+                if (unread) {
+                    unread = false;
+                    app.main.execute(() -> {
+                        partial = null;
+                        if (!closed) pages.redraw();
+                    });
+                }
                 if (keepLooks(snapshot.items.keySet(), fresh)) app.main.execute(() -> fresh.forEach(staged::remove));
                 if (!settled.isEmpty()) app.main.execute(() -> forgetStarted(settled));
                 boolean gone = clean == null || clean.getAsBoolean();
@@ -180,6 +230,10 @@ final class Shelf {
         copies.returned(book.items.keySet());
         note();
         persist(clean, then);
+        draw();
+    }
+
+    private void draw() {
         tell();
         reader.cards.savesChanged();
         reader.bars.draw();
@@ -517,7 +571,11 @@ final class Shelf {
         book.checkAtLaunch = false;
         book.importTag = book.defaultTag = "";
         int before = copies.now();
-        changed(() -> copies.clear(before), gone -> {
+        changed(() -> {
+            boolean clean = copies.clear(before);
+            for (File aside : asides(app.getNoBackupFilesDir(), owner)) clean &= Erasure.gone(aside);
+            return clean;
+        }, gone -> {
             reader.prefs.edit().remove("new-titles-" + owner).apply();
             names.clear();
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
@@ -640,7 +698,9 @@ final class Shelf {
 
     /** An episode that begins leaves Up next. */
     void began() {
-        if (opened() && book.queue.removeAll(started())) changed();
+        if (!opened() || !book.queue.removeAll(started())) return;
+        // Nobody asked for this change, so a file with entries that can't be read isn't replaced for it.
+        if (partial != null) draw(); else changed();
     }
 
     private Set<String> started() { return Set.copyOf(marks().getStringSet("started", Set.of())); }
