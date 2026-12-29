@@ -633,6 +633,7 @@ final class Reader {
     }
 
     void destination(String path) {
+        you.moved(path);
         if (!destination.equals(path)) {
             Filters saved = previous.get(path);
             localQuery = saved == null ? "" : saved.query;
@@ -1122,6 +1123,7 @@ final class Reader {
                 for (int i = 0; i < rows.length(); i++) app.shelf.seen(rows.optJSONObject(i), "");
             }
             health.put(part(data.optString("path")), "Working");
+            you.compare(data.optString("path"), data.optJSONObject("about"));
             artwork.from(null);
             gone = asked = "";
         }

@@ -120,29 +120,39 @@ final class You {
 
     // Profiles
 
-    /** The person's own profile as it was when they went to change it on Substack. */
-    private JSONObject before;
-    private String editor;
-    private long left;
+    /** The person's own profile as it was when they went to change it on Substack. It lasts for that one visit. */
+    private static final class Editing {
+        final String owner, path;
+        final JSONObject before;
+        boolean opened, back;
+        Editing(String owner, String path, JSONObject before) { this.owner = owner; this.path = path; this.before = before; }
+    }
+    private Editing editing;
 
     private void edit(JSONObject about) {
-        before = about;
-        editor = app.owner();
-        left = android.os.SystemClock.elapsedRealtime();
-        app.verifiedVisit(null, "Choose Edit profile");
+        Editing now = editing = new Editing(app.owner(), reader.destination, about);
+        app.verifiedVisit(null, "Choose Edit profile", () -> now.opened = true);
     }
 
-    /** Says that a change is saved only once Substack shows it. A part it leaves out says nothing. */
-    private void compare(JSONObject about) {
-        if (before == null || editor == null || !editor.equals(app.owner()) || android.os.SystemClock.elapsedRealtime() - left > 1_800_000) { before = null; return; }
+    /** Substack came on the screen or left it. Only the visit that Edit profile opened says anything about the profile. */
+    void website(boolean visible) {
+        if (editing == null) return;
+        if (!visible && editing.opened && !editing.back) editing.back = true;
+        else if (!visible || editing.back) editing = null;
+    }
+
+    /** The person went to another page, so what they see there no longer answers that visit. */
+    void moved(String path) { if (editing != null && editing.back && !editing.path.equals(path)) editing = null; }
+
+    /** Says that something changed once Substack shows it. An empty part counts when Substack said that it is empty. */
+    void compare(String path, JSONObject about) {
+        if (editing == null || !editing.back || about == null || !editing.path.equals(path) || !editing.owner.equals(app.owner())) return;
         boolean changed = false;
-        for (String part : new String[]{"name", "bio", "face"}) {
-            String old = before.optString(part), now = about.optString(part);
-            changed |= !old.isEmpty() && !now.isEmpty() && !old.equals(now);
-        }
+        for (String part : new String[]{"name", "bio", "face"})
+            changed |= editing.before.has(part) && about.has(part) && !editing.before.optString(part).equals(about.optString(part));
         if (!changed) return;
-        before = null;
-        reader.app.main.execute(() -> { if (reader.page != null && reader.own()) reader.notice("Profile saved"); });
+        editing = null;
+        app.main.execute(() -> { if (reader.page != null && reader.own()) reader.notice("Profile changed"); });
     }
 
     /** The top of a profile page, above its rows. */
@@ -151,7 +161,6 @@ final class You {
         LinearLayout box = kit.column();
         JSONObject about = page.optJSONObject("about");
         if (about != null && !about.optString("name").isEmpty()) {
-            if (reader.own()) compare(about);
             box.addView(card(about));
         }
         if (about == null || !about.optBoolean("blocked")) box.addView(reader.bars.shelves(reader.destination));

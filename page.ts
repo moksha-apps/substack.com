@@ -615,6 +615,8 @@ function learnPerson(person: Json, byline: boolean) {
   if (known && whole && readAt >= Number(known.at ?? 0))
     for (const [name, said] of [['follows', person.isFollowing], ['subscribed', person.isSubscribed], ['followsYou', person.followsViewer], ['messages', person.can_dm]])
       if (typeof said !== 'boolean' && !outdated(known, name, readAt)) delete known[name];
+  // An empty text or picture is an answer too, but only the profile's own newest record can give it.
+  const newest = whole && readAt >= Number(known?.at ?? 0);
   remember(people, id, {
     id: person.id, name: words(person.name, 120), face: asset(person.photo_url, 320), bio: words(person.bio, 700),
     followers: count(person.followerCount), subscribers: words(person.subscriberCountString, 60),
@@ -624,6 +626,8 @@ function learnPerson(person: Json, byline: boolean) {
     messages: typeof person.can_dm === 'boolean' ? person.can_dm : undefined,
     ...publicationFact(person.primaryPublication),
   });
+  if (newest) for (const [name, said] of [['bio', person.bio], ['face', person.photo_url]])
+    if (said === null || typeof said === 'string' && !said.trim()) people.get(id)![name] = '';
 }
 
 /** Whom the reader blocked, by number. Unknown until the site says. */

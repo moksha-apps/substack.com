@@ -447,6 +447,7 @@ public final class MainActivity extends ComponentActivity {
         if (session == null) return;
         if (signal instanceof SessionSignal.Website site) {
             website = site.getVisible();
+            reader.you.website(website);
             playback.prompted();
             if (website) {
                 out = chosen = false;
