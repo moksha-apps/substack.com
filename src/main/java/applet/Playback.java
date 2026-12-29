@@ -642,7 +642,7 @@ final class Playback implements Tape.Screen {
         muting = muted;
         if (muted) {
             quiet = true;
-            app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().putBoolean("quiet-" + app.slot, true).apply();
+            Prefs.of(app, "sound").edit().putBoolean("quiet-" + app.slot, true).apply();
         }
         Session client = app.session;
         if (client == null) return; // The next session of this slot opens muted.
@@ -657,7 +657,7 @@ final class Playback implements Tape.Screen {
             }
             if (confirmed) {
                 quiet = false;
-                app.getSharedPreferences("sound", Context.MODE_PRIVATE).edit().remove("quiet-" + app.slot).apply();
+                Prefs.of(app, "sound").edit().remove("quiet-" + app.slot).apply();
             }
             restored.accept(confirmed);
         }, app.main);
@@ -862,7 +862,7 @@ final class Playback implements Tape.Screen {
     void connected() {
         pausing = false; // The pages of the session before are gone.
         sheet = "";
-        if (!PAGES || app.getSharedPreferences("sound", Context.MODE_PRIVATE).getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
+        if (!PAGES || Prefs.of(app, "sound").getBoolean("quiet-" + app.slot, false)) setQuiet(true, "", null);
     }
 
     void refreshMetrics() { if (player != null) player.refreshMetrics(); }

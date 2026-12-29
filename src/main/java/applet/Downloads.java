@@ -41,7 +41,9 @@ final class Downloads {
         /** Added by the setting and not by a tap, so the setting and the connection are looked at before every request. */
         final boolean automatic;
         private volatile HttpsURLConnection connection;
-        Job(String id, JSONObject row, boolean automatic) { this.id = id; this.row = row; this.automatic = automatic; }
+        /** The person gave up an earlier download that can't be read. */
+        final boolean replace;
+        Job(String id, JSONObject row, boolean automatic, boolean replace) { this.id = id; this.row = row; this.automatic = automatic; this.replace = replace; }
     }
 
     /** Temporary files that a download in this process still writes. */
@@ -71,7 +73,7 @@ final class Downloads {
         this.reader = reader;
         this.owner = owner;
         this.worker = worker;
-        index = reader.app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE);
+        index = Prefs.of(reader.app, "downloads-" + owner);
         folder = new File(reader.app.getNoBackupFilesDir(), "episodes-" + owner);
         worker.execute(() -> {
             LinkedHashMap<String, JSONObject> found = new LinkedHashMap<>();
@@ -129,7 +131,7 @@ final class Downloads {
             if (row == null || !Access.marked(row) || !row.optString("sound").equals(about.optString("sound"))
                 || !row.optString("job").equals(about.optString("job")) || row.optLong("bytes") != about.optLong("bytes")) return;
             row.remove(Access.MARK);
-            app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
+            Prefs.of(app, "downloads-" + owner).edit().putString(id, row.toString()).apply();
         }
     }
 
@@ -263,7 +265,7 @@ final class Downloads {
 
     private static JSONObject stored(android.content.Context app, String owner, String id) {
         try {
-            String saved = app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).getString(id, null);
+            String saved = Prefs.of(app, "downloads-" + owner).getString(id, null);
             return saved == null ? null : new JSONObject(saved);
         } catch (JSONException | ClassCastException damaged) { return null; }
     }
@@ -326,19 +328,36 @@ final class Downloads {
     }
 
     /** Quietly means that the setting asks and not a tap. */
-    void start(JSONObject row, boolean quietly) {
+    void start(JSONObject row, boolean quietly) { start(row, quietly, false); }
+
+    /** An earlier download can still be there with a record that doesn't read or doesn't fit it. */
+    private boolean unreadable(String id) {
+        synchronized (Downloads.class) {
+            return find(reader.app, owner, id) == null
+                && (index.contains(id) && stored(reader.app, owner, id) == null || file(id).exists() || spare(id).exists());
+        }
+    }
+
+    private void start(JSONObject row, boolean quietly, boolean replace) {
         if (quietly && !allowed()) return;
         String id = id(row);
         if (closed || has(row) || busy(row) || !offered(row)) return;
         if (!loaded) { if (!quietly) reader.notice("Downloads are still opening. Try again in a moment."); return; }
         if (reader.app.offline()) { if (!quietly) reader.notice("You're offline. Download this when you're connected."); return; }
+        if (!replace && unreadable(id)) {
+            // What is there stays until the person gives it up.
+            if (!quietly) reader.readerDialog().setTitle("Replace the earlier download?")
+                .setMessage("This phone has a download of this episode that can't be read. A new one takes its place once it is whole.")
+                .setNegativeButton("Keep it", null).setPositiveButton("Replace", (d, i) -> { if (!closed) start(row, false, true); }).show();
+            return;
+        }
         JSONObject copy = new JSONObject();
         try {
             for (String name : new String[]{"target", "headline", "text", "pub", "home", "author", "cover", "src", "seconds", "when", "stamp", "sound"})
                 if (row.has(name)) copy.put(name, row.get(name));
             copy.put("kind", "episode");
         } catch (JSONException impossible) { return; }
-        jobs.put(id, new Job(id, copy, quietly));
+        jobs.put(id, new Job(id, copy, quietly, replace));
         if (!quietly) reader.notice("Downloading", "View", reader::downloads);
         next();
         changed();
@@ -413,8 +432,8 @@ final class Downloads {
             kept.put(job.id, job.row);
             if (!job.stopped) reader.notice("Downloaded", "View", reader::downloads);
         } else if (job.stopped) { /* Nothing of it is left. */ }
-        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false));
-        else reader.notice(UNKEPT, "Try again", () -> start(job.row, false));
+        else if (!problem.isEmpty()) reader.notice(problem, "Try again", () -> start(job.row, false, job.replace));
+        else reader.notice(UNKEPT, "Try again", () -> start(job.row, false, job.replace));
         reader.downloaded();
         next();
         changed();
@@ -439,6 +458,7 @@ final class Downloads {
     private boolean list(File part, Job job) {
         JSONObject listed = find(reader.app, owner, job.id);
         if (listed != null) { job.row = listed; return true; }
+        if (!job.replace && unreadable(job.id)) return false;
         if (job.received <= 0 || part.length() != job.received || !settle(job.id)) return false;
         boolean before = file(job.id).exists();
         // A record without its file must not name the new one.

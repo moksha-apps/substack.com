@@ -145,7 +145,7 @@ public final class MainActivity extends ComponentActivity {
         worker.execute(() -> {
             String id = Pictures.take(getApplicationContext(), owner, from);
             boolean kept = id != null && !Erasure.closed(owner) && (article < 0 ? NoteDraft.storage(this, owner).edit().putString("picked", id)
-                : getSharedPreferences("article-" + owner, MODE_PRIVATE).edit().putString(ArticleDraft.prefix(article) + "picked", id)).commit();
+                : Prefs.of(this, "article-" + owner).edit().putString(ArticleDraft.prefix(article) + "picked", id)).commit();
             main.execute(() -> {
                 if (isDestroyed()) return;
                 if (!kept) reader.notice("That picture couldn’t be opened.");
@@ -360,7 +360,8 @@ public final class MainActivity extends ComponentActivity {
                 reader.places.comeBack(left);
             }
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
-            else navigate(path.startsWith("/inbox/") ? "/inbox" : "/");
+            // Podcasts is a tab of its own, though its address lies below Inbox. Every tab goes back to Home.
+            else navigate(path.startsWith("/inbox/") && !path.equals("/inbox/podcasts") ? "/inbox" : "/");
             if (over != null) over.run();
         }
     };
@@ -391,10 +392,16 @@ public final class MainActivity extends ComponentActivity {
             if (returnable(before) && !prefs.contains("visiting-" + slot)) {
                 path = before;
                 if (routes != null) for (String route : routes) if (returnable(route)) history.addLast(route);
+                // Opening a post can mark it read, so that waits for the person. The list it came from opens instead.
+                if (isDetail(path)) {
+                    reopen = path;
+                    reopenFor = saved.getString("owner", "");
+                    while (isDetail(path)) path = history.isEmpty() ? "/" : history.removeLast();
+                }
             }
             way(!path.equals("/"));
             reader.destination(path);
-            if (path.equals(before)) reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
+            if (path.equals(before) || !reopen.isEmpty()) reader.restorePosition(saved, path);
             dirty = true;
         }
         root.addView(reader.screen);
@@ -706,6 +713,7 @@ public final class MainActivity extends ComponentActivity {
 
     void navigate(String target) {
         if (sensitive(target)) { reader.openSection(target); return; }
+        reopen = "";
         trip = null;
         due = null;
         if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
@@ -993,12 +1001,14 @@ public final class MainActivity extends ComponentActivity {
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             reader.downloaded(); // Marks show from here on, also on a page that was there before.
-                            if (owner.equals(failedDraft)) {
+                            boolean unsaved = owner.equals(failedDraft);
+                            if (unsaved) {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");
                             }
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
+                            if (!unsaved) offerReopen(owner);
                         }
                         if (firstProof) { askAgain(); if (!shut) oldChange(); }
                         copySaves();
@@ -1040,7 +1050,20 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private SharedPreferences commentActions(String scope) {
-        return getSharedPreferences("comments-" + scope, MODE_PRIVATE);
+        return Prefs.of(this, "comments-" + scope);
+    }
+
+    /** The post that was open when the system closed the applet, and whose it was. */
+    private String reopen = "", reopenFor = "";
+
+    private void offerReopen(String owner) {
+        String route = reopen;
+        reopen = "";
+        if (route.isEmpty() || !owner.equals(reopenFor) || isDetail(path) || articleDraft != null && articleDraft.editing()
+            || draft != null && draft.editing()) return;
+        reader.notice(route.contains("/note/") ? "You had a note open" : "You had an article open", "Open", () -> {
+            if (owner.equals(observedScope) && !heldBack()) navigate(route);
+        });
     }
 
     private void resumeEditor(String owner, long ticket) {
@@ -1212,7 +1235,7 @@ public final class MainActivity extends ComponentActivity {
                 if (!editor.isShowing()) return;
                 site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
             } else if (!heldBack()) {
-                reader.talk.compose(id, getSharedPreferences("replies-" + owner, MODE_PRIVATE), replyKey(route, id), worker, () -> failedDraft = owner);
+                reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker, () -> failedDraft = owner);
             }
         }, main);
     }
@@ -1242,7 +1265,7 @@ public final class MainActivity extends ComponentActivity {
                 reopenArticle();
                 return;
             }
-            SharedPreferences storage = getSharedPreferences("article-" + owner, MODE_PRIVATE);
+            SharedPreferences storage = Prefs.of(this, "article-" + owner);
             if (index < 0 || index >= ArticleDraft.COUNT) {
                 int free = ArticleDraft.free(storage);
                 if (free < 0) {
@@ -1268,7 +1291,7 @@ public final class MainActivity extends ComponentActivity {
         PostPlan plan = articleDraft.settings();
         DraftText.Article words = articleDraft.unsaved();
         if (words == null) { writeArticle(articleDraft.index); return; }
-        articleDraft = new ArticleDraft(this, reader, articleDraft.index, getSharedPreferences("article-" + owner, MODE_PRIVATE),
+        articleDraft = new ArticleDraft(this, reader, articleDraft.index, Prefs.of(this, "article-" + owner),
             worker, () -> failedDraft = owner, () -> current(ticket) && owner.equals(observedScope));
         articleDraft.show();
         articleDraft.recover(words, plan);
@@ -1342,7 +1365,10 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** The account last proved in this slot. */
-    private void remember(String owner) { prefs().edit().putString("keeper-" + slot, owner).remove("suspended-" + slot).apply(); }
+    private void remember(String owner) {
+        if (owner.equals(keeper()) && !prefs().contains("suspended-" + slot)) return;
+        prefs().edit().putString("keeper-" + slot, owner).remove("suspended-" + slot).apply();
+    }
 
     /** The person opened Saved themselves while no account was proved. A visit to the site or an answer from it ends that. */
     private boolean chosen;
@@ -1839,8 +1865,11 @@ public final class MainActivity extends ComponentActivity {
         if (switching) return;
         out.putInt("slot", slot);
         if (sensitive(path) || path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;
-        out.putString("route", path);
-        out.putStringArrayList("history", new java.util.ArrayList<>(history));
+        out.putString("route", reopen.isEmpty() ? path : reopen);
+        out.putString("owner", observedScope != null ? observedScope : reopen.isEmpty() ? keeper() : reopenFor);
+        java.util.ArrayList<String> behind = new java.util.ArrayList<>(history);
+        if (!reopen.isEmpty()) behind.add(path);
+        out.putStringArrayList("history", behind);
         reader.savePosition(out);
     }
 
@@ -1856,7 +1885,7 @@ public final class MainActivity extends ComponentActivity {
         read(false);
     }
     private SharedPreferences interruption(String owner) {
-        return getSharedPreferences("editor-interruption-" + owner, MODE_PRIVATE);
+        return Prefs.of(this, "editor-interruption-" + owner);
     }
 
     private void rememberEditor() {

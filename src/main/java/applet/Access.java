@@ -13,7 +13,7 @@ import org.json.JSONObject;
  */
 final class Access {
     /** Kept with a record that passed. Records from before this test carry other marks, which no longer count. */
-    static final String MARK = "openToAll";
+    static final String MARK = "openToEveryone";
 
     /**
      * Whether everyone may see a post. Unknown means that the answer left something out, and conflict that it

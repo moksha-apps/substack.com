@@ -369,7 +369,7 @@ final class Talk {
 
     boolean hasDraft(String id) {
         String owner = app.owner();
-        return owner != null && app.getSharedPreferences("replies-" + owner, android.content.Context.MODE_PRIVATE)
+        return owner != null && Prefs.of(app, "replies-" + owner)
             .contains(MainActivity.replyKey(reader.destination, id));
     }
 

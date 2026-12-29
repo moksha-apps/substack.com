@@ -16,6 +16,12 @@ final class Prefs implements SharedPreferences {
         return new Prefs(context.getSharedPreferences(name, Context.MODE_PRIVATE));
     }
 
+    /** Whether a set may be written here. A value of another type is damaged, and it stays as it is. */
+    static boolean holds(SharedPreferences store, String key) {
+        Object value = store.getAll().get(key);
+        return value == null || value instanceof Set;
+    }
+
     private static <T> T read(Supplier<T> value, T usual) {
         try { return value.get(); } catch (ClassCastException other) { return usual; }
     }

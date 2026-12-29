@@ -707,7 +707,7 @@ final class Tape {
         var store = Prefs.of(context, "reading-marks-" + owner);
         Set<String> all = new HashSet<>(store.getStringSet("started", Set.of()));
         all.add(link);
-        store.edit().putStringSet("started", all).apply();
+        if (Prefs.holds(store, "started")) store.edit().putStringSet("started", all).apply();
         if (screen != null) screen.began();
     }
 

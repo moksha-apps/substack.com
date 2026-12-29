@@ -162,6 +162,7 @@ final class Shelf {
         if (!ready()) return;
         // A post that is saved again keeps its offline copy, however it came back.
         copies.returned(book.items.keySet());
+        note();
         persist(clean, then);
         tell();
         reader.cards.savesChanged();
@@ -204,21 +205,36 @@ final class Shelf {
     }
 
     /** A saved title may date from a looser test or from a restored file, so the links that passed this one are listed apart. */
-    boolean open(Library.Item item) { return !item.title.isEmpty() && !withheld(item.link) && titles().contains(print(item)); }
+    boolean open(Library.Item item) { return !item.title.isEmpty() && !withheld(item.link) && (proven.contains(print(item)) || titles().contains(print(item))); }
 
     private static String print(Library.Item item) {
         return item.link + "|" + Integer.toHexString((item.title + "\n" + item.pub).hashCode());
     }
 
-    private Set<String> titles() { return reader.prefs.getStringSet("open-titles-" + owner, Set.of()); }
+    private Set<String> titles() { return reader.prefs.getStringSet(TITLES + owner, Set.of()); }
 
-    private void confirm(Library.Item item) {
-        if (item.title.isEmpty() || open(item)) return;
-        // Entries of posts that were removed or renamed since go at the same time.
-        Set<String> now = new java.util.HashSet<>();
-        for (Library.Item one : book.items.values()) if (open(one)) now.add(print(one));
-        now.add(print(item));
-        reader.prefs.edit().putStringSet("open-titles-" + owner, now).apply();
+    /** Titles that passed the test in use now. Those an earlier test passed are listed under another name and no longer count. */
+    static final String TITLES = "proven-titles-";
+
+    /** What Substack showed to everyone since this list opened. It is written down with the person's next change. */
+    private final Set<String> proven = new HashSet<>(), lifted = new HashSet<>();
+
+    private void confirm(Library.Item item) { if (!item.title.isEmpty()) proven.add(print(item)); }
+
+    /** Adds what was learned to what is written down. The entries that are there already all stay. */
+    private void note() {
+        var edit = reader.prefs.edit();
+        Set<String> titles = new HashSet<>(titles()), shut = new HashSet<>(barred());
+        if (titles.addAll(proven) && Prefs.holds(reader.prefs, TITLES + owner)) edit.putStringSet(TITLES + owner, titles);
+        if (shut.removeAll(lifted) && Prefs.holds(reader.prefs, "withheld-" + owner)) edit.putStringSet("withheld-" + owner, shut);
+        edit.apply();
+    }
+
+    /** A post that was removed for good leaves its title behind nowhere. */
+    private void forgetTitle(String link) {
+        proven.removeIf(one -> one.startsWith(link + "|"));
+        Set<String> left = new HashSet<>(titles());
+        if (left.removeIf(one -> one.startsWith(link + "|"))) reader.prefs.edit().putStringSet(TITLES + owner, left).apply();
     }
 
     /**
@@ -240,14 +256,19 @@ final class Shelf {
     }
 
     /** Whether Substack said that this saved post is no longer open to everyone. Without a proved account it then stays shut. */
-    boolean withheld(String link) { return reader.prefs.getStringSet("withheld-" + owner, Set.of()).contains(link); }
+    boolean withheld(String link) {
+        // A list that can't be read may name any post, so it counts for each one Substack hasn't opened since.
+        return !lifted.contains(link) && (barred().contains(link) || !Prefs.holds(reader.prefs, "withheld-" + owner));
+    }
 
+    private Set<String> barred() { return reader.prefs.getStringSet("withheld-" + owner, Set.of()); }
+
+    /** A post that closed is written down at once. One that opened again only counts here until the next change. */
     private void withhold(String link, boolean on) {
-        if (withheld(link) == on) return;
-        Set<String> now = new HashSet<>(reader.prefs.getStringSet("withheld-" + owner, Set.of()));
-        now.retainAll(book.items.keySet());
-        if (on) now.add(link); else now.remove(link);
-        reader.prefs.edit().putStringSet("withheld-" + owner, now).apply();
+        if (!on) { lifted.add(link); return; }
+        lifted.remove(link);
+        Set<String> now = new HashSet<>(barred());
+        if (now.add(link) && Prefs.holds(reader.prefs, "withheld-" + owner)) reader.prefs.edit().putStringSet("withheld-" + owner, now).apply();
     }
 
     /**
@@ -367,7 +388,7 @@ final class Shelf {
         Runnable lapsed = () -> {
             copies.remove(left, leaving);
             Shelf now = app.shelf;
-            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) forgetName(link);
+            for (String link : left) if (now == null || !now.owner.equals(owner) || !now.has(link)) { forgetName(link); forgetTitle(link); }
         };
         Runnable undo = () -> {
             // Another page may have opened its own shelf for this account since.
@@ -535,7 +556,7 @@ final class Shelf {
 
     private void forgetStarted(Set<String> links) {
         Set<String> left = new HashSet<>(marks().getStringSet("started", Set.of()));
-        if (left.removeAll(links)) marks().edit().putStringSet("started", left).apply();
+        if (left.removeAll(links) && Prefs.holds(marks(), "started")) marks().edit().putStringSet("started", left).apply();
     }
 
     void browse() { if (ready()) pages.home(); }

@@ -17,7 +17,7 @@ final class OldChange {
         this.route = route;
     }
 
-    private static SharedPreferences store(Context context, String owner) { return context.getSharedPreferences("changes-" + owner, Context.MODE_PRIVATE); }
+    private static SharedPreferences store(Context context, String owner) { return Prefs.of(context, "changes-" + owner); }
 
     /** The change this account hasn't put away, or null. */
     static OldChange of(Context context, String owner) {

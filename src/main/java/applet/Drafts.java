@@ -36,7 +36,7 @@ final class Drafts {
         this.live = live;
         kit = reader.kit;
         notes = NoteDraft.storage(app, owner);
-        articles = app.getSharedPreferences("article-" + owner, MainActivity.MODE_PRIVATE);
+        articles = Prefs.of(app, "article-" + owner);
         top = new FrameLayout(app);
         body = new FrameLayout(app);
     }
@@ -44,7 +44,7 @@ final class Drafts {
     /** How many notes and articles wait for this account. */
     static int count(MainActivity app, String owner) {
         int all = NoteDraft.kept(NoteDraft.storage(app, owner)).size();
-        SharedPreferences articles = app.getSharedPreferences("article-" + owner, MainActivity.MODE_PRIVATE);
+        SharedPreferences articles = Prefs.of(app, "article-" + owner);
         for (int i = 0; i < ArticleDraft.COUNT; i++) if (!ArticleDraft.read(articles, ArticleDraft.prefix(i)).empty() || articles.contains(ArticleDraft.prefix(i) + "settings")) all++;
         return all;
     }

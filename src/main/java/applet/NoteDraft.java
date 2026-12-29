@@ -57,7 +57,7 @@ final class NoteDraft {
     }
 
     static SharedPreferences storage(MainActivity app, String scope) {
-        return app.getSharedPreferences("note-" + scope, MainActivity.MODE_PRIVATE);
+        return Prefs.of(app, "note-" + scope);
     }
 
     // Notes put aside. The working copy stays under "body"; the others wait in "kept".

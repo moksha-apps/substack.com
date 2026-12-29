@@ -155,7 +155,7 @@ final class Pictures {
         if (files == null || files.length == 0) return;
         StringBuilder named = new StringBuilder();
         for (String store : new String[]{"note-", "article-"}) {
-            SharedPreferences prefs = app.getSharedPreferences(store + owner, Context.MODE_PRIVATE);
+            SharedPreferences prefs = Prefs.of(app, store + owner);
             for (Object value : prefs.getAll().values()) if (value instanceof String words) named.append(words).append('\n');
         }
         long now = System.currentTimeMillis();
