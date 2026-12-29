@@ -17,7 +17,7 @@ final class Positions {
 
     private Positions(Context app, String owner) {
         this.owner = owner;
-        store = app.getSharedPreferences("reading-marks-" + owner, Context.MODE_PRIVATE);
+        store = Prefs.of(app, "reading-marks-" + owner);
         heard = new EpisodeProgress(store.getString("episodes", ""));
     }
 

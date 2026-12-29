@@ -387,7 +387,7 @@ final class Shelf {
     }
 
     private android.content.SharedPreferences marks() {
-        return app.getSharedPreferences("reading-marks-" + owner, android.content.Context.MODE_PRIVATE);
+        return Prefs.of(app, "reading-marks-" + owner);
     }
 
     /** Episodes that began leave Up next, also those that began while the list was closed. */

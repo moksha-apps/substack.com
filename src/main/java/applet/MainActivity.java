@@ -274,7 +274,7 @@ public final class MainActivity extends ComponentActivity {
         super.onCreate(saved);
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         DebugControls.install(this);
-        SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
+        SharedPreferences prefs = prefs();
         slot = Accounts.selected(this, prefs);
         getOnBackPressedDispatcher().addCallback(this, back);
         root = new FrameLayout(this);
@@ -289,13 +289,15 @@ public final class MainActivity extends ComponentActivity {
         }
         String key = "profile-" + slot, stored = prefs.getString(key, null), profile = stored == null ? Accounts.fresh() : stored;
         if (saved != null && saved.getInt("slot") == slot) {
-            path = saved.getString("route", "/");
+            String before = saved.getString("route");
             var routes = saved.getStringArrayList("history");
-            if (sensitive(path)) path = "/";
-            if (routes != null) for (String route : routes) if (!sensitive(route)) history.addLast(route);
+            if (returnable(before)) {
+                path = before;
+                if (routes != null) for (String route : routes) if (returnable(route)) history.addLast(route);
+            }
             back.setEnabled(!path.equals("/"));
             reader.destination(path);
-            reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
+            if (path.equals(before)) reader.restorePosition(saved, isDetail(path) && !history.isEmpty() ? history.peekLast() : path);
             dirty = true;
         }
         root.addView(reader.screen);
@@ -511,6 +513,12 @@ public final class MainActivity extends ComponentActivity {
 
     static boolean isProfile(String route) {
         return route.matches("/@[-a-zA-Z0-9_.]+(?:/(?:posts|likes|replies|reads))?");
+    }
+
+    /** The pages a saved state may bring back. Searches, messages, activity and anything unknown start at Home. */
+    private static boolean returnable(String route) {
+        return route != null && (Topics.feed(route) || Topics.branch(route) || isDetail(route) || isProfile(route) || isPodcastList(route)
+            || route.equals("/podcasts") || java.util.Arrays.asList(Bars.INBOX).contains(route) || java.util.Arrays.asList(Bars.PODCASTS).contains(route));
     }
 
     static boolean sensitive(String target) {
@@ -1122,7 +1130,13 @@ public final class MainActivity extends ComponentActivity {
 
     // Signing out, and what stays readable without an account
 
-    private SharedPreferences prefs() { return getSharedPreferences("reader", MODE_PRIVATE); }
+    private SharedPreferences prefs() { return Prefs.of(this, "reader"); }
+
+    /** Closed until Substack answers. A value that can't be read keeps it closed too. */
+    private boolean suspended() {
+        Object value = prefs().getAll().get("suspended-" + slot);
+        return value != null && !Boolean.FALSE.equals(value);
+    }
 
     /** The account last proved in this slot. */
     private void remember(String owner) { prefs().edit().putString("keeper-" + slot, owner).remove("suspended-" + slot).apply(); }
@@ -1137,7 +1151,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Opens saved posts and downloads of the remembered account when Substack can't answer. */
     private boolean openKept() {
-        if (shelf == null && hasKept() && (chosen || !prefs().getBoolean("suspended-" + slot, false))) {
+        if (shelf == null && hasKept() && (chosen || !suspended())) {
             String owner = keeper();
             reader.verifyOwner(owner);
             playback.attach(owner);
@@ -1528,7 +1542,7 @@ public final class MainActivity extends ComponentActivity {
         switching = true;
         int previous = this.slot;
         CompletableFuture.supplyAsync(() -> {
-            SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
+            SharedPreferences prefs = prefs();
             if (prefs.edit().putInt("slot", slot).putInt("from", previous).commit()) return true;
             prefs.edit().putInt("slot", previous).commit();
             return false;

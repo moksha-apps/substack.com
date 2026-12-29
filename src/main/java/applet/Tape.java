@@ -356,7 +356,7 @@ final class Tape {
     }
 
     private double rate() {
-        return context.getSharedPreferences("reader", Context.MODE_PRIVATE).getFloat("speed", 1);
+        return Prefs.of(context, "reader").getFloat("speed", 1);
     }
 
     /** Looks at the sound and acts on what was asked for. It runs after every change and while something plays. */
@@ -406,7 +406,7 @@ final class Tape {
         for (String one : queue.keySet()) if (id.equals(Downloads.id(one))) link = one;
         if (link == null) return;
         queue.remove(link);
-        var store = context.getSharedPreferences("reading-marks-" + owner, Context.MODE_PRIVATE);
+        var store = Prefs.of(context, "reading-marks-" + owner);
         Set<String> all = new HashSet<>(store.getStringSet("started", Set.of()));
         all.add(link);
         store.edit().putStringSet("started", all).apply();

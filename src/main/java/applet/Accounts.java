@@ -59,7 +59,8 @@ final class Accounts {
     private static boolean unreadable(Context app, Map<String, ?> all) {
         File file = file(app);
         if (!all.isEmpty() || !file.exists()) return false;
-        try { return !new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8).trim().matches("(?s).*<map(?:\\s*/>|>\\s*</map>)"); }
+        try { return !new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
+            .matches("\\s*(?:<\\?xml[^<>]*\\?>\\s*)?<map(?:\\s*/>|\\s*>\\s*</map>)\\s*"); }
         catch (IOException error) { return true; }
     }
 

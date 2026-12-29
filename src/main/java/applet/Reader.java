@@ -335,7 +335,7 @@ final class Reader {
             hidden = new ReadingMarks("");
             return;
         }
-        markStore = app.getSharedPreferences("reading-marks-" + owner, android.content.Context.MODE_PRIVATE);
+        markStore = Prefs.of(app, "reading-marks-" + owner);
         readHere = new ReadingMarks(markStore.getString("read", ""));
         archived = new ReadingMarks(markStore.getString("archive", ""));
         hidden = new ReadingMarks(markStore.getString("hidden", ""));
