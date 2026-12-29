@@ -894,7 +894,7 @@ final class Tape implements Sound.Holder {
     private void hush() {
         request++;
         handler.removeCallbacks(beat);
-        if (audio != null) audio.close();
+        if (audio != null && !audio.close()) sound.keep(this, audio);
         audio = null;
         if (places != null) places.save();
         if (aside != null) aside.save();

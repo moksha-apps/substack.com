@@ -28,7 +28,8 @@ final class Voice implements Sound.Holder, Sound.Output {
     private final View back;
     private TextToSpeech speech;
     private int at;
-    private boolean speaking, closed;
+    private boolean speaking;
+    private volatile boolean closed;
     private final Sound sound;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable late = this::late;
@@ -37,8 +38,10 @@ final class Voice implements Sound.Holder, Sound.Output {
     private int presses;
     /** Goes up with everything the engine is told to say, so what it reports about earlier words is known as that. */
     private volatile int said;
-    /** The engine was given words and has not confirmed since that it is silent. */
+    /** The engine was given words and has not confirmed since that it is silent. It is kept until it does. */
     private volatile boolean spoke;
+    /** The engine was given back, which only happens once it is silent. */
+    private boolean gone;
     private Panel question;
     /** This reading may speak: the voice stays on the phone, or the person agreed to an online one. */
     private boolean allowed;
@@ -81,7 +84,8 @@ final class Voice implements Sound.Holder, Sound.Output {
     /** Everything from the press on counts against the same time, and Stop works from the first moment. */
     void begin() {
         if (!press()) { reader.stopVoice(); return; }
-        speech = new TextToSpeech(reader.app, status -> handler.post(() -> {
+        // It can outlast this window, if it doesn't stop when it is told to.
+        speech = new TextToSpeech(reader.app.getApplicationContext(), status -> handler.post(() -> {
             if (closed || !start.live()) return;
             if (status != TextToSpeech.SUCCESS || speech.setLanguage(Locale.getDefault()) < 0) {
                 reader.stopVoice();
@@ -91,18 +95,26 @@ final class Voice implements Sound.Holder, Sound.Output {
             if (stays()) allow(); else ask();
         }));
         speech.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            /** The first word was really spoken. When it comes too late, the time that ran out silences it. */
-            @Override public void onStart(String id) { if (id.equals(String.valueOf(said)) && start.sounded()) handler.post(Voice.this::face); }
-            @Override public void onError(String id) {
+            /** The first word was really spoken. When nobody waits for it any more, the engine is told to stop again. */
+            @Override public void onStart(String id) {
+                if (!current(id)) return;
+                if (start.sounded()) handler.post(() -> { if (!closed) face(); });
+                else if (stray(id)) sound.keep(Voice.this, Voice.this);
+            }
+            @Override public void onStop(String id, boolean interrupted) { broke(id); }
+            @Override public void onError(String id) { broke(id); }
+            private void broke(String id) {
+                quiet(id);
                 reader.app.runOnUiThread(() -> {
-                    if (closed || !speaking || !id.equals(String.valueOf(said))) return;
+                    if (closed || !speaking || !start.live() || !current(id)) return;
                     pause();
                     reader.notice("The phone's voice stopped");
                 });
             }
             @Override public void onDone(String id) {
+                quiet(id);
                 reader.app.runOnUiThread(() -> {
-                    if (closed || !speaking || !id.equals(String.valueOf(said))) return;
+                    if (closed || !speaking || !current(id)) return;
                     if (++at < parts.size()) speak(); else reader.stopVoice();
                 });
             }
@@ -166,8 +178,8 @@ final class Voice implements Sound.Holder, Sound.Output {
 
     /** The words go to the engine, which starts at once. */
     @Override public boolean open() {
-        String id = String.valueOf(++said);
-        spoke = true;
+        String id;
+        synchronized (this) { id = String.valueOf(++said); spoke = true; }
         return speech.speak(parts.get(at), TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS;
     }
 
@@ -175,7 +187,31 @@ final class Voice implements Sound.Holder, Sound.Output {
         if (!spoke) return true;
         if (speech.stop() != TextToSpeech.SUCCESS) return false;
         spoke = false;
+        if (closed) handler.post(this::finish);
         return true;
+    }
+
+    /** These are the last words the engine was given. What comes before them was replaced. */
+    private boolean current(String id) { return id.equals(String.valueOf(said)); }
+
+    /** The engine is through with its last words, however that went. That also settles a stop it never answered. */
+    private void quiet(String id) {
+        synchronized (this) {
+            if (!current(id) || !spoke) return;
+            spoke = false;
+        }
+        sound.look();
+        if (closed) handler.post(this::finish);
+    }
+
+    /** It speaks although its press is over. */
+    private synchronized boolean stray(String id) { return current(id) && !gone && (spoke = true); }
+
+    /** A closed reading gives the engine back once that is silent. Without the engine nobody could stop it any more. */
+    private synchronized void finish() {
+        if (!closed || spoke || gone || speech == null) return;
+        gone = true;
+        speech.shutdown();
     }
 
     /** The time is up. What wasn't answered or didn't begin by now needs a new press. */
@@ -227,8 +263,7 @@ final class Voice implements Sound.Holder, Sound.Output {
         handler.removeCallbacks(late);
         sound.leave(this, Start.Result.CANCELLED);
         if (question != null) question.dismiss();
-        // This also tells the engine to stop. If it hasn't confirmed that, the sound stays owned, and Stop with it.
-        if (speech != null) speech.shutdown();
+        finish(); // If it hasn't confirmed its silence, the sound stays owned, and Stop with it.
         reader.screen.removeView(bar);
     }
 }

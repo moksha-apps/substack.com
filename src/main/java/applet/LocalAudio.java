@@ -128,6 +128,7 @@ final class LocalAudio implements Sound.Output {
     /** Silent at once, from any thread. What else belongs to a pause follows. A player that refuses is given back. */
     @Override public synchronized boolean mute() {
         if (gone || !started) return true;
+        if (closed) return close();
         try { media.setVolume(0, 0); return true; }
         catch (RuntimeException broken) {
             failed = true;
@@ -158,7 +159,10 @@ final class LocalAudio implements Sound.Output {
         tell(() -> media.seekTo(to, MediaPlayer.SEEK_CLOSEST));
     }
 
-    /** Silent first, and then given back whatever else goes wrong. It can be asked again until that worked. */
+    /**
+     * Silent first, and then given back whatever else goes wrong. False means that it may still be heard, so it has to be
+     * asked again. One that never started can't be heard, however it goes.
+     */
     synchronized boolean close() {
         ready = running = false;
         closed = true;
@@ -168,7 +172,7 @@ final class LocalAudio implements Sound.Output {
         try { if (stream != null) stream.close(); } // A read that waits would hold up the release.
         catch (RuntimeException already) { /* The player still has to go. */ }
         try { media.release(); }
-        catch (RuntimeException unknown) { return false; }
+        catch (RuntimeException unknown) { return !started; }
         started = false;
         return gone = true;
     }

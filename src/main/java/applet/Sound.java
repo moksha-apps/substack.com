@@ -20,14 +20,14 @@ import java.util.function.BooleanSupplier;
  * lock, so a sound that is being raised at that moment is taken back by the very call that raised it.
  *
  * <p>Silence counts only once the player confirms it. Until then the sound stays owned, nothing else may start and Stop
- * stays on the screen.
+ * stays on the screen. That the phone seems quiet proves nothing, because a player can still have something to say.
  */
 final class Sound {
     /** A player. It is silent until {@link #open} and may be silenced from any thread. */
     interface Output {
         /** Audible from here on, or false when that didn't work. */
         boolean open();
-        /** True only when it is certain that nothing comes out of it any more. */
+        /** True only when it is certain that nothing comes out of it any more. It can be asked again until then. */
         boolean mute();
     }
 
@@ -71,6 +71,8 @@ final class Sound {
     /** The press has the phone's sound to itself, also while its episode gets ready. */
     private volatile boolean holding;
     private Output output;
+    /** Players that were let go and haven't confirmed that they are silent. */
+    private final Set<Output> loose = new LinkedHashSet<>();
     private Holder holder;
     /** The phone was asked for its sound and still has that request. */
     private boolean requested, listening;
@@ -146,19 +148,42 @@ final class Sound {
 
     /** Silent, or stuck until it is. What is open keeps its owner until the player confirms. */
     private synchronized boolean shut() {
-        if (output == null) {
-            if (state == State.OPEN || state == State.CLOSING) state = State.PREPARING;
-            return state != State.STUCK;
+        if (output == null && loose.isEmpty()) {
+            if (state != State.IDLE) state = State.PREPARING;
+            return true;
         }
         state = State.CLOSING;
-        boolean quiet = false;
-        try { quiet = output.mute(); }
-        catch (RuntimeException unknown) { /* Then nobody knows, and that isn't silence. */ }
-        if (quiet) output = null;
+        if (output != null && silent(output)) output = null;
+        loose.removeIf(Sound::silent);
+        boolean quiet = output == null && loose.isEmpty();
         state = quiet ? State.PREPARING : State.STUCK;
         tell();
         return quiet;
     }
+
+    private static boolean silent(Output what) {
+        try { return what.mute(); }
+        catch (RuntimeException unknown) { return false; } // Then nobody knows, and that isn't silence.
+    }
+
+    /**
+     * A player that was let go didn't confirm that, or was heard afterwards. It is owned here until it does, and
+     * whatever else is on goes silent, so that the one Stop on the screen is for everything.
+     */
+    void keep(Holder who, Output left) {
+        synchronized (this) {
+            if (silent(left)) return;
+            if (left != output) loose.add(left);
+        }
+        Start last = cut(Start.Result.CANCELLED);
+        handler.post(() -> {
+            if (last != null && last == start && holder != null && holder != who) holder.stop();
+            if (state == State.STUCK) retry(); else if (!holding) release();
+        });
+    }
+
+    /** A player has more to say about its silence than it did when it was asked. */
+    void look() { handler.post(this::again); }
 
     /** Ends the press and the sound on the spot, on whatever thread notices. The rest follows on the main one. */
     private Start cut(Start.Result how) {
@@ -190,11 +215,11 @@ final class Sound {
         handler.postDelayed(again, AGAIN);
     }
 
-    /** A player that never answers is believed once the phone itself says that nothing plays. */
+    /** Only the player's own word ends this. Until it comes, the line on the screen says so and offers Stop again. */
     private void again() {
         handler.removeCallbacks(again);
         if (state != State.STUCK) return;
-        if (!shut() && manager.isMusicActive()) { retry(); return; }
+        if (!shut()) { retry(); return; }
         release();
     }
 
