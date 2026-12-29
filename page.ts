@@ -396,7 +396,8 @@ function indexInbox(body: string) {
           if (url.protocol === 'https:' && !url.username && !url.password && /^\/p\/[^/]+$/.test(url.pathname)) {
             const key = url.origin + url.pathname;
             const path = '/home/post/p-' + id;
-            if (inboxRoutes.size < 256)
+            // An address that two posts claim stays known as such, also when there is no room for new ones.
+            if (inboxRoutes.has(key) || inboxRoutes.size < 256)
               inboxRoutes.set(key, (inboxRoutes.get(key) ?? path) === path ? path : '');
           }
         } catch { /* Ignore an unusable link. */ }
@@ -1159,7 +1160,7 @@ function extract(doc: Document, profile: string, visible: number) {
       if (data.rows.length >= limit) break;
       if (link.closest('aside,nav,[hidden],[aria-hidden=true]')) continue;
       const number = link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
-      let card: HTMLElement = link, key = number || '', kind = audio ? 'episode' : 'post', target = '/home/post/p-' + number, source;
+      let card: HTMLElement = link, key = number || '', kind = audio ? 'episode' : 'post', target = '/home/post/p-' + number, source, disputed = false;
       if (number) {
         if (seen.has(key)) continue;
         for (let depth = 0; card.parentElement && depth < 4 && (card.innerText || '').trim().length < 12; depth++) {
@@ -1173,6 +1174,7 @@ function extract(doc: Document, profile: string, visible: number) {
         key = known?.split('p-').pop() || url;
         if (url.length > 2048 || seen.has(key)) continue;
         if (!known) kind = 'publication';
+        disputed = known === '';
         target = known || url;
         source = publicationPost(link);
       }
@@ -1180,7 +1182,7 @@ function extract(doc: Document, profile: string, visible: number) {
       if (text.length < (number ? 4 : 1)) continue;
       seen.add(key);
       data.rows.push({kind, text: text.slice(0, 500), seconds: audio ? episodeSeconds(text) : 0,
-        ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), target});
+        ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), ...(disputed ? {disputed} : {}), target});
     }
     if (!data.rows.length) {
       const messages: Record<string,string> = {

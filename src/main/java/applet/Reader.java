@@ -304,6 +304,7 @@ final class Reader {
         orders.clear();
         opened.clear();
         addresses.clear();
+        disputed.clear();
         unbuild();
         origins.clear();
         card = null;
@@ -372,13 +373,32 @@ final class Reader {
      * puts a pair here, because it names the post by its number.
      */
     private final LinkedHashMap<String, String> addresses = new LinkedHashMap<>();
+    /** Links that were given to two posts. They stand for no other link any more, because nobody can tell which is right. */
+    private final java.util.Set<String> disputed = new java.util.HashSet<>();
 
     void address(String route, String url) {
         String number = numbered(route);
         if (!Library.allowed(number) || !Library.allowed(url)) return;
+        String was = addresses.get(number), whose = addresses.get(url);
+        if (url.equals(was) && number.equals(whose)) return;
+        if (was != null) dispute(number);
+        if (whose != null) dispute(url);
+        if (disputed.contains(number) || disputed.contains(url) || disputed.size() >= 400) return;
+        while (addresses.size() >= 800) unpair(addresses.keySet().iterator().next());
         addresses.put(number, url);
         addresses.put(url, number);
-        trim(addresses, 800);
+    }
+
+    /** Both posts lose what they had in common. A mark that one of them has then says nothing about the other. */
+    private void dispute(String link) {
+        unpair(link);
+        disputed.add(link);
+    }
+
+    /** Pairs only come and go whole, so no half of one is left to lead to the wrong post. */
+    private void unpair(String link) {
+        String other = addresses.remove(link);
+        if (other != null) addresses.remove(other);
     }
 
     private static String numbered(String route) { return "https://substack.com" + route.replaceFirst("^/inbox/post/(?:p-)?", "/home/post/p-"); }
@@ -1563,7 +1583,8 @@ final class Reader {
         // The page gives a numbered post its publication's address only when Substack's answer had both.
         if (data.optString("path").startsWith("/inbox")) for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
-            if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
+            if (row.optBoolean("disputed")) dispute(Shelf.link(row));
+            else if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
         }
         if (app.shelf != null) {
             app.shelf.seen(data.optJSONObject("about"), "https://substack.com" + data.optString("path"));
