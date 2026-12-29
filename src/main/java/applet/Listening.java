@@ -95,7 +95,7 @@ final class Listening {
 
     private View ends(JSONObject row) {
         LinearLayout ends = kit.row();
-        ends.addView(kit.icon("play", "Play " + title(row), kit.p.accent, () -> { Panel.closeAll(); reader.play(row); }));
+        ends.addView(new PlayKey(reader, row, title(row)).begun(Panel::closeAll), kit.dp(48), kit.dp(48));
         ends.addView(kit.icon("dots", "Options for " + title(row), kit.p.muted, () -> reader.rowMenu(row)));
         return ends;
     }

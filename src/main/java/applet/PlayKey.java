@@ -14,7 +14,8 @@ final class PlayKey extends FrameLayout {
     private final JSONObject row;
     private final String title;
     private final ImageButton key;
-    private final ProgressBar ring;
+    /** Made when an episode first gets ready, since a list opens with many of these buttons. */
+    private View ring;
     private Boolean preparing;
     /** What the button said when the finger came down. A press that began as Cancel stays one, for that same Play. */
     private Boolean meant;
@@ -22,6 +23,8 @@ final class PlayKey extends FrameLayout {
     private final Runnable forget = () -> meant = null;
 
     private final Runnable shown = this::show;
+    /** Runs when the episode this button prepared has begun. */
+    private Runnable begun;
 
     PlayKey(Reader reader, JSONObject row, String title) {
         super(reader.app);
@@ -33,11 +36,6 @@ final class PlayKey extends FrameLayout {
         held.setBackground(kit.shape(kit.p.fog, 24));
         held.setVisibility(INVISIBLE);
         addView(held, new LayoutParams(-1, -1));
-        ring = new ProgressBar(reader.app);
-        ring.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
-        ring.setPadding(kit.dp(4), kit.dp(4), kit.dp(4), kit.dp(4));
-        ring.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        addView(ring, new LayoutParams(-1, -1));
         key = kit.icon("play", "", kit.p.accent, this::press);
         // A list holds back the usual pressed look until it knows that this is no scroll.
         key.setOnTouchListener((v, event) -> {
@@ -54,6 +52,25 @@ final class PlayKey extends FrameLayout {
         });
         addView(key, new LayoutParams(-1, -1));
         show();
+    }
+
+    PlayKey begun(Runnable action) { begun = action; return this; }
+
+    private View ring() {
+        Kit kit = reader.kit;
+        View made;
+        if (Motion.on(reader.app)) {
+            ProgressBar turning = new ProgressBar(reader.app);
+            turning.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
+            turning.setPadding(kit.dp(4), kit.dp(4), kit.dp(4), kit.dp(4));
+            made = turning;
+        } else {
+            made = new View(reader.app);
+            made.setBackground(new android.graphics.drawable.InsetDrawable(kit.outline(0, kit.p.accent, 22), kit.dp(4)));
+        }
+        made.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        addView(made, 1, new LayoutParams(-1, -1));
+        return made;
     }
 
     private void press() {
@@ -92,15 +109,41 @@ final class PlayKey extends FrameLayout {
         return button;
     }
 
+    /** Gives a chapter the same states. Only the line that was pressed shows them. */
+    static void follow(Reader reader, JSONObject row, View line, TextView name, Runnable play) {
+        CharSequence words = name.getText(), label = line.getContentDescription();
+        boolean[] mine = {false}, cancels = {false};
+        Runnable show = () -> {
+            boolean now = mine[0] && reader.app.playback.preparing(Downloads.id(row));
+            if (now == cancels[0]) return;
+            cancels[0] = now;
+            if (!now) mine[0] = false;
+            name.setText(now ? "Preparing. Tap to cancel" : words);
+            line.setContentDescription(now ? "Preparing. Cancel " + words : label);
+        };
+        reader.kit.tap(line, () -> {
+            if (cancels[0]) { cancel(reader, row); return; }
+            mine[0] = true;
+            play.run();
+            show.run();
+        });
+        line.addOnAttachStateChangeListener(new OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(View v) { reader.app.playback.watch(show, true); show.run(); }
+            @Override public void onViewDetachedFromWindow(View v) { reader.app.playback.watch(show, false); }
+        });
+    }
+
     void show() {
         boolean now = reader.app.playback != null && reader.app.playback.preparing(Downloads.id(row));
         if (preparing != null && preparing == now) return;
+        if (begun != null && Boolean.TRUE.equals(preparing) && reader.app.playback.tape.playing(Downloads.id(row))) post(begun);
         preparing = now;
-        ring.setVisibility(now ? VISIBLE : GONE);
+        if (now && ring == null) ring = ring();
+        if (ring != null) ring.setVisibility(now ? VISIBLE : GONE);
         String label = (now ? "Preparing. Cancel " : "Play ") + title;
         key.setImageDrawable(new Glyph(now ? "x" : "play", reader.kit.p.accent, reader.kit.dp(now ? 16 : 24)));
         key.setContentDescription(label);
-        key.setTooltipText(now ? "Cancel" : label);
+        key.setTooltipText(now ? "Cancel " + title : label);
     }
 
     @Override protected void onAttachedToWindow() {

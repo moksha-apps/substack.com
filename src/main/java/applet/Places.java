@@ -48,16 +48,23 @@ final class Places {
     /** The reader's own subscriptions, as their list last showed them while the account was proved. */
     private org.json.JSONArray subscriptions = new org.json.JSONArray();
 
-    void subscribed(org.json.JSONArray rows) { subscriptions = rows; }
+    /** Where those subscriptions live, so a row finds its own without going through them all. */
+    private final java.util.Set<String> hosts = new java.util.HashSet<>();
+
+    void subscribed(org.json.JSONArray rows) {
+        if (rows == subscriptions) return;
+        subscriptions = rows;
+        hosts.clear();
+        for (int i = 0; i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            Publication one = row == null ? null : Publication.from(row.optString("target"));
+            if (one != null) hosts.add(one.host);
+        }
+    }
 
     /** True when the reader's own list holds it. Null when that isn't known, since the list may not have been read. */
     Boolean yours(Publication pub) {
-        for (int i = 0; reader.proven() && pub != null && i < subscriptions.length(); i++) {
-            JSONObject row = subscriptions.optJSONObject(i);
-            Publication one = row == null ? null : Publication.from(row.optString("target"));
-            if (one != null && one.host.equals(pub.host)) return true;
-        }
-        return null;
+        return reader.proven() && pub != null && hosts.contains(pub.host) ? true : null;
     }
 
     /** Up to three of them whose name holds these words. */

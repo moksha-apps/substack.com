@@ -52,9 +52,13 @@ final class PictureSpan extends ReplacementSpan {
 
     private int high() { return size == null ? kit.dp(72) : (int) Math.min(kit.dp(420), Math.max(kit.dp(48), (long) wide() * size[1] / size[0])); }
 
+    private StaticLayout label;
+
+    /** The words under the picture. They are laid out again only when the page got another width. */
     private StaticLayout label() {
+        if (label != null && label.getWidth() == wide()) return label;
         String text = size == null ? "This picture is no longer on this phone" : under.isEmpty() ? "Tap to write words under it" : under;
-        return StaticLayout.Builder.obtain(text, 0, text.length(), words, wide()).setAlignment(Layout.Alignment.ALIGN_NORMAL).build();
+        return label = StaticLayout.Builder.obtain(text, 0, text.length(), words, wide()).setAlignment(Layout.Alignment.ALIGN_NORMAL).build();
     }
 
     @Override public int getSize(Paint around, CharSequence text, int start, int end, Paint.FontMetricsInt line) {

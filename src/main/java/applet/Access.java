@@ -40,7 +40,8 @@ final class Access {
     static Proof prove(JSONObject post, JSONObject near) {
         long id = id(post, "publication_id");
         JSONObject place = near != null && id > 0 && id(near, "id") == id ? near : null;
-        boolean clash = false;
+        java.util.List<JSONObject> all = new java.util.ArrayList<>();
+        if (place != null) all.add(place);
         JSONArray writers = post.optJSONArray("publishedBylines");
         for (int i = 0; id > 0 && writers != null && i < writers.length(); i++) {
             JSONObject writer = writers.optJSONObject(i);
@@ -49,19 +50,24 @@ final class Access {
                 JSONObject user = places.optJSONObject(j), one = user == null ? null : user.optJSONObject("publication");
                 if (one == null || id(one, "id") != id) continue;
                 if (place == null) place = one;
-                else clash |= !agree(place, one);
+                all.add(one);
             }
         }
         Object audience = post.opt("audience");
-        if (clash) return new Proof(word(audience, 0, 0, null) == Word.CLOSED ? Word.CLOSED : Word.CONFLICT, null);
+        if (!agree(all)) return new Proof(word(audience, 0, 0, null) == Word.CLOSED ? Word.CLOSED : Word.CONFLICT, null);
         return new Proof(place == null ? word(audience, 0, 0, null) : word(audience, id, id, place.opt("invite_only")), place);
     }
 
     /** The word that decides must stand in both. A name or an address may be left out, but not differ. */
-    private static boolean agree(JSONObject one, JSONObject other) {
-        if (!java.util.Objects.equals(one.opt("invite_only"), other.opt("invite_only"))) return false;
-        for (String name : new String[]{"name", "subdomain", "custom_domain"})
-            if (one.has(name) && other.has(name) && !one.opt(name).equals(other.opt(name))) return false;
+    private static boolean agree(java.util.List<JSONObject> all) {
+        java.util.Set<Object> said = new java.util.HashSet<>();
+        for (JSONObject one : all) said.add(one.opt("invite_only"));
+        if (said.size() > 1) return false;
+        for (String name : new String[]{"name", "subdomain", "custom_domain"}) {
+            said.clear();
+            for (JSONObject one : all) if (one.has(name)) said.add(one.opt(name));
+            if (said.size() > 1) return false;
+        }
         return true;
     }
 
@@ -77,6 +83,7 @@ final class Access {
             String address = String.valueOf(post.opt("podcast_url"));
             if (!address.startsWith(SOURCE) || !address.endsWith("/src")) return new Sound("", "Substack keeps this recording at an address the applet doesn't know.");
             found = address.substring(SOURCE.length(), Math.max(SOURCE.length(), address.length() - 4));
+            if (!UPLOAD.matcher(found).matches()) return new Sound("", "Substack named this recording in a way the applet can't read.");
         }
         for (Object id : new Object[]{post.opt("podcast_upload_id"), upload == null ? null : upload.opt("id")}) {
             if (id == null || id == JSONObject.NULL || "".equals(id)) continue;

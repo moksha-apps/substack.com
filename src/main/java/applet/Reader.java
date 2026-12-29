@@ -466,7 +466,12 @@ final class Reader {
             if (prefs.getBoolean("hidePlayed", false)) matches.removeIf(this::played);
             if (prefs.getBoolean("oldestFirst", false)) Collections.reverse(matches);
         }
-        if (destination.equals("/inbox/podcasts")) matches.sort((a, b) -> Boolean.compare(started(b), started(a)));
+        if (destination.equals("/inbox/podcasts")) {
+            ArrayList<JSONObject> begun = new ArrayList<>(), others = new ArrayList<>();
+            for (JSONObject row : matches) (started(row) ? begun : others).add(row);
+            begun.addAll(others);
+            matches = begun;
+        }
         visibleRows = new JSONArray(matches);
     }
 
@@ -781,6 +786,7 @@ final class Reader {
 
     /** Drops the page. What is on stage stays there until the next page takes its place. */
     void clear() {
+        coming = null;
         capturePosition();
         talk.clear();
         stopVoice();
@@ -804,7 +810,7 @@ final class Reader {
     }
 
     /** Ends a move now, so the page that was open is off the screen. */
-    void settle() { stage.finish(); }
+    void settle() { coming = null; stage.finish(); }
 
     /** Takes everything private off the screen at once. */
     void wipe() {
@@ -1142,7 +1148,16 @@ final class Reader {
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (preview) { preview = false; refreshing(false); }
-        if (same && data != page) { update(path, data, rows); return; }
+        if (same && data != page) {
+            // A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then.
+            coming = data;
+            stage.after(() -> {
+                if (coming != data || page == null || !path.equals(page.optString("path"))) return;
+                coming = null;
+                update(path, data, rows);
+            });
+            return;
+        }
         int first = same ? list.getFirstVisiblePosition() : 0;
         int from = same && list.getChildCount() > 0 ? list.getChildAt(0).getTop() : 0;
         clear();
@@ -1164,6 +1179,8 @@ final class Reader {
         dock();
         refreshing(false);
     }
+
+    private JSONObject coming;
 
     /** New content for the page already on screen. */
     private void update(String path, JSONObject data, JSONArray rows) {

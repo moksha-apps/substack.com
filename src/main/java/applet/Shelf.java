@@ -526,10 +526,16 @@ final class Shelf {
     }
 
     /** What is known about an episode in Up next or among the downloads. */
-    JSONObject episode(String link) { return known(details(), link); }
+    JSONObject episode(String link) { return known(details(), byLink(), link); }
 
-    private JSONObject known(JSONObject details, String link) {
-        for (JSONObject row : downloads.list()) if (link(row).equals(link)) return row;
+    private Map<String, JSONObject> byLink() {
+        Map<String, JSONObject> rows = new HashMap<>();
+        for (JSONObject row : downloads.list()) rows.putIfAbsent(link(row), row);
+        return rows;
+    }
+
+    private JSONObject known(JSONObject details, Map<String, JSONObject> files, String link) {
+        if (files.containsKey(link)) return files.get(link);
         JSONObject row = details.optJSONObject(link);
         if (row != null) return row;
         String title = book == null ? "" : book.titles.getOrDefault(link, "");
@@ -541,8 +547,9 @@ final class Shelf {
     private void tell() {
         LinkedHashMap<String, JSONObject> rows = new LinkedHashMap<>();
         JSONObject known = details();
+        Map<String, JSONObject> files = byLink();
         for (String link : book.queue) {
-            JSONObject row = known(known, link);
+            JSONObject row = known(known, files, link);
             rows.put(link, row == null ? Tape.named(link) : row);
         }
         app.playback.tape.queue(owner, rows);

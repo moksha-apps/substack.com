@@ -97,6 +97,13 @@ final class Snack {
         if (!(bar.getTag() instanceof Offer offer)) return;
         bar.setTag(null);
         offer.lapse();
+        // It fades for a moment longer, and by then it offers nothing.
+        for (int i = 0; bar instanceof ViewGroup group && i < group.getChildCount(); i++) {
+            group.getChildAt(i).setEnabled(false);
+            group.getChildAt(i).setClickable(false);
+            group.getChildAt(i).setFocusable(false);
+        }
+        bar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         if (bar.getParent() == null) return;
         Motion.fadeOut(bar, null);
     }

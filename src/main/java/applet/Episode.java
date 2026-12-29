@@ -33,7 +33,7 @@ final class Episode {
     private Episode() { }
 
     static void find(String id, Consumer<Found> done) {
-        Wire.evidence("https://substack.com/api/v1/posts/by-id/" + id, reply -> done.accept(found(id, reply)));
+        Wire.evidence("https://substack.com/api/v1/posts/by-id/" + id, reply -> found(id, reply), done);
     }
 
     private static Found found(String id, Wire.Reply reply) {

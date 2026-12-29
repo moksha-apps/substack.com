@@ -96,12 +96,19 @@ final class Pictures {
         } catch (IOException | RuntimeException silent) { return 0; }
     }
 
-    /** Width and height, or null when the picture is gone. Reads only the start of the file. */
+    private static final LruCache<String, int[]> sizes = new LruCache<>(200);
+
+    /** Width and height, or null when the picture is gone. A picture never changes, so its start is read once. */
     static int[] size(File file) {
+        int[] known = sizes.get(file.getPath());
+        if (known != null) return file.isFile() ? known : null;
         BitmapFactory.Options look = new BitmapFactory.Options();
         look.inJustDecodeBounds = true;
         BitmapFactory.decodeFile(file.getPath(), look);
-        return look.outWidth < 1 || look.outHeight < 1 ? null : new int[]{look.outWidth, look.outHeight};
+        if (look.outWidth < 1 || look.outHeight < 1) return null;
+        int[] size = {look.outWidth, look.outHeight};
+        sizes.put(file.getPath(), size);
+        return size;
     }
 
     /** Hands over the picture at about this width, or null when it doesn't open. Always on the main thread. */

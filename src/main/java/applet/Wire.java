@@ -43,10 +43,10 @@ final class Wire {
     }
 
     /** Reads what decides whether something may play. Only Substack itself may answer, wherever it sends the question. */
-    static void evidence(String url, Consumer<Reply> done) {
+    static <T> void evidence(String url, java.util.function.Function<Reply, T> weigh, Consumer<T> done) {
         WORKERS.execute(() -> {
-            Reply reply = fetch(url, 2, true);
-            MAIN.post(() -> done.accept(reply));
+            T found = weigh.apply(fetch(url, 2, true));
+            MAIN.post(() -> done.accept(found));
         });
     }
 

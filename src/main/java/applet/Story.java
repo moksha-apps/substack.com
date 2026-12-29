@@ -249,11 +249,13 @@ final class Story {
         TextView clock = kit.mono(chapter.clock(), kit.p.red);
         clock.setPadding(0, kit.dp(3), kit.dp(16), 0);
         line.addView(clock);
-        line.addView(kit.text(chapter.name(), 16, 400, kit.p.ink), new LinearLayout.LayoutParams(0, -2, 1));
+        TextView name = kit.text(chapter.name(), 16, 400, kit.p.ink);
+        line.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
         line.setBackground(kit.touch(kit.ruled(android.graphics.Color.TRANSPARENT), 0));
         line.setContentDescription("Play from " + chapter.clock() + ", " + chapter.name());
         Kit.role(line, android.widget.Button.class);
-        kit.tap(line, () -> reader.play(reader.original(), chapter.at()));
+        JSONObject episode = reader.original();
+        PlayKey.follow(reader, episode, line, name, () -> reader.play(episode, chapter.at()));
         return line;
     }
 

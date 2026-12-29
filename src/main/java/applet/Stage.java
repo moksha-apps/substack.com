@@ -21,6 +21,8 @@ final class Stage extends FrameLayout {
     private Rect origin;
     private float reveal = 1;
     private View revealed;
+    /** What waits until the page has arrived. */
+    private Runnable settled;
 
     Stage(Context context) { super(context); }
 
@@ -29,6 +31,9 @@ final class Stage extends FrameLayout {
         next = move;
         origin = from;
     }
+
+    /** Runs this once nothing moves any more. Only the last one waits. */
+    void after(Runnable action) { if (motion == null) action.run(); else settled = action; }
 
     Move prepared() { return next; }
 
@@ -48,6 +53,10 @@ final class Stage extends FrameLayout {
             return;
         }
         leaving = old;
+        // It can still be seen for a moment, but it takes no keys and no screen reader.
+        if (old.hasFocus()) old.clearFocus();
+        if (old instanceof android.view.ViewGroup group) group.setDescendantFocusability(FOCUS_BLOCK_DESCENDANTS);
+        old.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         int far = Math.round(getWidth() * .14f), side = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? -1 : 1;
         if (from != null && (move == Move.PUSH || move == Move.POP)) {
             revealed = under ? old : page;
@@ -96,6 +105,9 @@ final class Stage extends FrameLayout {
             current.setAlpha(1);
             current.setTranslationX(0);
         }
+        Runnable next = settled;
+        settled = null;
+        if (next != null) post(next);
         invalidate();
     }
 

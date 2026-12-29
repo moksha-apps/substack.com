@@ -29,8 +29,14 @@ final class Panel {
     static final int POSITIVE = -1, NEGATIVE = -2, NEUTRAL = -3;
 
     private static final List<Panel> open = new ArrayList<>();
-    /** What each view under a panel offered screen readers before it was covered. */
-    private static final java.util.Map<View, Integer> covered = new java.util.WeakHashMap<>();
+    /** What a view under a panel offered screen readers and the keyboard before it was covered. */
+    private record Cover(int reading, int keys, java.lang.ref.WeakReference<View> focus) {
+        Cover(View under) {
+            this(under.getImportantForAccessibility(), under instanceof ViewGroup group ? group.getDescendantFocusability() : -1,
+                new java.lang.ref.WeakReference<>(under.findFocus()));
+        }
+    }
+    private static final java.util.Map<View, Cover> covered = new java.util.WeakHashMap<>();
 
     /** Account changes end private panels at once, without a farewell. */
     static void closeAll() {
@@ -321,10 +327,19 @@ final class Panel {
         open.add(this);
         for (int i = 0; i < host.getChildCount(); i++) {
             View under = host.getChildAt(i);
-            covered.putIfAbsent(under, under.getImportantForAccessibility());
+            if (!covered.containsKey(under)) covered.put(under, new Cover(under));
             under.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            if (under instanceof ViewGroup group) group.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         }
+        View held = host.findFocus();
         host.addView(layer, -1, -1);
+        // The keyboard goes with the panel, so keys never reach what it covers.
+        if (layer.findFocus() == null) {
+            body.setFocusableInTouchMode(true);
+            body.setDefaultFocusHighlightEnabled(false);
+            body.requestFocus();
+        }
+        if (held != null && held.isFocused()) held.clearFocus();
         ViewCompat.requestApplyInsets(layer);
         if (spec.tint != null) icons(spec.app, kit, true);
         spec.app.getOnBackPressedDispatcher().addCallback(back);
@@ -452,8 +467,12 @@ final class Panel {
     }
 
     private static void uncover(View under) {
-        Integer old = covered.remove(under);
-        if (old != null) under.setImportantForAccessibility(old);
+        Cover old = covered.remove(under);
+        if (old == null) return;
+        under.setImportantForAccessibility(old.reading());
+        if (under instanceof ViewGroup group && old.keys() >= 0) group.setDescendantFocusability(old.keys());
+        View focus = old.focus().get();
+        if (focus != null && focus.isAttachedToWindow() && focus.isShown() && under.getRootView().findFocus() == null) focus.requestFocus();
     }
 
     /** Whether a view sits in a panel that is on its way out. A service can still reach a button it found before. */

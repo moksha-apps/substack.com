@@ -97,18 +97,31 @@ final class Downloads {
 
     /** Names kept on less than Substack's full word stay hidden. Each is asked about again, one at a time. */
     private void ask(List<String> ids) {
-        while (!ids.isEmpty() && (!kept.containsKey(ids.get(0)) || Access.marked(kept.get(ids.get(0))))) ids.remove(0);
-        if (closed || ids.isEmpty() || reader.app.offline()) return;
-        String id = ids.remove(0);
+        ids.removeIf(id -> !kept.containsKey(id) || Access.marked(kept.get(id)));
+        ask(ids, 0);
+    }
+
+    private void ask(List<String> ids, int at) {
+        while (at < ids.size() && !kept.containsKey(ids.get(at))) at++;
+        if (closed || at >= ids.size() || reader.app.offline()) return;
+        String id = ids.get(at);
+        int next = at + 1;
         Episode.find(id, found -> {
             if (closed) return;
-            if (kept.containsKey(id) && confirm(owner, id, found.row())) {
+            if (!kept.containsKey(id) || !confirm(owner, id, found.row())) { if (found.reached()) ask(ids, next); return; }
+            // The file on the phone is looked at again before its name counts.
+            worker.execute(() -> {
                 JSONObject row = find(reader.app, owner, id);
-                if (row != null) kept.put(id, row);
-                reader.downloaded();
-                changed();
-            }
-            if (found.reached()) ask(ids);
+                handler.post(() -> {
+                    if (closed) return;
+                    if (row != null && kept.containsKey(id)) {
+                        kept.put(id, row);
+                        reader.downloaded();
+                        changed();
+                    }
+                    ask(ids, next);
+                });
+            });
         });
     }
 
@@ -404,7 +417,11 @@ final class Downloads {
         Episode.find(job.id, found -> {
             if (closed || lapsed(job)) { finish(job, ""); return; }
             if (found.row() == null) {
-                finish(job, found.reached() ? "Substack doesn't offer this recording to everyone, so it can't be downloaded" : "Substack didn't answer. The episode wasn't downloaded.");
+                finish(job, switch (found.end()) {
+                    case UNREACHED -> "Substack didn't answer. The episode wasn't downloaded.";
+                    case CLOSED, GONE -> found.why() + " It wasn't downloaded.";
+                    default -> "The applet can't verify the full recording, so it wasn't downloaded. " + found.why();
+                });
                 return;
             }
             // The name and the recording come from the same answer. What the list said about it is not kept.

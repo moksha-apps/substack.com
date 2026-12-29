@@ -150,7 +150,13 @@ final class You {
         boolean changed = false;
         for (String part : new String[]{"name", "bio", "face"})
             changed |= editing.before.has(part) && about.has(part) && !editing.before.optString(part).equals(about.optString(part));
-        if (!changed) return;
+        // The first whole answer after that visit decides, whichever way it goes.
+        if (!changed) {
+            boolean whole = true;
+            for (String part : new String[]{"name", "bio", "face"}) whole &= !editing.before.has(part) || about.has(part);
+            if (whole) editing = null;
+            return;
+        }
         editing = null;
         app.main.execute(() -> { if (reader.page != null && reader.own()) reader.notice("Profile changed"); });
     }

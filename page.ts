@@ -602,8 +602,8 @@ function ownPublication(post: Json, near: Json | undefined): {place?: Json; clas
   for (const writer of Array.isArray(post.publishedBylines) ? post.publishedBylines : [])
     for (const place of Array.isArray(writer?.publicationUsers) ? writer.publicationUsers : [])
       if (place?.publication?.id === id) places.push(place.publication);
-  const clash = places.some(place => place.invite_only !== places[0].invite_only ||
-    ['name', 'subdomain', 'custom_domain'].some(name => name in place && name in places[0] && place[name] !== places[0][name]));
+  const clash = new Set(places.map(place => place.invite_only)).size > 1 || ['name', 'subdomain', 'custom_domain']
+    .some(name => new Set(places.filter(place => name in place).map(place => place[name])).size > 1);
   return clash ? {clash: true} : {place: places[0]};
 }
 
