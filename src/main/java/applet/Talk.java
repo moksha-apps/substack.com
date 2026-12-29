@@ -411,6 +411,12 @@ final class Talk {
                 return;
             }
             keep[0].accept(() -> {
+                // The page can change while the phone writes.
+                JSONObject now = selected(id);
+                if (now == null || !author.equals(now.optString("author", "Comment")) || !excerpt.equals(now.optString("text"))) {
+                    status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
+                    return;
+                }
                 reader.menus.copy(input.getText().toString(), null);
                 app.reviewReply(id, shown[0]);
             });
@@ -459,6 +465,8 @@ final class Talk {
             public void afterTextChanged(android.text.Editable value) {
                 revision[0]++;
                 changed[0] = true;
+                // Copying waited for the words as they were. New ones need a new tap.
+                after[0] = null;
                 enable.run();
                 input.removeCallbacks(save);
                 input.postDelayed(save, 450);
