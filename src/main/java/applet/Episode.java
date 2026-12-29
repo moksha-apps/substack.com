@@ -17,8 +17,13 @@ final class Episode {
     record Chapter(int at, String clock, String name) { }
     record Line(double from, String words) { }
 
-    /** A row ready to play, or none when the recording is not open to everyone. Reached is false when nothing answered. */
-    record Found(JSONObject row, String words, boolean reached) { }
+    /**
+     * A row ready to play, or none when the recording is not open to everyone, and then why not. Reached is false when
+     * nothing answered.
+     */
+    record Found(JSONObject row, String words, boolean reached, String why) {
+        static Found none(boolean reached, String why) { return new Found(null, "", reached, why); }
+    }
 
     private Episode() { }
 
@@ -28,11 +33,13 @@ final class Episode {
 
     private static Found found(String id, Wire.Reply reply) {
         JSONObject post = reply.data() == null ? null : reply.data().optJSONObject("post"), pub = reply.data() == null ? null : reply.data().optJSONObject("publication");
-        if (post == null) return new Found(null, "", reply.gone());
+        if (post == null) return Found.none(reply.gone(), "Substack no longer lists this episode.");
         // Names and recordings are only taken from the episode that was asked for.
-        if (!id.equals(String.valueOf(post.opt("id"))) || !"podcast".equals(post.optString("type"))) return new Found(null, "", true);
-        Matcher sound = SOUND.matcher(Place.text(post, "podcast_url"));
-        if (!Access.everyone(post, pub) || !sound.matches()) return new Found(null, "", true);
+        if (!id.equals(String.valueOf(post.opt("id"))) || !"podcast".equals(post.optString("type")))
+            return Found.none(true, "Substack doesn't list this post as a podcast episode.");
+        if (!Access.everyone(post, pub)) return Found.none(true, "Substack didn't say that everyone may hear this episode.");
+        String sound = sound(post);
+        if (sound.isEmpty()) return Found.none(true, "Substack gave no recording for this episode.");
         String cover = Place.text(post, "podcast_episode_image_url"), words = "";
         if (cover.isEmpty()) cover = Place.text(post, "cover_image");
         for (JSONObject from : new JSONObject[]{post.optJSONObject("podcastUpload"), inner(post.optJSONObject("videoUpload"), "extractedAudio")}) {
@@ -41,13 +48,20 @@ final class Episode {
         }
         try {
             JSONObject row = new JSONObject().put("kind", "episode").put("target", "/home/post/p-" + id).put(Access.MARK, true)
-                .put("headline", Place.text(post, "title")).put("text", Place.text(post, "title")).put("sound", sound.group(1))
+                .put("headline", Place.text(post, "title")).put("text", Place.text(post, "title")).put("sound", sound)
                 .put("seconds", (int) post.optDouble("podcast_duration", 0)).put("pub", Place.text(pub, "name"))
                 .put("cover", cover.isEmpty() ? "" : Place.picture(cover, 640));
             try { row.put("stamp", java.time.Instant.parse(Place.text(post, "post_date")).toEpochMilli()); }
             catch (java.time.DateTimeException undated) { /* The date is left out. */ }
-            return new Found(row, words, true);
+            return new Found(row, words, true, "");
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
+    }
+
+    /** The recording's own id. The address can take another form, so the id that stands beside it counts too. */
+    private static String sound(JSONObject post) {
+        Matcher address = SOUND.matcher(Place.text(post, "podcast_url"));
+        String id = address.matches() ? address.group(1) : Place.text(post, "podcast_upload_id");
+        return id.matches("[0-9a-f-]{36}") ? id : "";
     }
 
     private static JSONObject inner(JSONObject from, String name) { return from == null ? null : from.optJSONObject(name); }

@@ -563,7 +563,30 @@ function openAudio(address: unknown) {
   return /^https:\/\/api\.substack\.com\/api\/v1\/audio\/upload\/([0-9a-f-]{36})\/src$/.exec(String(address))?.[1];
 }
 
-function learnPost(post: Json, publication: Json | undefined) {
+/**
+ * The post's own publication, from the same answer. Lists of posts leave it out beside the post and name it only under
+ * the post's writers. There, one entry that isn't plainly open decides.
+ */
+function ownPublication(post: Json, near: Json | undefined): Json | undefined {
+  const id = whole(post.publication_id);
+  if (!id || near?.id === id) return near;
+  let found: Json | undefined;
+  for (const writer of Array.isArray(post.publishedBylines) ? post.publishedBylines : [])
+    for (const place of Array.isArray(writer?.publicationUsers) ? writer.publicationUsers : []) {
+      if (place?.publication?.id !== id) continue;
+      found = place.publication;
+      if (found!.invite_only !== false) return found;
+    }
+  return found ?? near;
+}
+
+/** The recording's own id. The address can take another form, so the id that stands beside it counts too. */
+function recordingOf(post: Json) {
+  return openAudio(post.podcast_url) ?? /^[0-9a-f-]{36}$/.exec(String(post.podcast_upload_id))?.[0];
+}
+
+function learnPost(post: Json, near: Json | undefined) {
+  const publication = ownPublication(post, near);
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
   const length = count(post.wordcount);
   const audio = count(post.podcast_duration);
@@ -579,7 +602,7 @@ function learnPost(post: Json, publication: Json | undefined) {
     audience: words(post.audience, 40), place: whole(post.publication_id), seat: whole(publication?.id),
     invited: typeof publication?.invite_only === 'boolean' ? publication.invite_only : undefined,
     titled: !!words(post.title, 240) || undefined, named: !!publicationFact(mine).pub || undefined,
-    recording: post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
+    recording: post.type === 'podcast' ? recordingOf(post) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
     date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),
