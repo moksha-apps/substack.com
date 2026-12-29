@@ -276,6 +276,8 @@ final class Library {
     private void fill(DataInputStream in, boolean local) throws IOException {
         // A category that is lost here is counted once, not again with every post that was in it.
         Set<String> lost = new HashSet<>();
+        // The same for a post: its public title comes later in the file and says nothing without it.
+        int gone = 0;
         int named = count(in, CATEGORIES);
         for (expected = named; expected > 0; expected--) {
             String name = words(in);
@@ -298,15 +300,18 @@ final class Library {
             Item item = url == null || text == null || author == null ? null : new Item(url, author, text, saved);
             boolean kept = item != null && save(item, "");
             if (!kept || !whole) skip();
-            if (!kept) continue;
+            if (!kept) {
+                gone++;
+                continue;
+            }
             if (note != null && note.length() <= 1000) item.note = note;
             item.tags.addAll(tags);
         }
         if (local) {
             prompt = in.readBoolean();
             checkAtLaunch = in.readBoolean();
-            defaultTag = known(words(in));
-            importTag = known(words(in));
+            defaultTag = setting(words(in));
+            importTag = setting(words(in));
             for (expected = count(in, LIMIT); expected > 0; expected--) {
                 String link = words(in), title = words(in);
                 if (link == null || !allowed(link) || queue.contains(link)) { skip(); continue; }
@@ -320,8 +325,12 @@ final class Library {
             for (expected = count(in, LIMIT); expected > 0; expected--) {
                 String link = words(in), title = words(in), pub = words(in);
                 Item item = link == null ? null : items.get(link);
-                // Without its post a public title says nothing, and the post is already counted.
-                if (item == null) continue;
+                if (item == null) {
+                    // Each post that was lost above may leave one title behind. Any more are damage of their own. The
+                    // links can't tell which is which, because the damage may be in the link itself.
+                    if (link != null && gone > 0) gone--; else skip();
+                    continue;
+                }
                 if (!item.title.isEmpty() || title == null || pub == null || title.isBlank() || title.length() > 500 || pub.length() > 200) { skip(); continue; }
                 item.title = title;
                 item.pub = pub;
@@ -331,8 +340,11 @@ final class Library {
         if (more != -1) throw new Lost();
     }
 
-    /** A setting can only name a category that is there. */
-    private String known(String tag) { return tag != null && colors.containsKey(tag) ? tag : ""; }
+    /** A setting can only name a category that is there. Letters that can't be read are damage and are counted. */
+    private String setting(String tag) throws IOException {
+        if (tag == null) skip();
+        return tag != null && colors.containsKey(tag) ? tag : "";
+    }
 
     private static String html(String s) {
         return s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;");
