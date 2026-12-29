@@ -70,12 +70,12 @@ final class Playback implements Tape.Screen {
 
     /** Plays a list in order. Free and downloaded episodes need no page. */
     void playAll(List<String> links) {
-        if (controls()) tape.begin(links, reader.proven());
+        if (ready()) tape.begin(links, reader.proven());
     }
 
     /** Plays one downloaded or free episode. */
     void play(JSONObject row, int from) {
-        if (controls()) tape.play(row, from, reader.proven());
+        if (ready()) tape.play(row, from, reader.proven());
     }
 
     /** Whether Play has a player to show here. After a wrong page the kept downloads bring it back at the next press. */
@@ -83,6 +83,17 @@ final class Playback implements Tape.Screen {
         if (tape.screen == null && app.owner() == null && app.shelf != null) attach(app.shelf.owner);
         return tape.screen == this;
     }
+
+    private boolean ready() {
+        if (!controls()) reader.notice("The player isn't ready yet. Press Play again in a moment.");
+        return tape.screen == this;
+    }
+
+    /**
+     * Whether Play goes on with this episode, which is in the player already. The controls come first. One that waits
+     * for the proof of its account isn't touched, so Play then starts anew.
+     */
+    boolean holds(String id) { return tape.playing(id) && controls() && !tape.hidden() || onPage(id); }
 
     /** Pressed for a page, and nothing sounds yet. */
     private boolean due() { return tape.holds(press) && press.pending(); }

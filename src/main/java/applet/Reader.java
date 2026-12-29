@@ -2190,7 +2190,7 @@ final class Reader {
         Playback playback = app.playback;
         // An episode heard to its end plays again. In a sequence, resuming would go on to the next one.
         boolean replay = playback.tape.playing(Downloads.id(row)) && playback.tape.over();
-        if (!replay && (playback.tape.playing(Downloads.id(row)) || playback.onPage(Downloads.id(row)))) {
+        if (!replay && playback.holds(Downloads.id(row))) {
             if (from >= 0) playback.seekMedia(playback.key(), from);
             playback.mediaCommand("resume");
         } else if (app.heldBack()) {

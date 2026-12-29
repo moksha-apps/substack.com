@@ -742,6 +742,7 @@ final class Tape implements Sound.Holder {
     /** The window went away or no longer has a proved account. The controls outside look again at how long it was paused. */
     void hide(Screen last) {
         if (screen != last) return;
+        if (pending()) still(); // What only gets ready is let go, so controls that come back later don't start it.
         screen = null;
         if (watch != null) watch.run();
     }
@@ -924,6 +925,7 @@ final class Tape implements Sound.Holder {
         switch (operation) {
             case "resume" -> {
                 if (live()) break;
+                if (screen == null || hidden()) return; // Without its controls nobody could see or stop what gets ready.
                 // This one was heard to its end, so Play is for the one after it.
                 if (over && !locked()) { next(true, true); return; }
                 if (over) {
