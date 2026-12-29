@@ -24,7 +24,6 @@ import computer.nirvana.moksha.runtime.SiteOptions;
 import computer.nirvana.moksha.runtime.WebsiteSheet;
 import java.io.Closeable;
 import java.io.IOException;
-import java.security.SecureRandom;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -276,20 +275,19 @@ public final class MainActivity extends ComponentActivity {
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         DebugControls.install(this);
         SharedPreferences prefs = getSharedPreferences("reader", MODE_PRIVATE);
-        slot = prefs.getInt("slot", 1);
-        String key = "profile-" + slot;
-        String profile = prefs.getString(key, null);
-        if (profile == null) {
-            byte[] bytes = new byte[16];
-            new SecureRandom().nextBytes(bytes);
-            StringBuilder id = new StringBuilder();
-            for (byte b : bytes) id.append(String.format(java.util.Locale.ROOT,"%02x", b & 255));
-            profile = id.toString();
-        }
+        slot = Accounts.selected(this, prefs);
         getOnBackPressedDispatcher().addCallback(this, back);
         root = new FrameLayout(this);
         reader = new Reader(this, prefs);
         playback = new Playback(this, reader);
+        if (slot == 0) {
+            // No account is open, so nothing below may read, write or connect.
+            switching = true;
+            setContentView(root);
+            root.addView(Accounts.chooser(this, reader, prefs));
+            return;
+        }
+        String key = "profile-" + slot, stored = prefs.getString(key, null), profile = stored == null ? Accounts.fresh() : stored;
         if (saved != null && saved.getInt("slot") == slot) {
             path = saved.getString("route", "/");
             var routes = saved.getStringArrayList("history");
@@ -306,14 +304,14 @@ public final class MainActivity extends ComponentActivity {
         worker.execute(() -> dropShares(shared(), 86_400_000L));
         String handle = profile;
         CompletableFuture.supplyAsync(() -> {
-            if (prefs.contains(key)) return true;
-            if (prefs.edit().putString(key, handle).commit()) return true;
-            prefs.edit().remove(key).commit();
+            if (prefs.contains(key) && prefs.contains("slot")) return true;
+            if (prefs.edit().putString(key, handle).putInt("slot", slot).commit()) return true;
+            if (stored == null) prefs.edit().remove(key).commit();
             return false;
         }, worker)
-            .whenCompleteAsync((stored, error) -> {
+            .whenCompleteAsync((written, error) -> {
                 if (isDestroyed() || switching) return;
-                if (error != null || !stored) disconnect();
+                if (error != null || !written) disconnect();
                 else connect(handle);
             }, main);
     }
@@ -414,6 +412,9 @@ public final class MainActivity extends ComponentActivity {
         observedScope = null;
         ownProfile = false;
         composeOnHome = quoted = null;
+        // A question about one account's files ends with its proof. The next proof asks again.
+        if (askingAgain != null) askingAgain.dismiss();
+        askingAgain = null;
         generation++;
         outSince = 0;
         epoch = null;
@@ -1463,10 +1464,21 @@ public final class MainActivity extends ComponentActivity {
     /** The account the reader came from, or 0 when this one was never switched to. */
     int cameFrom() {
         int from = prefs().getInt("from", 0);
-        return from == slot ? 0 : from;
+        return from == slot || !Accounts.valid(from) ? 0 : from;
+    }
+
+    /** The person chose this account on the neutral screen. A choice that can't be written opens nothing. */
+    void openAccount(int slot) {
+        SharedPreferences prefs = prefs();
+        CompletableFuture.supplyAsync(() -> Accounts.choose(getApplicationContext(), prefs, slot), worker).whenCompleteAsync((ok, error) -> {
+            if (isDestroyed()) return;
+            if (error != null || !ok) reader.notice("The phone couldn't write that down. Nothing was opened.");
+            else recreate();
+        }, main);
     }
 
     void switchAccount(int slot) {
+        if (!Accounts.valid(slot)) return;
         invalidate();
         playback.leave();
         if (episodeFiles != null) episodeFiles.close();

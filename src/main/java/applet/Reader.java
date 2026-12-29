@@ -104,7 +104,7 @@ final class Reader {
         app = activity;
         prefs = settings;
         remember();
-        slot = prefs.getInt("slot", 1);
+        slot = activity.slot;
         size = prefs.getInt("size", 19);
         spacing = Math.max(0, Math.min(2, prefs.getInt("spacing", 1)));
         screen = column();
