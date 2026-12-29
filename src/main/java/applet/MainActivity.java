@@ -412,9 +412,10 @@ public final class MainActivity extends ComponentActivity {
         observedScope = null;
         ownProfile = false;
         composeOnHome = quoted = null;
-        // A question about one account's files ends with its proof. The next proof asks again.
+        // A question about one account's files or changes ends with its proof. The next proof asks again.
         if (askingAgain != null) askingAgain.dismiss();
-        askingAgain = null;
+        if (warning != null) warning.dismiss();
+        askingAgain = warning = null;
         generation++;
         outSince = 0;
         epoch = null;
@@ -788,7 +789,7 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                         }
-                        if (firstProof) askAgain();
+                        if (firstProof) { askAgain(); if (!shut) oldChange(); }
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {
@@ -1264,6 +1265,47 @@ public final class MainActivity extends ComponentActivity {
                 .setOnCancelListener(() -> askedAgain.add(owner))
                 .setNegativeButton("Keep them", (d, i) -> answer(ticket, owner, false))
                 .setPositiveButton("Remove", (d, i) -> answer(ticket, owner, true)).show();
+        }, main);
+    }
+
+    /** Accounts that saw the warning since this screen was made. */
+    private final java.util.Set<String> warned = new java.util.HashSet<>();
+    private Panel warning;
+
+    /** An earlier version sent a change that Substack never answered. Only its own account is told. */
+    private void oldChange() {
+        if (warning != null) warning.dismiss();
+        warning = null;
+        String owner = observedScope;
+        if (owner == null || warned.contains(owner) || Erasure.former(prefs()).contains(owner)) return;
+        long ticket = generation;
+        CompletableFuture.supplyAsync(() -> java.util.Optional.ofNullable(OldChange.of(getApplicationContext(), owner)), worker).whenCompleteAsync((found, failure) -> {
+            if (failure != null || found.isEmpty() || !current(ticket) || !owner.equals(observedScope) || Erasure.closed(owner)) return;
+            OldChange change = found.get();
+            Panel.Builder ask = reader.readerDialog().setTitle("Not confirmed by Substack")
+                .setMessage("Substack never answered " + change.words + " from " + owner.substring(1) + ". It may or may not have worked, and it won't be sent again."
+                    + (change.route == null ? "" : " You can look at the page to see."))
+                .setOnCancelListener(() -> warned.add(owner))
+                .setNegativeButton("Dismiss", (d, i) -> dismiss(ticket, owner, change));
+            if (change.route != null) ask.setPositiveButton("Open the page", (d, i) -> {
+                if (!current(ticket) || !owner.equals(observedScope)) return;
+                warned.add(owner);
+                verifiedVisit(change.route, "See if your change is there, then close");
+            });
+            warning = ask.show();
+        }, main);
+    }
+
+    /** Hides one warning for the account that is proved once more. */
+    private void dismiss(long ticket, String owner, OldChange change) {
+        if (!current(ticket)) return;
+        session.accountScope("main").whenCompleteAsync((scope, error) -> {
+            if (!current(ticket) || !owner.equals(observedScope) || Erasure.closed(owner)) return;
+            if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
+            warned.add(owner);
+            CompletableFuture.supplyAsync(() -> !Erasure.closed(owner) && change.hide(getApplicationContext(), owner), worker).whenCompleteAsync((hidden, failure) -> {
+                if (current(ticket) && (failure != null || !hidden)) reader.notice("The phone couldn't write that down, so you'll see this again");
+            }, main);
         }, main);
     }
 
