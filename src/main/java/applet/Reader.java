@@ -1987,7 +1987,13 @@ final class Reader {
         sheet.setBackgroundColor(paper);
         sheet.addView(view, -1, -1);
         if (Topics.feed(path)) write(sheet);
-        if (!words) pill(sheet, Topics.feed(path));
+        if (!words) {
+            pill(sheet, Topics.feed(path));
+            if (!Topics.feed(path)) { // The last lines of the list can always be moved out from under the button.
+                pill.measure(0, 0);
+                foot.setPadding(0, dp(10), 0, pill.getMeasuredHeight() + dp(26));
+            }
+        }
         stage.show(sheet);
         view.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView of, int state) {
