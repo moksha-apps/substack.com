@@ -797,12 +797,13 @@ let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined
 const visitNames = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']);
 /**
  * What an address asks for. Only two things may differ without making it another page: the forms Substack has for one
- * post by its number, and the names above. Anything else counts as another page, also when it may be harmless.
+ * post by its number, and the names above. Anything else counts as another page, also when it may be harmless. A post's
+ * number and a path as written are marked apart, so no path of the site's can look like one of those forms.
  */
 function place({pathname, search}: Location) {
   const post = pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
   const asked = search.replace(/^\?/, '').split('&').filter(part => part && !visitNames.has(part.split('=')[0]));
-  return (post ? '/post/' + post : pathname) + (asked.length ? '?' + asked.join('&') : '');
+  return (post ? 'post:' + post : 'path:' + pathname) + (asked.length ? '?' + asked.join('&') : '');
 }
 
 /**
@@ -1636,7 +1637,7 @@ startAgent(definePageModule({
           else if (timer === undefined) timer = window.setTimeout(publish, 180);
         }
         here.heard.add(follow);
-        const article = here.first.startsWith('/post/');
+        const article = here.first.startsWith('post:');
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
           // A running player updates its clock even when the article stays still.
