@@ -273,7 +273,26 @@ public final class MainActivity extends ComponentActivity {
     long generation;
     private long delivery;
     private int recoveryAttempts, proofAttempts;
-    private long stableTicket = -1;
+    /** Which wait for four calm seconds counts, and the list and the proof of the account it is for. */
+    private long calm, calmRevision = -1, calmProof;
+
+    /** Four seconds with the right page's rows give the automatic retries back. Further answers don't put that off. */
+    private void calmly(long ticket, long revision, String owner) {
+        if (calmRevision == revision && calmProof == proofs) return;
+        long mine = ++calm;
+        calmRevision = revision;
+        calmProof = proofs;
+        handler.postDelayed(() -> {
+            if (mine == calm && revision == feedRevision && current(ticket) && reader.hasRows() && owner.equals(observedScope))
+                proofAttempts = recoveryAttempts = 0;
+        }, 4000);
+    }
+
+    /** The page or its proof is gone, so the four seconds start again with the next rows. */
+    private void unsettle() {
+        calm++;
+        calmRevision = -1;
+    }
     int slot;
     String path = "/";
     private String epoch, lastOwner;
@@ -730,6 +749,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
+        unsettle();
         reader.screen.letGo();
         expanding = retryExpansion = false;
         if (!website) playback.prompted();
@@ -1388,6 +1408,7 @@ public final class MainActivity extends ComponentActivity {
                 String actual = page.optString("path");
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
                     ownProfile = false;
+                    unsettle();
                     if (page.optBoolean("unsupported")) expire(); // Nothing goes on from a list that isn't shown.
                     reader.artwork.clear();
                     reader.message(page.optBoolean("unsupported") ? "Open this filter on Substack"
@@ -1473,13 +1494,7 @@ public final class MainActivity extends ComponentActivity {
                         if (firstProof && shut) { goOn(); askAgain(); }
                         copySaves();
                         playback.openEpisode(page, owner);
-                        if (reader.hasRows() && stableTicket != ticket) {
-                            stableTicket = ticket;
-                            handler.postDelayed(() -> {
-                                if (revision == feedRevision && current(ticket) && reader.hasRows() && owner.equals(observedScope))
-                                    proofAttempts = recoveryAttempts = 0;
-                            }, 4000);
-                        }
+                        if (reader.hasRows()) calmly(ticket, revision, owner);
                     }
                 }, main);
             }, main);
