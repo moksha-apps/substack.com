@@ -51,9 +51,20 @@ final class Erasure {
     /** The person keeps the files, so the old request is over. */
     static synchronized boolean keep(SharedPreferences prefs, String owner) { return !closed(owner) && without(prefs, owner).commit(); }
 
+    /** Opens the records for a change. One that can't be read is put aside under another name first, never dropped. */
+    private static SharedPreferences.Editor edit(SharedPreferences prefs) {
+        SharedPreferences.Editor edit = prefs.edit();
+        var all = prefs.getAll();
+        for (String name : new String[]{FORMER, RECORD, BEGUN}) {
+            Object raw = all.get(name);
+            if (raw != null && !(raw instanceof Set)) edit.remove(name).putString("aside-" + name + "-" + System.currentTimeMillis(), String.valueOf(raw));
+        }
+        return edit;
+    }
+
     /** Takes one account out of every record, in every form. */
     private static SharedPreferences.Editor without(SharedPreferences prefs, String owner) {
-        SharedPreferences.Editor edit = prefs.edit();
+        SharedPreferences.Editor edit = edit(prefs);
         for (String name : new String[]{FORMER, RECORD, BEGUN}) {
             Set<String> left = new HashSet<>(prefs.getStringSet(name, Set.of()));
             left.removeIf(entry -> owner(entry).equals(owner));
@@ -65,7 +76,7 @@ final class Erasure {
     /** Written down before the first file goes, so a later run can say that some may be gone. */
     private static synchronized boolean mark(SharedPreferences prefs, String owner) {
         Set<String> begun = new HashSet<>(prefs.getStringSet(BEGUN, Set.of()));
-        return !begun.add(owner) || prefs.edit().putStringSet(BEGUN, begun).commit();
+        return !begun.add(owner) || edit(prefs).putStringSet(BEGUN, begun).commit();
     }
 
     static synchronized boolean running(String owner) { return running.contains(owner); }
@@ -82,7 +93,7 @@ final class Erasure {
     static synchronized boolean ask(SharedPreferences prefs, String owner) {
         Set<String> before = new HashSet<>(prefs.getStringSet(RECORD, Set.of())), after = new HashSet<>(before);
         after.add(FORM + owner);
-        SharedPreferences.Editor edit = prefs.edit().putStringSet(RECORD, after), undo = prefs.edit().putStringSet(RECORD, before);
+        SharedPreferences.Editor edit = edit(prefs).putStringSet(RECORD, after), undo = edit(prefs).putStringSet(RECORD, before);
         for (var kept : prefs.getAll().entrySet()) {
             if (!kept.getKey().startsWith("keeper-") || !owner.equals(kept.getValue())) continue;
             edit.remove(kept.getKey());
@@ -96,7 +107,7 @@ final class Erasure {
     private static synchronized boolean clear(SharedPreferences prefs, String owner) {
         Set<String> before = new HashSet<>(prefs.getStringSet(RECORD, Set.of()));
         if (without(prefs, owner).commit()) { asked.remove(owner); return true; }
-        prefs.edit().putStringSet(RECORD, before).commit();
+        edit(prefs).putStringSet(RECORD, before).commit();
         return false;
     }
 

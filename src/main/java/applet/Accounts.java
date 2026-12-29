@@ -60,7 +60,8 @@ final class Accounts {
         File file = file(app);
         if (!all.isEmpty() || !file.exists()) return false;
         try { return !new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8)
-            .matches("\\s*(?:<\\?xml[^<>]*\\?>\\s*)?<map(?:\\s*/>|\\s*>\\s*</map>)\\s*"); }
+            .matches("\\s*(?:<\\?xml\\s+version\\s*=\\s*['\"]1\\.0['\"](?:\\s+encoding\\s*=\\s*['\"](?i:utf-8)['\"])?"
+                + "(?:\\s+standalone\\s*=\\s*['\"](?:yes|no)['\"])?\\s*\\?>\\s*)?<map(?:\\s*/>|\\s*>\\s*</map>)\\s*"); }
         catch (IOException error) { return true; }
     }
 
