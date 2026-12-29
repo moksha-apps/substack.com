@@ -83,9 +83,11 @@ public final class PlaybackService extends Service {
         start = id;
         if (intent != null && intent.getAction() != null) {
             // A button of an earlier episode does nothing to this one, except for silence, and wakes nothing that is over.
-            if (calm(intent.getAction()) || intent.getAction().equals("dismiss")) sound.calm();
+            String operation = intent.getAction();
+            if (calm(operation)) silence(operation);
+            else if (operation.equals("dismiss")) sound.calm();
             if (closing) stopSelf(id);
-            else if (calm(intent.getAction()) || address(intent.getAction()).equals(intent.getData())) act(intent.getAction());
+            else if (!calm(operation) && address(operation).equals(intent.getData())) act(operation);
             return START_NOT_STICKY;
         }
         if (session == null) {
@@ -127,15 +129,21 @@ public final class PlaybackService extends Service {
 
     private static boolean calm(String operation) { return operation.equals("pause") || operation.equals("stop"); }
 
+    /**
+     * Pause and Stop go to whatever has the sound now, before anything here looks at the episode. That can be over
+     * already while the phone's voice gets ready. An episode that waits for Play has no sound, so it is told here.
+     */
+    private void silence(String operation) {
+        sound.silence(operation.equals("stop"));
+        if (closing || !tape.on()) return;
+        if (operation.equals("stop")) tape.end(); else tape.command("pause");
+    }
+
     private void act(String operation) {
-        if (closing) return;
-        // Here Stop asks the player once more, whatever has become of the episode.
-        if (operation.equals("stop") && sound.unsure()) { sound.stop(); return; }
-        if (!tape.on()) return;
+        if (closing || !tape.on()) return;
         switch (operation) {
-            case "stop" -> tape.end();
             case "dismiss" -> { if (!tape.wanted()) tape.end(); }
-            case "pause", "rewind", "forward" -> tape.command(operation);
+            case "rewind", "forward" -> tape.command(operation);
             default -> { /* Nothing starts from here. */ }
         }
     }
@@ -147,8 +155,8 @@ public final class PlaybackService extends Service {
 
         /** A command that was on its way when another episode took over was meant for the one before. Pause and stop always count. */
         private void act(String operation) {
-            if (calm(operation)) sound.calm();
-            if (calm(operation) || turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
+            if (calm(operation)) silence(operation);
+            else if (turn.equals(tape.turn()) && SystemClock.elapsedRealtime() - since > 400) PlaybackService.this.act(operation);
         }
 
         /** One key for both on many headsets. Here it only pauses, also while the episode still gets ready. */
@@ -156,7 +164,7 @@ public final class PlaybackService extends Service {
             @SuppressWarnings("deprecation") KeyEvent key = press.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if (key == null || key.getKeyCode() != KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && key.getKeyCode() != KeyEvent.KEYCODE_HEADSETHOOK)
                 return super.onMediaButtonEvent(press);
-            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0) { if (tape.wanted()) act("pause"); else sound.calm(); }
+            if (key.getAction() == KeyEvent.ACTION_DOWN && key.getRepeatCount() == 0) act("pause");
             return true;
         }
 

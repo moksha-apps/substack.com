@@ -72,7 +72,7 @@ final class Voice implements Sound.Holder, Sound.Output {
         back.setVisibility(View.INVISIBLE);
         bar.addView(back);
         toggle = Press.on(kit.icon("pause", "Pause", kit.p.onNight, () -> { }), () -> speaking, () -> String.valueOf(presses), pause -> {
-            if (pause) { sound.calm(); pause(); } else if (press()) speak();
+            if (pause) { sound.calm(); halt(); } else if (press()) speak();
         });
         toggle.setVisibility(View.INVISIBLE);
         bar.addView(toggle);
@@ -107,7 +107,7 @@ final class Voice implements Sound.Holder, Sound.Output {
                 quiet(id);
                 reader.app.runOnUiThread(() -> {
                     if (closed || !speaking || !start.live() || !current(id)) return;
-                    pause();
+                    halt();
                     reader.notice("The phone's voice stopped");
                 });
             }
@@ -172,7 +172,7 @@ final class Voice implements Sound.Holder, Sound.Output {
         if (!allowed || closed) return;
         if (at >= parts.size()) { reader.stopVoice(); return; }
         speaking = sound.raise(start, this, () -> !closed && allowed);
-        if (!speaking && start.live()) { pause(); reader.notice("The phone's voice stopped"); return; }
+        if (!speaking && start.live()) { halt(); reader.notice("The phone's voice stopped"); return; }
         face();
     }
 
@@ -228,18 +228,18 @@ final class Voice implements Sound.Holder, Sound.Output {
 
     @Override public void lost(Start lost, boolean noisy) {
         if (closed || lost != start) return;
-        if (lost.heard()) pause(); else give(noisy ? "The reading didn't start, because the headphones came out" : "The reading didn't start, because another app used the sound");
+        if (lost.heard()) halt(); else give(noisy ? "The reading didn't start, because the headphones came out" : "The reading didn't start, because another app used the sound");
     }
 
     @Override public void stop() { if (!closed) reader.stopVoice(); }
 
-    /** The person leaves the applet. What wasn't heard yet doesn't start behind it, and what is heard waits for Play. */
-    void leaving() {
+    /** The person leaves the applet or pauses outside it. What wasn't heard yet doesn't start, and what is heard waits for Play. */
+    @Override public void pause() {
         if (closed) return;
-        if (start.pending()) reader.stopVoice(); else if (speaking) pause();
+        if (start.pending()) reader.stopVoice(); else if (speaking) halt();
     }
 
-    void pause() {
+    private void halt() {
         speaking = false;
         handler.removeCallbacks(late);
         sound.leave(this, Start.Result.PAUSED);

@@ -39,6 +39,8 @@ final class Sound {
         void lost(Start start, boolean unplugged);
         /** The person pressed Stop, or something else plays from here on. */
         void stop();
+        /** The person asked for a pause outside the applet. What wasn't heard yet ends with it. */
+        void pause();
     }
 
     /** Preparing makes no sound. Closing lasts until silence is confirmed, and stuck means that it wasn't. */
@@ -271,6 +273,16 @@ final class Sound {
         if (who != null) who.stop();
         if (state == State.STUCK) again();
         else if (busy()) leave(holder, Start.Result.CANCELLED);
+    }
+
+    /**
+     * Pause or Stop from the notification, a headset or another device. The controls were drawn for one episode, but
+     * the command is for whatever has the sound now, also when that is only getting ready.
+     */
+    void silence(boolean stop) {
+        if (stop) { stop(); return; }
+        calm();
+        if (holder != null) holder.pause();
     }
 
     private void retry() {

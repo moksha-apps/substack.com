@@ -1947,7 +1947,7 @@ final class Reader {
     /** Something else comes in front, or the whole window is gone. */
     void leaving() {
         hush();
-        if (voice != null) voice.leaving();
+        if (voice != null) voice.pause();
     }
 
     private void begin(String path) {

@@ -978,6 +978,7 @@ final class Tape implements Sound.Holder {
 
     /** Something else plays from here on, or Stop was pressed. */
     @Override public void stop() { end(); }
+    @Override public void pause() { command("pause"); }
 
     /** The end of the list, or of the person's interest in it. */
     void end() {
