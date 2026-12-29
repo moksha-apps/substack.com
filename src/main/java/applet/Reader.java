@@ -1001,6 +1001,7 @@ final class Reader {
 
     /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
     void wipe() {
+        hush();
         stage.letGo();
         leave();
         Panel.closeAll();
@@ -1431,6 +1432,7 @@ final class Reader {
         refreshing(false);
         if (subscriptions()) places.subscribed(rows());
         freshen();
+        if (article) begin(page.optString("path"));
     }
 
     private JSONObject coming;
@@ -1814,23 +1816,35 @@ final class Reader {
 
     /** A row's Listen opens the post and presses its play button once, unless that takes long or something else happens first. */
     void openAloud(String target) {
+        String owner = app.owner();
         app.navigate(target);
-        aloud = target;
-        aloudAt = android.os.SystemClock.elapsedRealtime();
+        if (owner != null) aloud = new Aloud(target, owner, android.os.SystemClock.elapsedRealtime() + 15000);
     }
 
-    private String aloud = "";
-    private long aloudAt;
+    /** One press on Listen that waits for its article: which one, who pressed it and until when it counts. */
+    private record Aloud(String target, String owner, long until) {}
+    private Aloud aloud;
 
-    void hush() { aloud = ""; }
+    /** Whatever ends the wait ends it for good. Coming back to the article plays nothing. */
+    void hush() { aloud = null; }
 
     /** Something else comes in front, or the whole window is gone. */
-    void leaving() { if (voice != null) voice.leaving(); }
+    void leaving() {
+        hush();
+        if (voice != null) voice.leaving();
+    }
 
     private void begin(String path) {
-        boolean now = !aloud.isEmpty() && aloud.equals(path) && android.os.SystemClock.elapsedRealtime() - aloudAt < 15000;
-        aloud = "";
-        if (now) list.post(() -> { if (page != null && path.equals(page.optString("path")) && !app.heldBack()) listen(); });
+        Aloud one = aloud;
+        if (one == null || previewing()) return; // A kept copy proves nobody. The wait goes on until the account answers.
+        if (!one.target.equals(path)) { hush(); return; }
+        list.post(() -> {
+            if (one != aloud) return;
+            hush();
+            if (page != null && !previewing() && one.target.equals(page.optString("path")) && one.target.equals(app.path)
+                && one.owner.equals(app.owner()) && android.os.SystemClock.elapsedRealtime() < one.until
+                && app.inFront() && !Panel.any() && !app.heldBack()) listen();
+        });
     }
 
     void startVoice() {

@@ -329,6 +329,7 @@ final class Panel {
     void show() {
         if (showing || leaving || spec.app.isDestroyed()) return;
         showing = true;
+        if (spec.app instanceof MainActivity main && main.reader != null) main.reader.hush(); // A Listen that waits doesn't play behind a sheet.
         open.add(this);
         for (int i = 0; i < host.getChildCount(); i++) {
             View under = host.getChildAt(i);

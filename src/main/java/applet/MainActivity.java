@@ -631,6 +631,9 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    /** The person is in the applet right now, with nothing of the phone's in front of it. */
+    boolean inFront() { return getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED); }
+
     /** The proof is put away just before onStop, and by then the lifecycle already says so. */
     boolean onScreen() { return started && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED); }
 
@@ -860,6 +863,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private void display(String target) {
+        reader.hush();
         proofAttempts = recoveryAttempts = 0;
         path = target;
         way(!path.equals("/"));
@@ -884,7 +888,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void back() { back.handleOnBackPressed(); }
-    void reload() { proofAttempts = recoveryAttempts = 0; read(true); }
+    void reload() { reader.hush(); proofAttempts = recoveryAttempts = 0; read(true); }
 
     /** Chat or Activity, asked for again while nobody was proved, and who had agreed to open it. Any other page ends it. */
     private record Again(String owner, String target) {}
@@ -1010,6 +1014,7 @@ public final class MainActivity extends ComponentActivity {
     /** Nothing says any more that the account is still there. The sound ends, and only a new press starts it again. */
     private void noAnswer() {
         arriving = false;
+        reader.hush();
         reader.settle(); // The page before this one doesn't move on with its rows.
         playback.lapse();
     }
