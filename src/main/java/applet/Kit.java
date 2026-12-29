@@ -324,7 +324,7 @@ final class Kit {
             line.addView(start, params);
         }
         LinearLayout words = column();
-        words.addView(clamp(text(label, 15, 500, color), 3));
+        words.addView(clamp(text(label, 15, 500, color), large() ? 6 : 3));
         if (detail != null && detail.length() > 0) {
             TextView sub = note(detail);
             sub.setPadding(0, dp(3), 0, 0);

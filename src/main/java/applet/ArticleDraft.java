@@ -131,7 +131,7 @@ final class ArticleDraft {
         TextView name = kit.text(reader.myName(), 14, 700, kit.p.ink);
         name.setPadding(kit.dp(9), 0, 0, 0);
         // A long name gives way, so the button stays on the screen.
-        byline.addView(kit.roomy(name, 1), new LinearLayout.LayoutParams(0, -2, 1));
+        byline.addView(Kit.clamp(name, kit.large() ? 4 : 2), new LinearLayout.LayoutParams(0, -2, 1));
         byline.addView(kit.icon("plus", "Add a writer", kit.p.accent, this::writers));
 
         LinearLayout fields = kit.column();
