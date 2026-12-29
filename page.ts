@@ -792,6 +792,35 @@ type Part = {list: string; first: string; next: string; page: number; seen: Set<
   people: Map<string, string>; feed?: {read: boolean; end: boolean}};
 let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined;
 
+/** What an address asks for, as far as it says which page this is. */
+const place = ({pathname, search}: Location) => pathname + search;
+
+/**
+ * The address this document came with, and how often it has shown another one since. It is kept as long as the document,
+ * so a longer or a new list can't take a changed address for the one that was asked for.
+ */
+type Stay = {doc: Document; first: string; away: boolean; times: number; heard: Set<() => void>};
+let stay: Stay | undefined;
+function stayOf(doc: Document): Stay {
+  if (stay?.doc === doc) return stay;
+  const mine: Stay = stay = {doc, first: place(doc.location), away: false, times: 0, heard: new Set()};
+  const tell = () => { if (strays(mine)) for (const one of [...mine.heard]) one(); };
+  const view = doc.defaultView;
+  const history = (view as unknown as {navigation?: EventTarget} | null)?.navigation;
+  if (history?.addEventListener) history.addEventListener('currententrychange', tell);
+  // A browser that doesn't tell is asked. A visit shorter than this can be missed there.
+  else view?.setInterval?.(tell, 250);
+  return mine;
+}
+/** Looks where the document is now, and says whether that changed since anyone looked. */
+function strays(mine: Stay) {
+  const away = place(mine.doc.location) !== mine.first;
+  if (away === mine.away) return false;
+  mine.away = away;
+  if (away) mine.times++;
+  return true;
+}
+
 /** The page this document shows and since when, where the browser tells of a change without a new document. */
 let route = {key: '', since: 0, told: false};
 /** A chart's query chooses what is ranked, so another query is another page. */
@@ -1354,6 +1383,7 @@ startAgent(definePageModule({
   },
   start(page) {
     const doc = page.document;
+    stayOf(doc); // Before anything of the site's can change it.
     if (doc.location.pathname + doc.location.search === '/?from=sign-in') finishSignIn(doc);
     const silenceHidden = () => { if (doc.hidden) pauseLocal(doc); };
     doc.addEventListener('visibilitychange', silenceHidden);
@@ -1563,23 +1593,26 @@ startAgent(definePageModule({
         const initialOwner = owner(document);
         const count = Number(String(key).split('-')[1]);
         const visible = Number.isInteger(count) && count >= 24 && count <= 120 ? count : 24;
-        const route = document.location.pathname + document.location.search;
+        const here = stayOf(document);
         let last: string | undefined;
         let version = 0;
         let timer: number | undefined;
         let told = false; // Whether the last answer named another address.
-        const moved = () => document.location.pathname + document.location.search !== route;
+        let counted = 0; // How many visits elsewhere it named.
         function publish() {
           timer = undefined;
           if (signal.aborted) return;
-          const away = moved();
+          strays(here);
+          const {away, times} = here;
           const raw = !away && initialOwner && initialOwner === owner(document) ? extract(document, initialOwner, visible) : '';
-          if (raw === last && away === told) return;
+          if (raw === last && away === told && times === counted) return;
           told = away;
+          counted = times;
           last = raw;
           const parts = sections(raw);
           // Both are empty, but another address is known to be wrong and a page that names nobody is not.
-          const revision = key + '-' + (++version) + (away ? '-moved' : '');
+          // Every answer goes on naming the visits elsewhere, also in a new list, because an earlier one may never be read.
+          const revision = key + '-' + (++version) + (times ? '-left' + times + '.' + sheet : '') + (away ? '-moved' : '');
           output.publish(parts.map((text, index) => ({
             key: String(index), value: { value: revision + ':' + parts.length + ':' + index + ':' + text },
           })), { complete: true });
@@ -1588,21 +1621,16 @@ startAgent(definePageModule({
         // a short visit elsewhere is still told on its own.
         function follow() {
           if (signal.aborted) return;
-          if (moved()) { window.clearTimeout(timer); publish(); }
+          if (here.away) { window.clearTimeout(timer); publish(); }
           else if (timer === undefined) timer = window.setTimeout(publish, 180);
         }
-        const view = document.defaultView;
-        const history = (view as unknown as {navigation?: EventTarget} | null)?.navigation;
-        let watch: number | undefined;
-        if (history?.addEventListener) history.addEventListener('currententrychange', follow, {signal});
-        // A browser that doesn't tell is asked. A visit shorter than this can be missed there.
-        else watch = view?.setInterval(() => { if (moved() !== told) follow(); }, 250);
-        const article = /^\/(home|inbox)\/post\//.test(route);
+        here.heard.add(follow);
+        const article = /^\/(home|inbox)\/post\//.test(here.first);
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
           // A running player updates its clock even when the article stays still.
           // Keep structural updates and navigation rail changes for account proof.
-          if (article && document.location.pathname + document.location.search === route &&
+          if (article && !here.away && place(document.location) === here.first &&
               document.querySelector('article .available-content .body.markup') &&
               changes.every(change => {
                 if (change.type === 'attributes') return false;
@@ -1619,7 +1647,7 @@ startAgent(definePageModule({
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
-          view?.clearInterval(watch);
+          here.heard.delete(follow);
           last = undefined;
         }, { once: true });
         publish();

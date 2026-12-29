@@ -1249,6 +1249,35 @@ public final class MainActivity extends ComponentActivity {
         return !rows.getItems().isEmpty() && rows.getItems().get(0).getValue().split(":", 2)[0].endsWith("-moved");
     }
 
+    /** The visits elsewhere that this document names, or nothing. Every answer of it repeats them. */
+    private static String strays(Rows<String> rows, long ticket) {
+        if (rows.getItems().isEmpty()) return "";
+        String revision = rows.getItems().get(0).getValue().split(":", 2)[0];
+        int at = revision.indexOf("-left");
+        if (at < 0 || !revision.startsWith(ticket + "-")) return "";
+        return revision.substring(at).replaceFirst("-moved$", "");
+    }
+
+    /** The visits elsewhere that were last dealt with. Each names its document, so one of another document never counts as known. */
+    private String knownStrays = "";
+    private long noticed;
+
+    /**
+     * The document showed another address, perhaps only for a moment. Silence and the end of what waits don't depend on
+     * what the page says next, nor on whether this list is still the one that is asked for.
+     */
+    private void notice(String strays) {
+        if (strays.isEmpty() || strays.equals(knownStrays)) return;
+        knownStrays = strays;
+        noticed++;
+        delivery++; // What was read before this proves nothing now.
+        playback.leaving();
+        reader.leaving();
+        playback.lapse();
+        strayed = true;
+        expire();
+    }
+
     /** Stands for an answer that says what the last one said. */
     private static final JSONObject SAME = new JSONObject();
 
@@ -1258,7 +1287,7 @@ public final class MainActivity extends ComponentActivity {
      * what the copy says, the answer is the copy itself.
      */
     private static final class Reading {
-        private String last;
+        private String last, strays = "";
         private java.util.Map<String, JSONObject> known = new java.util.HashMap<>();
         private org.json.JSONArray copies;
         private JSONObject copy;
@@ -1274,8 +1303,10 @@ public final class MainActivity extends ComponentActivity {
             return new JSONObject().put("moved", moved);
         }
 
-        synchronized JSONObject read(String raw) throws org.json.JSONException {
-            if (raw.equals(last)) return SAME;
+        /** After a visit elsewhere the same page counts as news too, because it has to prove itself again. */
+        synchronized JSONObject read(String raw, String strays) throws org.json.JSONException {
+            if (raw.equals(last) && strays.equals(this.strays)) return SAME;
+            this.strays = strays;
             if (copies != null) for (int i = 0; i < copies.length(); i++) known.putIfAbsent(String.valueOf(copies.opt(i)), copies.optJSONObject(i));
             copies = null;
             JSONObject page = Access.judge(new JSONObject(raw));
@@ -1306,16 +1337,20 @@ public final class MainActivity extends ComponentActivity {
         Feed<String> source = new Feed<String>("main", "reading", json ->
             new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", ticket + "-" + limits.getOrDefault(path, 24)).privateCache();
         session.observe(source, 0, 16, main, rows -> {
-            if (revision != feedRevision || !current(ticket) || rows.getItems().isEmpty()) return;
+            if (!current(ticket) || rows.getItems().isEmpty()) return;
+            String strays = strays(rows, ticket);
+            notice(strays);
+            if (revision != feedRevision) return;
+            long before = noticed;
             CompletableFuture.supplyAsync(() -> {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
-                try { return raw.isEmpty() ? reading.blank(moved(rows)) : reading.read(raw); }
+                try { return raw.isEmpty() ? reading.blank(moved(rows)) : reading.read(raw, strays); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (revision != feedRevision || !current(ticket)) return;
                 if (failure != null) { fail(ticket); return; }
-                if (page == null || page == SAME) return;
+                if (page == null || page == SAME || before != noticed) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
