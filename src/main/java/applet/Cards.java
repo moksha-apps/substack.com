@@ -320,7 +320,7 @@ final class Cards {
         if (!episode && row.has("likes") && !reader.inbox()) words.addView(actions(row, false));
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         if (episode) {
-            line.addView(kit.icon("play", "Play " + title, kit.p.accent, () -> reader.play(row)), kit.dp(48), kit.dp(48));
+            line.addView(new PlayKey(reader, row, title), kit.dp(48), kit.dp(48));
         } else if (!row.optString("src").isEmpty()) {
             ImageView cover = picture(row.optString("src"), "", 3, kit.dp(70));
             cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);

@@ -34,7 +34,10 @@ final class Tape {
         void heard(JSONObject state);
         void over();
         void broke(boolean kept);
-        /** Only Substack's own page can play the first of these. Asked means the person just started it. */
+        /**
+         * Only Substack's own page can play the first of these. Asked means the person just started it, and then it
+         * stays in the player, paused, until they decide about that page.
+         */
         void elsewhere(List<String> links, int at, boolean asked);
         /** An episode began, so it no longer waits in Up next. */
         void began();
@@ -82,6 +85,8 @@ final class Tape {
     private int pageAt;
     /** Only Substack's page can play the episode in the player. It opens on Play, never by itself after a pause. */
     private boolean away;
+    /** Why the phone can't play it, for the question about the page. */
+    private String why = "";
     /** The last episode that went to a page, so its name is still known when it comes back paused. */
     private JSONObject parted;
     /** Goes up with every Play the person presses, and with nothing else. */
@@ -317,6 +322,7 @@ final class Tape {
         from = at;
         turn = java.util.UUID.randomUUID().toString();
         begun = broken = away = owed = over = false;
+        why = "";
         stored = file != null;
         kept = stored && apart;
         open = false;
@@ -384,6 +390,7 @@ final class Tape {
             } else if (!found.reached()) broke();
             else {
                 away = true;
+                why = found.why();
                 handler.removeCallbacks(slow);
                 beat();
             }
@@ -395,11 +402,34 @@ final class Tape {
         List<String> rest = new ArrayList<>(ahead);
         rest.add(0, link);
         int at = from;
+        if (started && screen != null && playing(Downloads.id(link))) {
+            hush();
+            away = true;
+            settle();
+            screen.elsewhere(rest, at, true);
+            return;
+        }
         parted = row;
         drop();
         if (screen != null) screen.elsewhere(rest, at, started);
         else { page = rest; pageAt = at; }
     }
+
+    /** The person chose the page, which takes over from here. It is a new Play. */
+    void depart() {
+        ask();
+        if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) awake();
+        parted = row;
+        drop();
+    }
+
+    String why() { return why; }
+
+    /** Play was pressed or is due, and the episode hasn't sounded yet. */
+    boolean preparing() { return on() && wanted && !held && !begun && !broken && !over; }
+
+    /** The person pressed Play and is still waiting for the sound. */
+    boolean awaited() { return preparing() && asked; }
 
     /** Puts an episode that only its page can play back in the player, paused until the person presses Play. */
     void park(JSONObject about, List<String> links, int at) {
@@ -407,6 +437,8 @@ final class Tape {
         callOff();
         hush();
         String id = Downloads.id(links.get(0));
+        if (!playing(id)) why = "";
+        else if (about == null) about = row;
         if (about == null && parted != null && id.equals(Downloads.id(parted))) about = parted;
         if (personal()) for (JSONObject one : queue.values()) if (about == null && id.equals(Downloads.id(one))) about = one;
         row = about == null ? named(links.get(0)) : about;
@@ -670,7 +702,7 @@ final class Tape {
         JSONObject state = new JSONObject();
         try {
             state.put("key", ended ? "" : key()).put("endedKey", ended ? key() : "").put("rate", Math.round(rate() * 100) / 100d)
-                .put("failed", broken).put("loading", !broken && wanted && (!ready || audio.waiting()))
+                .put("failed", broken).put("preparing", preparing()).put("loading", !broken && wanted && (!ready || audio.waiting()))
                 .put("paused", ready ? !audio.running() : !wanted).put("seekable", ready && !locked())
                 // It may go on from where the owner stopped before, so the place shows only to the owner.
                 .put("veiled", veiled()).put("elapsed", veiled() ? 0 : heard)

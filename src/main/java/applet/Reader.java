@@ -1535,6 +1535,9 @@ final class Reader {
         else if (article && Downloads.id(row).equals(Downloads.id(original()))) {
             playback.playMedia();
             playback.startAt = from;
+        } else if (!Downloads.id(row).isEmpty()) {
+            // The list didn't say where the recording is. Substack is asked about this one episode.
+            playback.play(row, from);
         } else {
             playback.playAll(Collections.singletonList(Shelf.link(row)));
         }

@@ -332,6 +332,7 @@ public final class MainActivity extends ComponentActivity {
     private final OnBackPressedCallback back = new OnBackPressedCallback(false) {
         @Override public void handleOnBackPressed() {
             if (playback.player != null && !playback.player.compact) { playback.stop(); return; }
+            if (playback.giveUp()) return;
             if (reader.leaveFind()) return;
             due = null;
             Runnable over = over();

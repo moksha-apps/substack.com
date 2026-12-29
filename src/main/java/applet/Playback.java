@@ -60,23 +60,88 @@ final class Playback implements Tape.Screen {
 
     /** Plays a list in order. Free and downloaded episodes need no page. */
     void playAll(List<String> links) {
-        if (muted()) return;
         if (tape.screen == this) tape.begin(links, reader.proven());
     }
 
     /** Plays one downloaded or free episode. */
     void play(JSONObject row, int from) {
-        if (muted()) return;
         if (tape.screen == this) tape.play(row, from, reader.proven());
     }
 
-    private boolean muted() {
-        if (quiet) reader.notice("Restore browser sound first");
-        return quiet;
+    /** Whether Play was pressed for this episode and nothing sounds yet, on the phone or on its page. */
+    boolean preparing(String id) {
+        EpisodeRun run = coming != null ? coming : episodes;
+        return tape.playing(id) ? tape.preparing() : waiting != null && run != null && !id.isEmpty() && id.equals(Downloads.id(run.route()));
+    }
+
+    /** Back ends a Play that is still being prepared here, before it goes anywhere. A page on its way is left by Back itself. */
+    boolean giveUp() {
+        if (!tape.awaited()) return false;
+        stop();
+        return true;
+    }
+
+    /** The buttons on the screen that start an episode and show that it is being prepared. */
+    private final java.util.Set<PlayKey> keys = new java.util.HashSet<>();
+
+    void watch(PlayKey key, boolean on) { if (on) keys.add(key); else keys.remove(key); }
+
+    private void tell() { for (PlayKey key : List.copyOf(keys)) key.show(); }
+
+    /** Says that an episode's page is on its way, above the tabs, until its player is there or the person cancels. */
+    private android.view.View waiting;
+
+    private void await(String title) {
+        settled();
+        Kit kit = reader.kit;
+        android.widget.LinearLayout bar = kit.row();
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(kit.p.night);
+        bar.setPadding(kit.dp(16), kit.dp(7), kit.dp(4), kit.dp(7));
+        android.widget.LinearLayout words = kit.column();
+        words.addView(Kit.clamp(kit.text(title, 14, 700, kit.p.onNight), 1));
+        words.addView(Kit.clamp(kit.text("Preparing on Substack's page…", 12.5f, 400, kit.p.nightMuted), 2));
+        bar.addView(words, new android.widget.LinearLayout.LayoutParams(0, -2, 1));
+        bar.addView(Player.cancel(kit, this::stop));
+        waiting = bar;
+        reader.screen.addView(bar, reader.screen.indexOfChild(reader.dock), new android.widget.LinearLayout.LayoutParams(-1, -2));
+        tell();
+    }
+
+    private void settled() {
+        if (waiting != null) reader.screen.removeView(waiting);
+        waiting = null;
+        tell();
+    }
+
+    /** Asks before a page opens, because that leaves what the person is reading. Without sound the same answer restores it. */
+    private void offer(List<String> links, int at, boolean ask) {
+        String owner = app.owner();
+        EpisodeRun first = new EpisodeRun(owner, links);
+        if (first.count() == 0) { reader.notice("No playable episode links"); return; }
+        if (!tape.playing(Downloads.id(first.route()))) tape.park(null, links, at);
+        String turn = tape.turn();
+        Runnable go = () -> {
+            if (owner == null || !owner.equals(app.owner()) || !tape.on() || !turn.equals(tape.turn())) return;
+            String title = player == null ? "Episode" : player.headline();
+            tape.depart();
+            playPages(links, at, title);
+        };
+        if (!quiet && !ask) { go.run(); return; }
+        if (restorePrompt != null) restorePrompt.dismiss();
+        String page = "Opening its page on Substack may mark it as read, and may need a tap on Substack's player.";
+        restorePrompt = reader.readerDialog().setTitle(quiet ? "Restore sound and play?" : "Play on Substack's page?")
+            .setMessage((tape.why().isEmpty() ? "" : tape.why() + " ") + page
+                + (quiet ? " The browser is muted. Other embedded media may still be playing." : ""))
+            .setPositiveButton(quiet ? "Restore and play" : "Open and play", (dialog, which) -> {
+                if (!quiet) go.run();
+                else if (app.session == null) reader.notice("Substack is still connecting", "Try again", () -> offer(links, at, ask));
+                else setQuiet(false, confirmed -> { if (!quiet) go.run(); });
+            }).setNegativeButton("Cancel", null).show();
     }
 
     /** Plays from Substack's own player on each episode's page. It goes on only while the Play it came from still counts. */
-    private void playPages(List<String> links, int at) {
+    private void playPages(List<String> links, int at, String title) {
         String owner = app.owner();
         long ticket = app.generation;
         if (owner == null || !app.current(ticket) || player != null) return;
@@ -85,47 +150,37 @@ final class Playback implements Tape.Screen {
         run.wish = tape.wish();
         run.from = at;
         if (run.count() == 0) { reader.notice("No playable episode links"); return; }
-        if (quiet) {
-            park(run);
-            if (restorePrompt != null && restorePrompt.isShowing()) return;
-            restorePrompt = reader.readerDialog().setTitle("Restore browser sound?")
-                .setMessage("Other embedded media may still be playing.")
-                .setPositiveButton("Restore and play", (dialog, which) -> {
-                    if (app.current(ticket)) setQuiet(false, confirmed -> {
-                        if (app.current(ticket) && !quiet && tape.playing(Downloads.id(run.route()))) tape.command("resume");
-                    });
-                }).setNegativeButton("Cancel", null).show();
-            return;
-        }
         coming = run;
+        await(title);
         app.session.accountScope("main").whenCompleteAsync((proof, error) -> {
             if (coming != run) return;
             coming = null;
-            if (!app.current(ticket) || !owner.equals(app.owner()) || player != null) return;
-            if (error != null || proof.filter(owner::equals).isEmpty()) { app.fail(ticket); return; }
-            if (quiet || !tape.wants(run.wish)) { park(run); return; }
+            if (!app.current(ticket) || !owner.equals(app.owner()) || player != null) { settled(); return; }
+            if (error != null || proof.filter(owner::equals).isEmpty()) { settled(); app.fail(ticket); return; }
+            if (quiet || !tape.wants(run.wish)) { park(run); if (quiet) soundNotice(); return; }
             moving = true;
             app.navigate(run.route());
             moving = false;
-            waitForEpisode(run);
+            waitForEpisode(run, title);
         }, app.main);
     }
 
     /** The Play was called off before the page could start, so the episode waits in the player. */
     private void park(EpisodeRun run) {
         coming = episodes = null;
+        settled();
         tape.park(null, run.links(), run.from);
     }
 
-    private void waitForEpisode(EpisodeRun run) {
+    private void waitForEpisode(EpisodeRun run, String title) {
         episodes = run;
-        long ticket = app.generation;
+        await(title);
+        // The page can be read more than once before it is ready, so only the run itself says whether this still counts.
         app.handler.postDelayed(() -> {
-            if (app.current(ticket) && episodes == run && player == null) {
-                episodes = null;
-                reader.notice("Play all stopped. Check this episode.");
-            }
-        },15000);
+            if (episodes != run || player != null) return;
+            park(run);
+            reader.notice("The episode's page didn't get ready", "Try again", () -> tape.command("resume"));
+        }, 40000);
     }
 
     /** The page of the next episode is here. */
@@ -133,12 +188,14 @@ final class Playback implements Tape.Screen {
         if (episodes == null || player != null || page.optString("media").isEmpty()) return;
         if (quiet || !"Audio".equals(page.optString("media")) || !episodes.start(owner,app.path,SystemClock.elapsedRealtime())) {
             episodes = null;
+            settled();
             reader.notice("Play all stopped","Open player",this::playMedia);
             return;
         }
         if (!tape.wants(episodes.wish)) { park(episodes); return; }
         int from = episodes.from;
         episodes.from = -1;
+        settled();
         playMedia();
         if (player != null) startAt = from;
     }
@@ -278,7 +335,7 @@ final class Playback implements Tape.Screen {
                 app.fail(ticket);
                 return;
             }
-            if (operation.equals("startEpisode") && quiet) { stop(); return; }
+            if (operation.equals("startEpisode") && quiet) { stop(); soundNotice(); return; }
             // Called off while the page got ready: its player stays open and paused.
             boolean held = operation.equals("startEpisode") && (episodes == null || !tape.wants(episodes.wish))
                 || operation.equals("resume") && !tape.wants(resumeWish);
@@ -370,11 +427,15 @@ final class Playback implements Tape.Screen {
     private boolean exposedMedia, outsideMedia, quiet, muteConfirmed;
     private int soundTicket, pendingLinks;
 
-    boolean needsSoundRestore() { return quiet; }
-
-    void restoreSound() {
-        if (quiet && app.started && !app.switching && pendingLinks == 0)
-            setQuiet(false, confirmed -> { if (confirmed && pendingLinks == 0) outsideMedia = false; });
+    /** Only a tap comes here. Coming back to the applet never restores the sound by itself. */
+    private void restoreSound() {
+        if (!quiet || !app.started) return;
+        if (app.session == null || app.switching) { reader.notice("Substack is still connecting", "Restore sound", this::restoreSound); return; }
+        setQuiet(false, confirmed -> {
+            if (!confirmed) return; // What couldn't be confirmed was already said.
+            if (pendingLinks == 0) outsideMedia = false;
+            reader.notice("Browser sound is back on");
+        });
     }
 
     private Panel restorePrompt;
@@ -390,9 +451,7 @@ final class Playback implements Tape.Screen {
                 }).show();
             return;
         }
-        String message = muteConfirmed ? "Browser muted. Use Menu to restore sound."
-            : "Sound state unknown. Check the website player and Menu.";
-        reader.notice(message);
+        reader.notice(muteConfirmed ? "Substack's pages are muted" : "Substack's pages may be muted", "Restore sound", this::restoreSound);
     }
 
     private void setQuiet(boolean muted) { setQuiet(muted, null); }
@@ -439,6 +498,7 @@ final class Playback implements Tape.Screen {
             else if (run == null) rest = List.of("https://substack.com" + app.path);
         }
         coming = episodes = null;
+        settled();
         if (app.session != null && (exposedMedia || outsideMedia || app.website || player != null || app.visit != null)) {
             setQuiet(true);
             if (player != null) clear();
@@ -485,6 +545,7 @@ final class Playback implements Tape.Screen {
     /** Takes the player away for the one that follows. The list and the sleep timer stay. */
     private void clear() {
         coming = episodes = null;
+        settled();
         if (trouble != null) trouble.dismiss();
         trouble = null;
         if (player == null) return;
@@ -516,6 +577,8 @@ final class Playback implements Tape.Screen {
     void pageLeft() {
         tape.doubt();
         if (tape.on()) return;
+        // The page that an episode waits for is only being read again.
+        if (episodes != null && player == null && app.path.equals(episodes.route())) return;
         if (moving) clear(); else stop();
     }
 
@@ -577,6 +640,7 @@ final class Playback implements Tape.Screen {
     /** The window left the screen. */
     void hide() {
         prompted();
+        if (tape.awaited()) tape.command("pause"); // Leaving ends a Play that hasn't sounded yet.
         if (!tape.on()) interrupt();
         // Only a known rest lets the list go on. Without that word, or with a page that never got to say who is
         // here, the cause is unknown, and nothing will answer behind the window.
@@ -639,8 +703,8 @@ final class Playback implements Tape.Screen {
         if (open) player.expand();
     }
 
-    @Override public void heard(JSONObject state) { if (local) player.update(state); }
-    @Override public void over() { if (local) clear(); }
+    @Override public void heard(JSONObject state) { if (local) player.update(state); tell(); }
+    @Override public void over() { if (local) clear(); tell(); }
     @Override public void began() { if (app.shelf != null) app.shelf.began(); }
     @Override public void say(String words) { reader.notice(words); }
     @Override public void offline() { reader.notice("You're offline. Episodes you downloaded still play.", "View", reader::downloads); }
@@ -658,16 +722,14 @@ final class Playback implements Tape.Screen {
             reader.notice("This episode plays on its own page once Substack confirms your account");
             return;
         }
-        if (asked) playPages(links, at);
+        if (asked) offer(links, at, true);
         else {
             // The list belongs to this owner and to the Play it came from. A later one has nothing to do with it.
             String owner = app.owner();
             int wish = tape.wish();
             reader.notice("The next episode plays on its own page", "Open", () -> {
                 if (owner == null || !owner.equals(app.owner()) || tape.wish() != wish) return;
-                if (tape.on()) stop();
-                tape.ask();
-                playPages(links, at);
+                offer(links, at, false);
             });
         }
     }

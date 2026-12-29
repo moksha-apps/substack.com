@@ -32,7 +32,8 @@ final class Player extends LinearLayout {
     private Panel full;
     private Controls strip, page;
     private TextView label, detail;
-    private ImageButton toggle;
+    private ImageButton toggle, rewind, end;
+    private TextView cancel;
     private android.widget.ProgressBar line;
     private JSONObject state = new JSONObject();
     private TextView title, source, show;
@@ -91,7 +92,8 @@ final class Player extends LinearLayout {
         removeAllViews();
         strip = null;
         label = detail = null;
-        toggle = null;
+        toggle = rewind = end = null;
+        cancel = null;
         line = null;
         if (compact) {
             setPadding(0, 0, 0, 0);
@@ -132,11 +134,22 @@ final class Player extends LinearLayout {
         words.setContentDescription("Open player, " + headline());
         Kit.role(words, android.widget.Button.class);
         bar.addView(words, new LayoutParams(0, -2, 1));
-        bar.addView(kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind")));
+        rewind = kit.icon("back15", "Back 15 seconds", p.onNight, () -> app.playback.mediaCommand("rewind"));
+        bar.addView(rewind);
         toggle = kit.icon("pause", "Pause", p.onNight, this::toggle);
         bar.addView(toggle);
-        bar.addView(kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop));
+        end = kit.icon("x", "Stop playing", p.nightMuted, app.playback::stop);
+        bar.addView(end);
+        cancel = cancel(kit, app.playback::stop);
+        cancel.setVisibility(GONE);
+        bar.addView(cancel);
         addView(bar, -1, -2);
+    }
+
+    static TextView cancel(Kit kit, Runnable stop) {
+        TextView view = kit.button("Cancel", null, Kit.Look.PLAIN, true, stop);
+        view.setTextColor(kit.p.onNight);
+        return view;
     }
 
     /** A free episode can have a transcript. Others only have what the page's player shows. */
@@ -235,18 +248,21 @@ final class Player extends LinearLayout {
         if (strip != null) strip.update(next);
         if (page != null) {
             page.update(next);
-            show.setText(next.optBoolean("loading") ? "Loading…" : about().optString("pub", about().optString("author")));
+            show.setText(next.optBoolean("preparing") ? "Preparing…" : next.optBoolean("loading") ? "Loading…" : about().optString("pub", about().optString("author")));
         }
         if (transcript != null) transcript.update(next);
         if (toggle == null) return;
         int elapsed = next.optInt("elapsed"), length = next.optInt("duration");
         boolean veiled = next.optBoolean("veiled");
         line.setProgress(!veiled && length > 0 ? (int) (1000L * elapsed / length) : 0);
-        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("loading") ? "Loading…" : veiled ? paused ? "Paused" : "Playing" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
+        String at = next.optBoolean("failed") ? "Didn't load" : next.optBoolean("preparing") ? "Preparing…" : next.optBoolean("loading") ? "Loading…" : veiled ? paused ? "Paused" : "Playing" : paused ? "Paused at " + EpisodeProgress.stamp(elapsed)
             : length > elapsed ? Cards.minutes((length - elapsed + 59) / 60) + " left" : EpisodeProgress.stamp(elapsed);
         if (!at.contentEquals(detail.getText())) detail.setText(at);
         face(toggle, paused, p.onNight, 21);
         Kit.enable(toggle, bound);
+        boolean preparing = next.optBoolean("preparing");
+        cancel.setVisibility(preparing ? VISIBLE : GONE);
+        for (View key : new View[]{rewind, toggle, end}) key.setVisibility(preparing ? GONE : VISIBLE);
     }
 
     private void face(ImageButton button, boolean paused, int color, int size) {
@@ -327,7 +343,7 @@ final class Player extends LinearLayout {
     private final class Controls extends LinearLayout implements SeekBar.OnSeekBarChangeListener {
         private final boolean large;
         private final Seek seek = new Seek();
-        private final TextView from = time(), to = time(), hint, words, rate, timer, captions;
+        private final TextView from = time(), to = time(), hint, words, rate, timer, captions, quit;
         private final ImageButton back, play, forward;
         private String key = "", dragging;
 
@@ -381,6 +397,8 @@ final class Player extends LinearLayout {
             addView(seek, -1, -2);
             addView(clock, -1, -2);
             addView(transport, -1, -2);
+            quit = option("Cancel", app.playback::stop);
+            addView(quit, -1, -2);
             addView(options, -1, -2);
             if (!large) addView(option("Hide the page and keep playing", app.playback::togglePlayer), -1, -2);
             else if (!local) addView(option("Show Substack's player", app.playback::togglePlayer), -1, -2);
@@ -439,6 +457,7 @@ final class Player extends LinearLayout {
             Kit.enable(back, allowed);
             Kit.enable(forward, allowed);
             Kit.enable(play, bound);
+            quit.setVisibility(large && next.optBoolean("preparing") ? VISIBLE : GONE);
             face(play, paused, p.night, large ? 30 : 24);
         }
 
