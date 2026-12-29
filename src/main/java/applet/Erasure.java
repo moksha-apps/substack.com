@@ -16,7 +16,7 @@ import java.util.Set;
 final class Erasure {
     private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-",
         "reading-marks-", "editor-interruption-"};
-    private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing", BEGUN = "removals-begun";
+    private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing", BEGUN = "removals-begun", CHECKED = "removals-checked-";
     /** Accounts a removal is running for in this process. */
     private static final Set<String> running = new HashSet<>();
     /** Accounts whose person asked for a removal in this process, and it is not done. Never read from storage. */
@@ -34,7 +34,20 @@ final class Erasure {
     }
 
     /** Whether a request for this account waits for an answer or is being acted on. */
-    static synchronized boolean unresolved(SharedPreferences prefs, String owner) { return closed(owner) || former(prefs).contains(owner); }
+    static synchronized boolean unresolved(SharedPreferences prefs, String owner) { return closed(owner) || pending(prefs, owner); }
+
+    /** Whether this account has to be asked: it has a request from an earlier run, or nobody can tell if it has one. */
+    static synchronized boolean pending(SharedPreferences prefs, String owner) { return former(prefs).contains(owner) || doubtful(prefs, owner); }
+
+    /** Whether a record that can't be read, here or put aside, may name this account. It counts until the account answers. */
+    static synchronized boolean doubtful(SharedPreferences prefs, String owner) {
+        if (closed(owner)) return false;
+        var all = prefs.getAll();
+        if (Boolean.TRUE.equals(all.get(CHECKED + owner))) return false;
+        for (String name : new String[]{FORMER, RECORD, BEGUN}) if (all.get(name) != null && !(all.get(name) instanceof Set)) return true;
+        for (String name : all.keySet()) if (name.startsWith("aside-" + FORMER) || name.startsWith("aside-" + RECORD)) return true;
+        return false;
+    }
 
     /**
      * Whether an earlier removal already began. One without a mark is judged by the list, which goes first. The list
@@ -64,7 +77,7 @@ final class Erasure {
 
     /** Takes one account out of every record, in every form. */
     private static SharedPreferences.Editor without(SharedPreferences prefs, String owner) {
-        SharedPreferences.Editor edit = edit(prefs);
+        SharedPreferences.Editor edit = edit(prefs).putBoolean(CHECKED + owner, true);
         for (String name : new String[]{FORMER, RECORD, BEGUN}) {
             Set<String> left = new HashSet<>(prefs.getStringSet(name, Set.of()));
             left.removeIf(entry -> owner(entry).equals(owner));

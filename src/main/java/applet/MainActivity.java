@@ -646,7 +646,8 @@ public final class MainActivity extends ComponentActivity {
                     reader.wipe();
                     reader.message("Checking your account…", false);
                 }
-                if (offline()) playback.lapse();
+                // What this account was playing waits for the next proof, whatever the reason was.
+                playback.lapse();
                 if (error != null || offline()) { outSince = 0; unproved(ticket, deadline); }
                 else askSignedOut(ticket, deadline);
                 return;
@@ -1272,8 +1273,17 @@ public final class MainActivity extends ComponentActivity {
         if (askingAgain != null) askingAgain.dismiss();
         askingAgain = null;
         String owner = observedScope;
-        if (owner == null || askedAgain.contains(owner) || !Erasure.former(prefs()).contains(owner)) return;
+        if (owner == null || askedAgain.contains(owner) || !Erasure.pending(prefs(), owner)) return;
         long ticket = generation;
+        if (!Erasure.former(prefs()).contains(owner)) {
+            askingAgain = reader.readerDialog().setTitle("Keep the files of " + owner.substring(1) + "?")
+                .setMessage("The applet can't read its notes about earlier removals, so it can't tell if you asked to remove this account's saved posts, drafts and downloads. "
+                    + "Nothing is removed by itself.\n\nRemoving takes everything this phone keeps for that account.")
+                .setOnCancelListener(() -> askedAgain.add(owner))
+                .setNegativeButton("Remove", (d, i) -> confirmRemoval(ticket, owner))
+                .setPositiveButton("Keep them", (d, i) -> answer(ticket, owner, false)).show();
+            return;
+        }
         CompletableFuture.supplyAsync(() -> Erasure.partly(getApplicationContext(), prefs(), owner), worker).whenCompleteAsync((partly, failure) -> {
             if (!current(ticket) || !owner.equals(observedScope) || !Erasure.former(prefs()).contains(owner)) return;
             askingAgain = reader.readerDialog().setTitle("Remove the files of " + owner.substring(1) + "?").danger()
@@ -1286,6 +1296,16 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    /** This removal was perhaps never asked for, so it takes a second answer. */
+    private void confirmRemoval(long ticket, String owner) {
+        if (!current(ticket) || !owner.equals(observedScope)) return;
+        askingAgain = reader.readerDialog().setTitle("Remove the files of " + owner.substring(1) + "?").danger()
+            .setMessage("Saved posts, drafts and downloads of this account go from this phone. This can't be undone.")
+            .setOnCancelListener(() -> askedAgain.add(owner))
+            .setNegativeButton("Keep them", (d, i) -> answer(ticket, owner, false))
+            .setPositiveButton("Remove", (d, i) -> answer(ticket, owner, true)).show();
+    }
+
     /** Accounts that saw the warning since this screen was made. */
     private final java.util.Set<String> warned = new java.util.HashSet<>();
     private Panel warning;
@@ -1295,7 +1315,7 @@ public final class MainActivity extends ComponentActivity {
         if (warning != null) warning.dismiss();
         warning = null;
         String owner = observedScope;
-        if (owner == null || warned.contains(owner) || Erasure.former(prefs()).contains(owner)) return;
+        if (owner == null || warned.contains(owner) || Erasure.pending(prefs(), owner)) return;
         long ticket = generation;
         CompletableFuture.supplyAsync(() -> java.util.Optional.ofNullable(OldChange.of(getApplicationContext(), owner)), worker).whenCompleteAsync((found, failure) -> {
             if (failure != null || found.isEmpty() || !current(ticket) || !owner.equals(observedScope) || Erasure.closed(owner)) return;
@@ -1331,7 +1351,7 @@ public final class MainActivity extends ComponentActivity {
     private void answer(long ticket, String owner, boolean remove) {
         if (!current(ticket)) return;
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
-            if (!current(ticket) || !owner.equals(observedScope) || !Erasure.former(prefs()).contains(owner)) return;
+            if (!current(ticket) || !owner.equals(observedScope) || !Erasure.pending(prefs(), owner)) return;
             if (error != null || scope.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             askedAgain.add(owner);
             if (remove) { erase(owner, true); return; }
