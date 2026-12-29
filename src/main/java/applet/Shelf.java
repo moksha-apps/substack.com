@@ -292,30 +292,31 @@ final class Shelf {
         changed(() -> copies.clear(before), gone -> {
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(owner)) return;
             if (gone) reader.notice("Everything saved on this phone was deleted");
-            else reader.notice("Your saved list is empty, but some offline copies are still on this phone", "Try again", () -> {
-                if (app.shelf != null && app.shelf.owner.equals(owner) && app.shelf.ready()) app.shelf.sweep();
-            });
+            else if (!closed) copies.unlisted(Set.of(), left -> { if (!closed) reader.notice("Your saved list is empty, but some offline copies are still on this phone",
+                left == null ? null : "Try again", left == null ? null : () -> sweep(left)); });
+            else reader.notice("Your saved list is empty, but some offline copies are still on this phone");
         });
     }
 
     /** Tries once more to delete the copies of posts that are no longer saved. */
-    private void sweep() {
-        copies.sweep(book.items.keySet(), gone -> {
-            if (!closed) reader.notice(gone ? "The offline copies were deleted" : "Some offline copies still couldn't be deleted", gone ? null : "Try again", gone ? null : this::sweep);
+    private void sweep(Copies.Leftovers left) {
+        if (editable()) copies.sweep(left, book.items.keySet(), gone -> {
+            if (!closed) reader.notice(gone ? "The offline copies were deleted" : "Some offline copies still couldn't be deleted", gone ? null : "Try again", gone ? null : () -> sweep(left));
         });
     }
 
     /** Tells how many copies and recordings are here that no list holds. They stay until the person deletes them. */
-    void unlisted(java.util.function.BiConsumer<Integer, Integer> found) {
+    void unlisted(java.util.function.BiConsumer<Copies.Leftovers, java.util.Map<String, String>> found) {
         copies.unlisted(book.items.keySet(), posts -> { if (opened()) downloads.unlisted(sounds -> { if (opened()) found.accept(posts, sounds); }); });
     }
 
-    void dropUnlisted() {
-        if (!ready()) return;
-        copies.sweep(book.items.keySet(), copied -> { if (opened()) downloads.dropUnlisted(heard -> {
+    /** Deletes exactly what the person was shown, also when it has to be tried again. */
+    void dropUnlisted(Copies.Leftovers posts, java.util.Map<String, String> sounds) {
+        if (!editable()) return;
+        copies.sweep(posts, book.items.keySet(), copied -> { if (opened() && mine()) downloads.dropUnlisted(sounds, heard -> {
             if (!opened()) return;
             boolean gone = copied && heard;
-            reader.notice(gone ? "The leftover files were deleted" : "Some leftover files couldn't be deleted", gone ? null : "Try again", gone ? null : this::dropUnlisted);
+            reader.notice(gone ? "The leftover files were deleted" : "Some leftover files couldn't be deleted", gone ? null : "Try again", gone ? null : () -> dropUnlisted(posts, sounds));
             pages.redraw();
         }); });
     }
@@ -336,8 +337,7 @@ final class Shelf {
         book.titles.put(episode.link, episode.text.split("\\n", 2)[0]);
         remember(row);
         changed();
-        if (reader.prefs.getBoolean("autoDownload", false)
-            && !app.getSystemService(android.net.ConnectivityManager.class).isActiveNetworkMetered()) downloads.start(row, true);
+        downloads.start(row, true);
         tell(first ? "Plays next" : "Added to Up next", "View", this::queue);
     }
 

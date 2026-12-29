@@ -34,8 +34,10 @@ final class Downloads {
         private volatile String sound;
         volatile long received, total;
         volatile boolean stopped;
+        /** Added by the setting and not by a tap, so the setting and Wi-Fi are looked at before every request. */
+        final boolean automatic;
         private volatile HttpsURLConnection connection;
-        Job(String id, JSONObject row) { this.id = id; this.row = row; }
+        Job(String id, JSONObject row, boolean automatic) { this.id = id; this.row = row; this.automatic = automatic; }
     }
 
     /** Temporary files that a download in this process still writes. */
@@ -64,6 +66,8 @@ final class Downloads {
         worker.execute(() -> {
             LinkedHashMap<String, JSONObject> found = new LinkedHashMap<>();
             synchronized (Downloads.class) {
+                File[] spares = folder.listFiles((at, name) -> name.endsWith(".audio.old"));
+                if (spares != null) for (File spare : spares) settle(spare.getName().substring(0, spare.getName().length() - 10));
                 for (Map.Entry<String, ?> entry : index.getAll().entrySet()) try {
                     if (file(entry.getKey()).isFile()) found.put(entry.getKey(), new JSONObject((String) entry.getValue()));
                 } catch (JSONException | ClassCastException damaged) { /* An entry that can't be read is left out. */ }
@@ -81,24 +85,38 @@ final class Downloads {
     }
 
     /** Recordings here that the list doesn't name. They stay until the person deletes them, as the list may be what is missing. */
-    private File[] unlisted() {
-        File[] found = folder.listFiles((at, name) -> name.endsWith(".audio") && !index.contains(name.substring(0, name.length() - 6)));
-        return found == null ? new File[0] : found;
+    private boolean unlisted(File at) {
+        String name = at.getName();
+        return name.endsWith(".audio") && !index.contains(name.substring(0, name.length() - 6));
     }
 
-    void unlisted(java.util.function.Consumer<Integer> done) {
+    /** Tells one file from another that took its name. */
+    private static String print(File at) { return at.length() + "-" + at.lastModified(); }
+
+    /** The names of those recordings with what each file looked like. The answer is null when the phone can't list them. */
+    void unlisted(java.util.function.Consumer<Map<String, String>> done) {
         worker.execute(() -> {
-            int count;
-            synchronized (Downloads.class) { count = unlisted().length; }
-            handler.post(() -> { if (!closed) done.accept(count); });
+            Map<String, String> found = new LinkedHashMap<>();
+            boolean read;
+            synchronized (Downloads.class) {
+                File[] files = folder.listFiles();
+                read = files != null || !folder.exists();
+                if (files != null) for (File one : files) if (unlisted(one)) found.put(one.getName(), print(one));
+            }
+            handler.post(() -> { if (!closed) done.accept(read ? found : null); });
         });
     }
 
-    /** Only the person's own choice may run this. */
-    void dropUnlisted(java.util.function.Consumer<Boolean> done) {
+    /** Deletes the counted recordings and no others. Only the person's own choice may run this. */
+    void dropUnlisted(Map<String, String> counted, java.util.function.Consumer<Boolean> done) {
         worker.execute(() -> {
             boolean gone = true;
-            synchronized (Downloads.class) { for (File one : unlisted()) gone &= one.delete(); }
+            synchronized (Downloads.class) {
+                for (Map.Entry<String, String> one : counted.entrySet()) {
+                    File at = new File(folder, one.getKey());
+                    if (at.exists() && unlisted(at) && print(at).equals(one.getValue())) gone &= at.delete();
+                }
+            }
             boolean clean = gone;
             handler.post(() -> { if (!closed) done.accept(clean); });
         });
@@ -112,6 +130,15 @@ final class Downloads {
     }
 
     private File file(String id) { return new File(folder, id + ".audio"); }
+    /** Where an unlisted recording waits while another one takes its name. */
+    private File spare(String id) { return new File(folder, id + ".audio.old"); }
+
+    /** Ends an interrupted replacement. The earlier recording goes only once the new one is listed. */
+    private boolean settle(String id) {
+        File spare = spare(id);
+        if (!spare.isFile()) return true;
+        return index.contains(id) && file(id).isFile() ? spare.delete() : spare.renameTo(file(id));
+    }
 
     static File file(android.content.Context app, String owner, String id) {
         return new File(new File(app.getNoBackupFilesDir(), "episodes-" + owner), id + ".audio");
@@ -138,7 +165,21 @@ final class Downloads {
         return all;
     }
 
+    /** Whether a download nobody tapped for may still use the connection. A missing setting means no. */
+    private boolean allowed() {
+        var network = reader.app.getSystemService(android.net.ConnectivityManager.class);
+        return reader.prefs.getBoolean("autoDownload", false) && network != null && network.getActiveNetwork() != null && !network.isActiveNetworkMetered();
+    }
+
+    /** Drops a waiting automatic download without a word once it may no longer run. */
+    private boolean lapsed(Job job) {
+        if (job.automatic && !allowed()) job.stopped = true;
+        return job.stopped;
+    }
+
+    /** Quietly means that the setting asks and not a tap. */
     void start(JSONObject row, boolean quietly) {
+        if (quietly && !allowed()) return;
         String id = id(row);
         if (closed || has(row) || busy(row) || !offered(row)) return;
         if (!loaded) { if (!quietly) reader.notice("Downloads are still opening. Try again in a moment."); return; }
@@ -149,7 +190,7 @@ final class Downloads {
                 if (row.has(name)) copy.put(name, row.get(name));
             copy.put("kind", "episode");
         } catch (JSONException impossible) { return; }
-        jobs.put(id, new Job(id, copy));
+        jobs.put(id, new Job(id, copy, quietly));
         if (!quietly) reader.notice("Downloading", "View", reader::downloads);
         next();
         changed();
@@ -189,9 +230,10 @@ final class Downloads {
         if (running != null || closed || jobs.isEmpty()) return;
         Job job = running = jobs.values().iterator().next();
         handler.postDelayed(this::tick, 400);
+        if (lapsed(job)) { handler.post(() -> finish(job, "")); return; }
         // An episode can close or get another recording after it was listed, so every download asks again.
         Episode.find(job.id, found -> {
-            if (closed || job.stopped) { finish(job, ""); return; }
+            if (closed || lapsed(job)) { finish(job, ""); return; }
             if (found.row() == null) {
                 finish(job, found.reached() ? "Substack doesn't offer this recording to everyone, so it can't be downloaded" : "Substack didn't answer. The episode wasn't downloaded.");
                 return;
@@ -244,13 +286,15 @@ final class Downloads {
     private boolean list(File part, Job job) {
         JSONObject listed = find(reader.app, owner, job.id);
         if (listed != null) { job.row = listed; return true; }
-        if (!part.renameTo(file(job.id))) return false;
+        if (!settle(job.id) || file(job.id).exists() && !file(job.id).renameTo(spare(job.id))) return false;
+        if (!part.renameTo(file(job.id))) { settle(job.id); return false; }
         try {
             job.row = new JSONObject(job.row.toString()).put("bytes", job.received).put("job", job.key);
-            if (index.edit().putString(job.id, job.row.toString()).commit()) return true;
+            if (index.edit().putString(job.id, job.row.toString()).commit()) { settle(job.id); return true; }
         } catch (JSONException impossible) { /* Treated as unlisted. */ }
         index.edit().remove(job.id).apply();
         file(job.id).delete();
+        settle(job.id);
         return false;
     }
 
@@ -265,6 +309,7 @@ final class Downloads {
             }
             URL url = new URL("https://api.substack.com/api/v1/audio/upload/" + job.sound + "/src");
             for (int hop = 0; ; hop++) {
+                if (lapsed(job)) return "";
                 HttpsURLConnection connection = (HttpsURLConnection) url.openConnection();
                 job.connection = connection;
                 connection.setInstanceFollowRedirects(false);

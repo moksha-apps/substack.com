@@ -311,28 +311,37 @@ final class Copies {
         return !at.getName().endsWith(".part") && !names.contains(place.getName()) && !LEAVING.containsKey(place.getPath()) && !JOBS.containsKey(place.getPath());
     }
 
-    /** How many copies no saved post asks for. */
-    void unlisted(Set<String> links, Consumer<Integer> done) {
+    /** The files of copies no saved post asked for, as they were counted. */
+    record Leftovers(Set<String> files, int posts, int moment) { }
+
+    /** Looks for copies no saved post asks for. The answer is null when the phone can't list them. */
+    void unlisted(Set<String> links, Consumer<Leftovers> done) {
         Set<String> names = names(links);
         worker.execute(() -> {
-            Set<String> posts = new LinkedHashSet<>();
+            Set<String> files = new LinkedHashSet<>(), posts = new LinkedHashSet<>();
+            Leftovers found;
             synchronized (Copies.class) {
                 File[] places = folder.listFiles();
-                if (places != null) for (File at : places) if (unlisted(at, names)) posts.add(post(at).getName());
+                if (places != null) for (File at : places) if (unlisted(at, names)) {
+                    files.add(at.getName());
+                    posts.add(post(at).getName());
+                }
+                found = places == null && folder.exists() ? null : new Leftovers(files, posts.size(), writes);
             }
-            handler.post(() -> done.accept(posts.size()));
+            handler.post(() -> done.accept(found));
         });
     }
 
-    /** Deletes the copies no saved post asks for. Only the person's own choice may run this. */
-    void sweep(Set<String> links, Consumer<Boolean> done) {
+    /** Deletes the counted files and no others, unless a post has asked for one since. Only the person's own choice may run this. */
+    void sweep(Leftovers counted, Set<String> links, Consumer<Boolean> done) {
         Set<String> names = names(links);
-        int moment = now();
         worker.execute(() -> {
             boolean gone = true;
             synchronized (Copies.class) {
-                File[] places = folder.listFiles();
-                if (places != null) for (File at : places) if (unlisted(at, names) && !newer(post(at), moment)) gone &= Erasure.gone(at);
+                for (String name : counted.files()) {
+                    File at = new File(folder, name);
+                    if (at.exists() && unlisted(at, names) && !newer(post(at), counted.moment())) gone &= Erasure.gone(at);
+                }
             }
             boolean clean = gone;
             handler.post(() -> done.accept(clean));
