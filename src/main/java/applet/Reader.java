@@ -1526,7 +1526,12 @@ final class Reader {
         if (more == null || page == null) return;
         more.setEnabled(true);
         String words = continuation(page);
-        if (!words.contentEquals(more.getText())) more.setText(words);
+        if (!words.contentEquals(more.getText())) {
+            more.setText(words);
+            // A finger that is on it pressed what it said before.
+            more.setPressed(false);
+            more.cancelPendingInputEvents();
+        }
         fillBlank();
     }
 
@@ -1570,6 +1575,7 @@ final class Reader {
         if (page == null) return;
         // More of the list is more of Substack's latest one, so that one goes in first. The row on top stays there.
         if (pendingHome != null) {
+            boolean goesOn = page.optBoolean("more");
             if (java.util.Collections.disjoint(keys(visibleRows), keys(pendingHome.optJSONArray("rows")))) { showNew(false); return; }
             rememberAnchor();
             takePending();
@@ -1580,6 +1586,7 @@ final class Reader {
             settleMore();
             resolveAnchor(destination);
             restoreListPosition();
+            if (page.optBoolean("more") != goesOn) return; // The button does something else now, so that needs its own press.
         }
         if (page.optBoolean("more")) app.showMore(); else app.site(null);
     }
