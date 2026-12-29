@@ -12,6 +12,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -253,12 +254,15 @@ final class Sound {
         if (state == State.STUCK) retry(); else release();
     }
 
-    /** Goes up with every Stop and Pause of the person, wherever it was. A press from before it no longer starts anything. */
-    private int calms;
-    int calms() { return calms; }
+    /**
+     * Goes up with every Stop and Pause of the person, wherever it was, and whenever the phone's sound is lost. A press
+     * from before it no longer starts anything. A loss counts on the thread that hears of it.
+     */
+    private final AtomicInteger calms = new AtomicInteger();
+    int calms() { return calms.get(); }
 
     /** The person asked for silence. Something else that takes the place of what plays doesn't count as that. */
-    void calm() { calms++; }
+    void calm() { calms.incrementAndGet(); }
 
     /** Stop, wherever it was pressed. It asks again when silence wasn't confirmed the last time. */
     void stop() {
@@ -304,6 +308,7 @@ final class Sound {
     private void focused(int change) { if (change != AudioManager.AUDIOFOCUS_GAIN) lose(false); }
 
     private void lose(boolean noisy) {
+        calm(); // A Listen that still waits for its article has nothing else that could be ended.
         if (!holding) return;
         Start lost = cut(Start.Result.PAUSED);
         handler.post(() -> { if (lost != null && lost == start && holder != null) holder.lost(lost, noisy); });
