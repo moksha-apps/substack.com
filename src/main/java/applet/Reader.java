@@ -301,6 +301,7 @@ final class Reader {
         previous.clear();
         anchors.clear();
         kept.clear();
+        orders.clear();
         unbuild();
         origins.clear();
         card = null;
@@ -661,8 +662,33 @@ final class Reader {
         list.smoothScrollToPositionFromTop(row, from, 320);
     }
 
+    /** The order each part of the inbox was shown in. */
+    private final java.util.Map<String, Sequence> orders = new java.util.HashMap<>();
+
+    private static boolean steady(String path) { return java.util.Arrays.asList(Bars.INBOX).contains(path); }
+
+    /** Asking for the top of the inbox takes the order of Substack's last answer. */
+    private void settleOrder() {
+        Sequence order = page == null || preview || list == null ? null : orders.get(page.optString("path"));
+        if (order == null || !order.differs()) return;
+        try {
+            // The answer may still be compared with the next one, so it stays as it is.
+            JSONArray rows = new JSONArray();
+            for (int i = 0; i < rows().length(); i++) rows.put(rows().opt(i));
+            order.release(rows);
+            JSONObject now = new JSONObject();
+            for (java.util.Iterator<String> names = page.keys(); names.hasNext(); ) { String name = names.next(); now.put(name, page.opt(name)); }
+            page = now.put("rows", rows);
+        } catch (org.json.JSONException never) { return; }
+        keep(page);
+        coming = null;
+        filterRows();
+        adapter.notifyDataSetChanged();
+    }
+
     void toTop() {
         if (pendingHome != null) { showNew(); return; }
+        settleOrder();
         if (list != null) scrollTo(0, 0);
     }
 
@@ -1382,9 +1408,14 @@ final class Reader {
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
-        if (!data.has("copied")) learn(data, rows);
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
+        if (steady(path) && data != page) {
+            // What was read last belongs on top, so a new visit takes the history as it is.
+            if (path.equals("/inbox/history") && (!same || preview)) orders.remove(path);
+            orders.computeIfAbsent(path, any -> new Sequence()).hold(rows);
+        }
+        if (!data.has("copied")) learn(data, rows);
         if (preview) refreshing(false);
         preview = earlier;
         if (same && data != page) { replace(path, data, rows); return; }
