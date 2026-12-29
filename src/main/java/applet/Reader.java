@@ -1097,6 +1097,9 @@ final class Reader {
             ? "Can't be read here now. Original page for now." : "Substack didn't answer last time");
     }
 
+    /** Whether nothing at all is on the screen, not even a message. */
+    boolean bare() { return stage.getChildCount() == 0; }
+
     boolean showingWelcome() { return "Welcome".equals(lastMessage) && page == null; }
 
     void reconnect() { stopped("The reader stopped", "Your drafts and saved posts are still on this phone.", "Start again"); }

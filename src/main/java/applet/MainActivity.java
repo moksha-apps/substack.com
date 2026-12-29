@@ -2052,8 +2052,16 @@ public final class MainActivity extends ComponentActivity {
         super.onStart();
         started = true;
         playback.shown();
+        refill();
         read(false);
     }
+
+    /** Leaving takes everything off the screen, and before there is a browser no answer will bring anything back. */
+    private void refill() {
+        if (session != null || disconnected || reader.screen.getParent() == null || !reader.bare()) return;
+        if (setup) reader.welcome(); else reader.message("Opening Substack…", false);
+    }
+
     private SharedPreferences interruption(String owner) {
         return Prefs.of(this, "editor-interruption-" + owner);
     }
