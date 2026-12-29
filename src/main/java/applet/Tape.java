@@ -327,17 +327,21 @@ final class Tape {
         back();
         handler.postDelayed(slow, PATIENCE);
         if (screen != null) screen.turned();
-        if (file != null) {
-            establish(id);
-            load(Downloads.file(context, owner, id).getPath());
-        }
-        else { report(); find(id); }
+        if (file != null) establish(id); else { report(); find(id); }
     }
 
-    /** A download plays without asking, but its name leaves the applet only while the episode is open to everyone. */
+    /**
+     * Asks whether a download is still open to everyone. Its proved owner hears it either way, and only its name waits.
+     * Without a proved owner it plays only if Substack says so now, or said so last when nothing answers.
+     */
     private void establish(String id) {
-        boolean before = Access.marked(row);
-        if (offline()) { open = before; return; }
+        boolean before = Access.marked(row), gate = apart;
+        String file = Downloads.file(context, owner, id).getPath();
+        if (offline()) {
+            open = before;
+            if (!gate || open) load(file); else refuse();
+            return;
+        }
         int mine = request;
         Episode.find(id, found -> {
             if (mine != request) return;
@@ -348,10 +352,22 @@ final class Tape {
                 try { for (String name : new String[]{"headline", "text", "pub", "cover", Access.MARK}) row.put(name, found.row().get(name)); }
                 catch (JSONException impossible) { throw new AssertionError(impossible); }
                 Downloads.confirm(context, owner, id, found.row());
-                if (screen != null) screen.turned();
+            } else if (found.reached() && found.row() == null) {
+                row.remove(Access.MARK);
+                Downloads.withdraw(context, owner, id);
             }
-            report();
+            if (screen != null && found.reached()) screen.turned();
+            if (!gate) report();
+            else if (open || !apart) load(file);
+            else refuse();
         });
+        if (gate) report(); else load(file);
+    }
+
+    /** A download that is not known to be open to everyone waits for its owner. The rest of the list goes on. */
+    private void refuse() {
+        if (screen != null) screen.say("This download plays once Substack confirms your account");
+        if (ahead.isEmpty()) end(); else next(false);
     }
 
     /** Asks Substack for the recording each time, because an episode can close after it was put in a list. */

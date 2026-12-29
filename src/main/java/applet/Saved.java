@@ -347,7 +347,7 @@ final class Saved {
             Kit kit = kit();
             LinearLayout line = kit.row();
             boolean mine = !unproven(), note = mine && note(item), selecting = mine && view.selecting, on = selecting && view.picked.contains(item.link);
-            String from = mine ? item.author : item.pub;
+            String from = mine ? item.author : shelf.open(item) ? item.pub : "";
             line.setBackground(kit.ruled(on ? kit.p.cream : 0));
             line.setPadding(kit.dp(16), kit.dp(13), kit.dp(selecting ? 16 : 4), kit.dp(13));
             if (selecting) {
@@ -479,7 +479,7 @@ final class Saved {
         open("Saved copy", page -> {
             Kit kit = kit();
             boolean closed = unproven();
-            String by = closed ? item.pub : item.author;
+            String by = !closed ? item.author : shelf.open(item) ? item.pub : "";
             fill(page.top, kit.header("Saved copy", () -> page.panel.cancel(),
                 gone || closed ? null : kit.icon("open", "Open the post", kit.p.ink, () -> visit(item, null))));
             LinearLayout box = kit.column();

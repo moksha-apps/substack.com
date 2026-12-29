@@ -275,11 +275,12 @@ final class Place {
 
     /** Offers a title and a recording once the post's own publication is known to be open. Until then neither is. */
     private void confirm(JSONObject row, JSONObject itself) {
-        if (row.optBoolean("closed") || itself == null) return;
+        if (row.optBoolean("withheld") || itself == null) return;
         if (!Access.everyone(row.opt("audience"), row.optLong("place"), itself)) {
             // A publication that contradicts an earlier answer closes the post again.
             if (row.optLong("place") == Access.id(itself, "id")) for (String name : new String[]{"openTitle", "openPub", "sound"}) row.remove(name);
-            if (row.optLong("place") == Access.id(itself, "id")) put(row, "closed", true);
+            if (row.optLong("place") == Access.id(itself, "id")) put(row, "withheld", true);
+            if (reader.app.shelf != null) reader.app.shelf.seen(row, "");
             return;
         }
         if (!row.optString("headline").isEmpty()) {

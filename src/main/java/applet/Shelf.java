@@ -200,7 +200,7 @@ final class Shelf {
     }
 
     /** A saved title may date from a looser test or from a restored file, so the links that passed this one are listed apart. */
-    boolean open(Library.Item item) { return !item.title.isEmpty() && titles().contains(print(item)); }
+    boolean open(Library.Item item) { return !item.title.isEmpty() && !withheld(item.link) && titles().contains(print(item)); }
 
     private static String print(Library.Item item) {
         return item.link + "|" + Integer.toHexString((item.title + "\n" + item.pub).hashCode());
@@ -224,12 +224,26 @@ final class Shelf {
     void seen(JSONObject post, String link) {
         if (post == null || !opened() || !mine()) return;
         Library.Item item = book.items.get(link.isEmpty() ? link(post) : link);
-        Name now = item == null ? null : Name.of(post);
+        if (item == null) return;
+        Name now = Name.of(post);
+        if (post.optBoolean("withheld")) withhold(item.link, true);
         if (now == null) return;
+        withhold(item.link, false);
         if (now.of(item)) {
             confirm(item);
             if (names().remove(item.link) != null) keepNames();
         } else if (!now.equals(names().put(item.link, now))) keepNames();
+    }
+
+    /** Whether Substack said that this saved post is no longer open to everyone. Without a proved account it then stays shut. */
+    boolean withheld(String link) { return reader.prefs.getStringSet("withheld-" + owner, Set.of()).contains(link); }
+
+    private void withhold(String link, boolean on) {
+        if (withheld(link) == on) return;
+        Set<String> now = new HashSet<>(reader.prefs.getStringSet("withheld-" + owner, Set.of()));
+        now.retainAll(book.items.keySet());
+        if (on) now.add(link); else now.remove(link);
+        reader.prefs.edit().putStringSet("withheld-" + owner, now).apply();
     }
 
     /** Titles that Substack shows now for saved posts that carry another one, by link. */

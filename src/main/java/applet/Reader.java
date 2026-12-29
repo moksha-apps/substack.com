@@ -841,7 +841,7 @@ final class Reader {
             shelf.copies.read(link, copy -> {
                 if (app.shelf != shelf || !link.equals(currentLink()) || page != null) return;
                 if (copy == null) { unreadable = link; message("The copy on this phone can't be read", true); return; }
-                if (!shelf.mine() && !Copies.everyone(copy)) { unreadable = link; message(HELD, true); return; }
+                if (!shelf.mine() && (!Copies.everyone(copy) || shelf.withheld(link))) { unreadable = link; message(HELD, true); return; }
                 artwork.clear();
                 artwork.from(shelf.copies.pictures(link));
                 show(copy);

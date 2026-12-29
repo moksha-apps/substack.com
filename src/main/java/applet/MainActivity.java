@@ -866,7 +866,7 @@ public final class MainActivity extends ComponentActivity {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
                 if (raw.isEmpty()) return new JSONObject();
-                try { return new JSONObject(raw); }
+                try { return Access.judge(new JSONObject(raw)); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (revision != feedRevision || !current(ticket)) return;

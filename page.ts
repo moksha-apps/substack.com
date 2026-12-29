@@ -525,7 +525,7 @@ function outdated(fact: Fact, name: string, sent: number) {
 }
 
 /** What a reply about an item must state itself. When the newest one doesn't, nobody knows it any more. */
-const stated = ['everyone', 'openTitle', 'openPub', 'sound', 'paid', 'liked', 'restacked'];
+const stated = ['audience', 'place', 'seat', 'invited', 'titled', 'named', 'recording', 'paid', 'liked', 'restacked'];
 
 /** Keeps other known values, so an incomplete reply never erases a fuller one. An older one only fills gaps. */
 function remember(store: Map<string, Fact>, key: string, next: Record<string, string | number | boolean | undefined>) {
@@ -543,8 +543,6 @@ function remember(store: Map<string, Fact>, key: string, next: Record<string, st
     if (name in choices) fact[name + 'At'] = readAt;
   }
   if (!older) fact.at = readAt;
-  // A recording is only offered while its post is known to be open to everyone.
-  if (fact.everyone !== true) delete fact.sound;
   store.delete(key);
   store.set(key, fact);
   if (store.size > 600) store.delete(store.keys().next().value!);
@@ -558,6 +556,9 @@ function publicationFact(publication: Json | undefined) {
     home: /^https:\/\/[\w.-]+$/.test(home) ? home + '/' : ''};
 }
 
+/** A real number, or nothing. */
+function whole(id: unknown) { return Number.isInteger(id) && Number(id) > 0 ? Number(id) : undefined; }
+
 function openAudio(address: unknown) {
   return /^https:\/\/api\.substack\.com\/api\/v1\/audio\/upload\/([0-9a-f-]{36})\/src$/.exec(String(address))?.[1];
 }
@@ -570,18 +571,15 @@ function learnPost(post: Json, publication: Json | undefined) {
   const mine = publication && Number.isInteger(post.publication_id) && post.publication_id > 0 &&
     publication.id === post.publication_id ? publication : undefined;
   const other = !mine && !!post.publication_id && !!publication?.id;
-  // A publication can be for invited readers only, whatever its posts say. Unless both say so, a post is not open.
-  const everyone = post.audience === 'everyone' && mine?.invite_only === false;
   remember(facts, 'p-' + post.id, {
     headline: words(post.title, 240), deck: words(post.subtitle ?? post.description, 400), ...publicationFact(other ? undefined : publication),
     cover: asset(post.cover_image, 640), minutes: length ? Math.max(1, Math.round(length / 230)) : undefined,
     seconds: audio || undefined, video: post.type === 'video' || !!post.video_upload_id || undefined,
-    // Only the address of a recording that everyone may hear. A paid one is never passed on.
-    everyone: everyone || undefined,
-    // Whether this very answer gave the title and the name of a post it calls open to everyone. Neither is put together from two.
-    openTitle: everyone && !!words(post.title, 240) || undefined,
-    openPub: everyone && !!words(post.title, 240) && !!publicationFact(mine).pub || undefined,
-    sound: everyone && post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
+    // What this very answer said, word for word. Whether that makes the post open to everyone is decided in Access.java.
+    audience: words(post.audience, 40), place: whole(post.publication_id), seat: whole(publication?.id),
+    invited: typeof publication?.invite_only === 'boolean' ? publication.invite_only : undefined,
+    titled: !!words(post.title, 240) || undefined, named: !!publicationFact(mine).pub || undefined,
+    recording: post.type === 'podcast' ? openAudio(post.podcast_url) : undefined,
     aloud: post.has_voiceover === true || !!post.voiceover_upload_id || undefined,
     paid: post.audience ? post.audience === 'only_paid' || post.audience === 'founding' : undefined,
     date: Date.parse(post.post_date) || undefined, by: words(writer?.name, 120), handle: words(writer?.handle, 80),

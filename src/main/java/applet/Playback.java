@@ -628,6 +628,7 @@ final class Playback implements Tape.Screen {
     @Override public void turned() {
         if (trouble != null) trouble.dismiss();
         trouble = null;
+        if (app.shelf != null) app.shelf.downloads.reread(Downloads.id(tape.row()));
         if (local) { player.follow(tape.row()); return; }
         boolean open = player != null && player.showing();
         clear();

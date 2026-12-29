@@ -118,6 +118,25 @@ final class Downloads {
         }
     }
 
+    /** Substack answered that this recording is no longer open to everyone, so it stays with its proved owner. */
+    static void withdraw(android.content.Context app, String owner, String id) {
+        synchronized (Downloads.class) {
+            JSONObject row = find(app, owner, id);
+            if (row == null || !Access.marked(row)) return;
+            row.remove(Access.MARK);
+            app.getSharedPreferences("downloads-" + owner, android.content.Context.MODE_PRIVATE).edit().putString(id, row.toString()).apply();
+        }
+    }
+
+    /** Takes the record of one recording again after it changed while it played. */
+    void reread(String id) {
+        JSONObject row = kept.containsKey(id) ? find(reader.app, owner, id) : null;
+        if (closed || row == null || Access.marked(row) == Access.marked(kept.get(id))) return;
+        kept.put(id, row);
+        reader.downloaded();
+        changed();
+    }
+
     /** Whether the file is as long as its record says. A shorter or longer one is damaged or belongs to something else. */
     private static boolean fits(JSONObject row, File at) { return row.optLong("bytes") > 0 && row.optLong("bytes") == at.length(); }
 
