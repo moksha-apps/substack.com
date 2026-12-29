@@ -319,7 +319,8 @@ final class Tape implements Sound.Holder {
         Positions from = aside;
         String part = turn();
         places.settle(from, asked, mine, FILES, settled -> {
-            if (settled != null && from == aside && part.equals(turn()) && settled.contains(Downloads.id(row))
+            // The player can be empty, before the question or by the time it is answered.
+            if (on() && settled != null && from == aside && part.equals(turn()) && settled.contains(Downloads.id(row))
                 && !from.held().containsKey(Downloads.id(row))) claimed(mine);
             done.accept(settled);
         });
