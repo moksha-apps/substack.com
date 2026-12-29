@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
@@ -76,6 +77,9 @@ final class Sound {
      * Nothing else is locked under it, and nobody who holds it asks a player for anything.
      */
     private final Object grip = new Object();
+    /** A press that may sound until this moment and no longer. Every moment that is set is an object of its own. */
+    private record Limit(Start start, long until, Runnable ended) {}
+    private volatile Limit limit;
     private Output output;
     /** Players that were let go and haven't confirmed that they are silent. */
     private final Set<Output> loose = new LinkedHashSet<>();
@@ -212,6 +216,34 @@ final class Sound {
         }
         shut();
         return last;
+    }
+
+    /**
+     * Ends this press at that moment, also while the window is too busy to notice. Whoever set it is told on the main
+     * thread afterwards. It is only ever about this one press, so a newer one plays on.
+     */
+    void limit(Start one, long until, Runnable ended) {
+        Limit next = new Limit(one, until, ended);
+        synchronized (grip) { limit = next; }
+        alarm.postDelayed(() -> expire(next), Math.max(0, until - SystemClock.elapsedRealtime()));
+    }
+
+    /** What the limit was for has been answered. */
+    void unlimit() { synchronized (grip) { limit = null; } }
+
+    private void expire(Limit mine) {
+        if (limit != mine) return;
+        long left = mine.until - SystemClock.elapsedRealtime();
+        if (left > 0) { alarm.postDelayed(() -> expire(mine), left); return; }
+        synchronized (grip) {
+            if (limit != mine) return;
+            limit = null;
+            if (start != mine.start || !holding) return; // What took its place had to silence it first.
+            holding = false;
+            start.end(Start.Result.PAUSED);
+        }
+        synchronized (this) { if (start == mine.start) shut(); }
+        handler.post(mine.ended);
     }
 
     /** This one is done with the sound. It is given back once it is silent, and not before. */

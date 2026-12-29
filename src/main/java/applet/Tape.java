@@ -258,6 +258,8 @@ final class Tape implements Sound.Holder {
             aside = Positions.aside(context, next);
         }
         if (!sure) { lapse(); return; }
+        // An answer after the time is too late for what was playing. That ends first, and the answer is for a new Play.
+        if (late(cutoff)) untold();
         proven = true;
         known();
     }
@@ -298,13 +300,30 @@ final class Tape implements Sound.Holder {
         cutoff = SystemClock.elapsedRealtime() + UNPROVED;
         handler.postDelayed(untold, UNPROVED);
         unready();
+        limit();
         report(); // Next and seeking wait for the answer.
+    }
+
+    private static boolean late(long cutoff) { return cutoff > 0 && SystemClock.elapsedRealtime() >= cutoff; }
+
+    /** The sound keeps the same time by itself, so a window that is stuck can't give the episode more of it. */
+    private void limit() {
+        Start one = start;
+        if (unsure && !apart && one != null) sound.limit(one, cutoff, () -> expired(one));
+    }
+
+    /** It is silent already. The player on the screen follows. */
+    private void expired(Start one) {
+        if (one != start) return;
+        if (unsure) untold();
+        else silenced("Paused, because Substack took too long to confirm your account"); // The answer came in that very moment.
     }
 
     /** Whether the owner is still here has been answered. */
     private void known() {
         unsure = false;
         cutoff = 0;
+        sound.unlimit();
         handler.removeCallbacks(untold);
     }
 
@@ -313,7 +332,7 @@ final class Tape implements Sound.Holder {
         if (!unsure) return;
         cutoff = 0; // Pausing looks at the sound once more, and that is not another end.
         if (on() && apart) { proven = false; known(); report(); return; }
-        boolean sounding = live() && start.heard();
+        boolean sounding = on() && start != null && start.heard(); // Also when the sound itself has just ended it.
         lapse();
         if (sounding && screen != null) screen.say("Paused, because Substack hasn't confirmed your account");
     }
@@ -363,6 +382,7 @@ final class Tape implements Sound.Holder {
         kept = false;
         if (!mine) return;
         apart = false;
+        limit(); // Now it needs the owner like any other.
         if (begun) leaveQueue(Downloads.id(row));
         report();
     }
@@ -779,7 +799,7 @@ final class Tape implements Sound.Holder {
     private void beat() {
         handler.removeCallbacks(beat);
         if (!on()) return;
-        if (cutoff > 0 && SystemClock.elapsedRealtime() >= cutoff) { untold(); return; }
+        if (late(cutoff)) { untold(); return; }
         if (audio == null) { report(); return; }
         if (audio.failed()) { spoiled(); return; }
         if (audio.ended()) { finished(); return; }
