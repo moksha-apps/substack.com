@@ -45,7 +45,7 @@ final class Drafts {
     static int count(MainActivity app, String owner) {
         int all = NoteDraft.kept(NoteDraft.storage(app, owner)).size();
         SharedPreferences articles = app.getSharedPreferences("article-" + owner, MainActivity.MODE_PRIVATE);
-        for (int i = 0; i < ArticleDraft.COUNT; i++) if (!ArticleDraft.read(articles, ArticleDraft.prefix(i)).empty()) all++;
+        for (int i = 0; i < ArticleDraft.COUNT; i++) if (!ArticleDraft.read(articles, ArticleDraft.prefix(i)).empty() || articles.contains(ArticleDraft.prefix(i) + "settings")) all++;
         return all;
     }
 
@@ -148,8 +148,8 @@ final class Drafts {
 
     private List<Row> noteRows() {
         List<Row> rows = new ArrayList<>();
-        for (NoteDraft.Kept note : NoteDraft.kept(notes)) rows.add(new Row(first(note.text()),
-            (query == null ? "" : "Note · ") + when(note.time()) + (note.sent() ? " · Not confirmed on Substack" : ""), note.time(), note.text().toLowerCase(java.util.Locale.ROOT),
+        for (NoteDraft.Kept note : NoteDraft.kept(notes)) rows.add(new Row(note.text().isBlank() ? NotePlan.read(note.plan()).title() : first(note.text()),
+            (query == null ? "" : "Note · ") + when(note.time()) + timed(note) + (note.sent() ? " · Not confirmed on Substack" : ""), note.time(), (note.text() + "\n" + NotePlan.read(note.plan()).search()).toLowerCase(java.util.Locale.ROOT),
             () -> worker.execute(() -> {
                 boolean ready = NoteDraft.resume(notes, note);
                 body.post(() -> {
@@ -163,14 +163,20 @@ final class Drafts {
         return rows;
     }
 
+    /** The noted time is the person's own. Only Substack can keep it. */
+    private String timed(NoteDraft.Kept note) {
+        String time = NotePlan.read(note.plan()).time();
+        return time.isEmpty() ? "" : " · For " + Later.say(kit, time) + ", not scheduled";
+    }
+
     private List<Row> articleRows() {
         List<Row> rows = new ArrayList<>();
         for (int i = 0; i < ArticleDraft.COUNT; i++) {
             int index = i;
             String key = ArticleDraft.prefix(i);
             DraftText.Article article = ArticleDraft.read(articles, key);
-            // A cleared article can still have versions to bring back.
-            if (article.empty() && !articles.contains(key + "version-current")) continue;
+            // A cleared article can still have settings, or versions to bring back.
+            if (article.empty() && !articles.contains(key + "version-current") && !articles.contains(key + "settings")) continue;
             long modified = articles.getLong(key + "modified", 0);
             DraftText.Entry entry = new DraftText.Entry(i, article, modified);
             String edited = entry.modified() > 0 ? "Edited " + when(entry.modified()) + " · " : "";
@@ -193,6 +199,7 @@ final class Drafts {
             boolean gone = write.getAsBoolean();
             body.post(() -> {
                 if (!live.getAsBoolean() || !panel.isShowing()) return;
+                if (gone) app.sweepPictures(true);
                 reader.notice(gone ? done : failed);
                 draw();
             });
@@ -205,12 +212,12 @@ final class Drafts {
         return end < 0 ? line : line.substring(0, end);
     }
 
-    /** "today, 09:12", "yesterday" or a date. */
+    /** "today, 09:12", "yesterday, 09:12" or a date. */
     static String when(long time) {
         long days = java.time.temporal.ChronoUnit.DAYS.between(
             java.time.Instant.ofEpochMilli(time).atZone(java.time.ZoneId.systemDefault()).toLocalDate(), java.time.LocalDate.now());
         if (days == 0) return "today, " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(time));
-        if (days == 1) return "yesterday";
+        if (days == 1) return "yesterday, " + DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(time));
         return DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(time));
     }
 

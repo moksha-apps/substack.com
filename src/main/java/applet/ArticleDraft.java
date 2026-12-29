@@ -31,7 +31,7 @@ final class ArticleDraft {
     static int free(SharedPreferences storage) {
         for (int i = 0; i < COUNT; i++) {
             String key = prefix(i);
-            if (read(storage, key).empty() && !storage.contains(key + "version-current")) return i;
+            if (read(storage, key).empty() && !storage.contains(key + "version-current") && !storage.contains(key + "settings")) return i;
         }
         return -1;
     }
@@ -45,7 +45,8 @@ final class ArticleDraft {
     /** Removes one article with its older versions. */
     static boolean erase(SharedPreferences storage, int index) {
         String key = prefix(index);
-        SharedPreferences.Editor editor = storage.edit().remove(key + "cursor").remove(key + "modified").remove(key + "version-current");
+        SharedPreferences.Editor editor = storage.edit().remove(key + "cursor").remove(key + "modified").remove(key + "version-current")
+            .remove(key + "settings").remove(key + "picked").remove(key + "pickedAt");
         for (String part : PARTS) editor.remove(key + part);
         for (int i = 0; i < 5; i++) {
             editor.remove(key + "version-" + i + "-time");
@@ -81,6 +82,9 @@ final class ArticleDraft {
     private final EditText title, subtitle, body, header, footer;
     private final TextView status, next;
     private final Panel page;
+    private final String owner;
+    private PostPlan settings;
+    private boolean tidying;
     private Panel sheet;
     private final BooleanSupplier live;
     private final Runnable saveFailed;
@@ -96,6 +100,7 @@ final class ArticleDraft {
         this.worker = worker;
         this.saveFailed = saveFailed;
         this.index = index;
+        owner = String.valueOf(app.owner());
         this.storage = storage;
         kit = reader.kit;
         prefix = prefix(index);
@@ -103,7 +108,19 @@ final class ArticleDraft {
         subtitle = words("Subtitle", 500, 17, 400);
         body = words("Start writing", DraftText.LIMIT, 17, 400);
         body.setMinLines(8);
-        body.setLineSpacing(0, 1.35f);
+        // Added, not multiplied, or a line with a picture would grow by a third of the picture.
+        body.setLineSpacing(kit.dp(7), 1);
+        android.text.InputFilter[] limits = java.util.Arrays.copyOf(body.getFilters(), body.getFilters().length + 1);
+        limits[limits.length - 1] = (source, start, end, text, from, to) -> inside(text, from, to) ? "" : null;
+        body.setFilters(limits);
+        android.view.GestureDetector taps = new android.view.GestureDetector(app, new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onSingleTapUp(android.view.MotionEvent event) {
+                PictureSpan hit = touched(event.getX(), event.getY());
+                if (hit != null) body.post(() -> picture(hit));
+                return false;
+            }
+        });
+        body.setOnTouchListener((view, event) -> { taps.onTouchEvent(event); return false; });
         header = kit.box(reader.field("Above the article", 1000));
         footer = kit.box(reader.field("Below the article", 1000));
 
@@ -115,7 +132,7 @@ final class ArticleDraft {
         name.setPadding(kit.dp(9), 0, 0, 0);
         // A long name gives way, so the button stays on the screen.
         byline.addView(kit.roomy(name, 1), new LinearLayout.LayoutParams(0, -2, 1));
-        byline.addView(kit.icon("plus", "Add a writer", kit.p.accent, () -> there("another writer")));
+        byline.addView(kit.icon("plus", "Add a writer", kit.p.accent, this::writers));
 
         LinearLayout fields = kit.column();
         fields.setPadding(kit.dp(18), kit.dp(14), kit.dp(18), kit.dp(32));
@@ -146,7 +163,9 @@ final class ArticleDraft {
         top.addView(kit.icon("dots", "Article options", kit.p.ink, this::menu));
         top.addView(next);
 
+        settings = PostPlan.read(storage.getString(prefix + "settings", ""));
         load(read(storage, prefix));
+        tidy();
         body.setSelection(Math.min(body.length(), Math.max(0, storage.getInt(prefix + "cursor", 0))));
         for (EditText field : new EditText[]{title, subtitle, body, header, footer})
             field.addTextChangedListener(new Drafts.Typed(value -> changed()));
@@ -156,6 +175,7 @@ final class ArticleDraft {
                 if (sheet != null) sheet.dismiss();
                 main.removeCallbacks(save);
                 saveChanges();
+                app.sweepPictures(false);
             }).create();
         say(blank() ? "Not saved yet" : "Saved on this phone");
     }
@@ -183,6 +203,7 @@ final class ArticleDraft {
         if (!active()) return;
         revision++;
         dirty = true;
+        tidy();
         say(body.length() > DraftText.LIMIT - 3000 ? String.format("%,d of %,d", body.length(), DraftText.LIMIT) : "Saving…");
         main.removeCallbacks(save);
         main.postDelayed(save, 500);
@@ -200,6 +221,7 @@ final class ArticleDraft {
         if (!active()) return;
         if (!body.isFocused()) body.requestFocus();
         int start = start(), end = style == Style.BOLD || style == Style.ITALIC || style == Style.STRIKE ? end() : lastLine();
+        if (held(start, end)) return;
         replace(start, end, DraftText.format(body.getText().toString(), start, end, style));
     }
 
@@ -222,7 +244,7 @@ final class ArticleDraft {
         menu.item("list", "Numbers", () -> {
             if (!active()) return;
             int start = start(), end = lastLine();
-            replace(start, end, DraftText.numbered(body.getText().toString(), start, end));
+            if (!held(start, end)) replace(start, end, DraftText.numbered(body.getText().toString(), start, end));
         });
         show(menu);
     }
@@ -232,8 +254,251 @@ final class ArticleDraft {
         show(sheet("Insert").item("link", "Post or link", this::link)
             .item("quote", "Quote", () -> apply(Style.QUOTE))
             .item("code", "Code block", () -> apply(Style.CODE))
-            .item("image", "Picture, audio or video", "Added in Substack’s editor", null, false, () -> there("pictures, audio and video"))
+            .item("image", "Picture", "Kept on this phone. You add it again in Substack’s editor", null, false, () -> pick(start()))
+            .item("video", "Audio or video", "Added in Substack’s editor", null, false, () -> there("audio and video"))
             .item("poll", "Poll, buttons or paywall", "Added in Substack’s editor", null, false, () -> there("polls, buttons and the paywall")));
+    }
+
+    // Pictures
+
+    private static final int COVER = -2;
+
+    /** Whether typing would land in the middle of a picture's name. */
+    private static boolean inside(android.text.Spanned text, int from, int to) {
+        for (PictureSpan span : text.getSpans(from, to, PictureSpan.class))
+            if (text.getSpanStart(span) < from && to < text.getSpanEnd(span)) return true;
+        return false;
+    }
+
+    /** Text styles are for words. They would break a picture's name. */
+    private boolean held(int start, int end) {
+        if (!DraftText.PICTURE.matcher(body.getText().subSequence(start, end)).find()) return false;
+        reader.notice("Select the words without the picture.");
+        return true;
+    }
+
+    /** Keeps what is drawn and what is written the same: a half-deleted picture goes whole, a pasted one is drawn. */
+    private void tidy() {
+        if (tidying) return;
+        tidying = true;
+        try {
+            android.text.Editable text = body.getText();
+            for (PictureSpan span : text.getSpans(0, text.length(), PictureSpan.class)) {
+                int from = text.getSpanStart(span), to = text.getSpanEnd(span);
+                String now = text.subSequence(from, to).toString();
+                if (now.equals(span.token)) continue;
+                text.removeSpan(span);
+                if (!now.isEmpty() && (span.token.startsWith(now) || span.token.endsWith(now))) text.delete(from, to);
+            }
+            java.util.regex.Matcher found = DraftText.PICTURE.matcher(text.toString());
+            while (found.find()) if (text.getSpans(found.start(), found.end(), PictureSpan.class).length == 0)
+                text.setSpan(new PictureSpan(kit, body, Pictures.file(app, owner, found.group(1)), found.group(), found.group(1), found.group(2)),
+                    found.start(), found.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        } finally { tidying = false; }
+    }
+
+    private PictureSpan touched(float x, float y) {
+        android.text.Layout lines = body.getLayout();
+        if (lines == null) return null;
+        android.text.Editable text = body.getText();
+        int line = lines.getLineForVertical((int) y - body.getTotalPaddingTop() + body.getScrollY());
+        for (PictureSpan span : text.getSpans(lines.getLineStart(line), lines.getLineEnd(line), PictureSpan.class))
+            if (lines.getLineForOffset(text.getSpanStart(span)) == line && y - body.getTotalPaddingTop() < lines.getLineBottom(line)) return span;
+        return null;
+    }
+
+    /** The picker covers the applet, so the place for the picture is written down first. */
+    private void pick(int at) {
+        saved(() -> worker.execute(() -> {
+            boolean noted = storage.edit().putInt(prefix + "pickedAt", at).commit();
+            main.post(() -> {
+                if (!active()) return;
+                if (noted) app.pickPhoto(index); else reader.notice("The phone couldn’t save the draft. Try again.");
+            });
+        }));
+    }
+
+    /** A picture arrived. An open article takes it now, otherwise it does when it opens. */
+    void picked() {
+        if (!active()) return;
+        String id = storage.getString(prefix + "picked", "");
+        if (id.isEmpty() || id.equals(settings.cover()) || body.getText().toString().contains(id)) return;
+        int at = storage.getInt(prefix + "pickedAt", body.length());
+        if (at == COVER) settings = settings.cover(id);
+        else {
+            at = Math.max(0, Math.min(at, body.length()));
+            String text = body.getText().toString();
+            for (PictureSpan span : body.getText().getSpans(at, at, PictureSpan.class))
+                if (body.getText().getSpanStart(span) < at) at = body.getText().getSpanEnd(span);
+            String token = (at > 0 && text.charAt(at - 1) != '\n' ? "\n" : "") + DraftText.picture(id, "")
+                + (at < text.length() && text.charAt(at) == '\n' ? "" : "\n");
+            replace(at, at, new DraftText.Edit(token, token.length()));
+        }
+        changed();
+        main.removeCallbacks(save);
+        saveChanges();
+        if (at == COVER && sheet != null && sheet.isShowing() && redraw != null) redraw.run();
+        else if (at == COVER) reader.notice("Cover added", "Post settings", this::settle);
+    }
+
+    private void picture(PictureSpan span) {
+        if (!active() || body.getText().getSpanStart(span) < 0 || (sheet != null && sheet.isShowing())) return;
+        show(sheet("Picture").setMessage(span.under.isEmpty() ? null : span.under)
+            .item("text", span.under.isEmpty() ? "Write words under it" : "Change the words under it", () -> caption(span))
+            .item("trash", "Remove the picture", null, null, true, () -> put(span, "")));
+    }
+
+    private void caption(PictureSpan span) {
+        ask("Words under the picture", "Two gulls on a pier", span.under, 240, "Save", null, words -> {
+            if (words.contains("[") || words.contains("]")) return "Leave out square brackets";
+            put(span, DraftText.picture(span.id, words));
+            return null;
+        });
+    }
+
+    private void put(PictureSpan span, String token) {
+        android.text.Editable text = body.getText();
+        int from = text.getSpanStart(span), to = text.getSpanEnd(span);
+        if (!active() || from < 0) return;
+        if (token.length() - (to - from) + text.length() > DraftText.LIMIT) { reader.notice("The article is at its longest. Shorten it first."); return; }
+        text.removeSpan(span);
+        text.replace(from, token.isEmpty() && to < text.length() && text.charAt(to) == '\n' ? to + 1 : to, token);
+    }
+
+    /** Every picture by its words, for people who can't tap one in the text. */
+    private void pictures() {
+        Panel.Builder list = sheet("Pictures");
+        int number = 0;
+        android.text.Editable text = body.getText();
+        PictureSpan[] all = text.getSpans(0, text.length(), PictureSpan.class);
+        java.util.Arrays.sort(all, java.util.Comparator.comparingInt(text::getSpanStart));
+        for (PictureSpan span : all)
+            list.item("image", "Picture " + ++number, span.under.isEmpty() ? "No words under it" : span.under, null, false, () -> picture(span));
+        show(list);
+    }
+
+    /** Asks for one line. The answer is a complaint to show at the field, or null when it was taken. */
+    private void ask(String title, String hint, String before, int most, String yes, String why, java.util.function.Function<String, String> take) {
+        if (!active()) return;
+        EditText field = kit.box(reader.field(hint, most));
+        field.setSingleLine(true);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        field.setContentDescription(title);
+        field.setText(before);
+        field.setSelection(field.length());
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(16), kit.dp(4), kit.dp(16), kit.dp(8));
+        box.addView(field);
+        Panel asked = sheet(title).setMessage(why).setView(kit.scroll(box)).setPositiveButton(yes, null).setNegativeButton("Cancel", null).show();
+        sheet = asked;
+        asked.getButton(Panel.POSITIVE).setOnClickListener(v -> {
+            if (!active() || !asked.isShowing()) return;
+            String wrong = take.apply(field.getText().toString().strip());
+            if (wrong != null) field.setError(wrong); else asked.dismiss();
+        });
+        field.requestFocus();
+    }
+
+    // What the post should be set to
+
+    private static final String[] COMMENTS = {"Everyone", "Subscribers", "No one"};
+
+    /** Draws the open Post settings page again. */
+    private Runnable redraw;
+
+    private void plan(PostPlan next) {
+        if (next.equals(settings)) return;
+        settings = next;
+        revision++;
+        dirty = true;
+        main.removeCallbacks(save);
+        saveChanges();
+    }
+
+    private void writers() {
+        ask("Who wrote it with you?", "Names, with commas", settings.writers(), 240, "Save",
+            "The names wait here. You invite the writers in Substack’s editor.", words -> { plan(settings.writers(words)); return null; });
+    }
+
+    private void settle() {
+        if (!active()) return;
+        LinearLayout box = kit.column();
+        box.setPadding(0, kit.dp(4), 0, kit.dp(24));
+        LinearLayout fields = kit.column();
+        fields.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(14));
+        fields.addView(kit.note("These wait here with the article. You set them in Substack’s editor, and Next lists them for you."));
+        EditText summary = kit.box(reader.field("One or two sentences for search and shares", 140));
+        summary.setMinLines(2);
+        summary.setGravity(Gravity.TOP | Gravity.START);
+        summary.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        summary.setText(settings.summary());
+        labelled(fields, "Short description", summary);
+        TextView used = kit.note(summary.length() + " of 140");
+        used.setPadding(0, kit.dp(5), 0, 0);
+        summary.addTextChangedListener(new Drafts.Typed(value -> used.setText(value.length() + " of 140")));
+        fields.addView(used);
+        String slug = PostPlan.slug(title.getText().toString());
+        EditText address = line(fields, "Web address", slug.isEmpty() ? "the-seagull-problem" : slug, settings.address(), 100);
+        address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        EditText section = line(fields, "Section", "The name of the section", settings.section(), 100);
+        EditText tags = line(fields, "Tags", "Birds, coast, food", settings.tags(), 240);
+        box.addView(fields);
+        android.widget.FrameLayout rest = new android.widget.FrameLayout(app);
+        box.addView(rest);
+        Runnable[] draw = {null};
+        Runnable take = () -> plan(settings.words(summary.getText().toString().strip(), PostPlan.slug(address.getText().toString()),
+            section.getText().toString().strip(), tags.getText().toString().strip()));
+        draw[0] = () -> {
+            rest.removeAllViews();
+            LinearLayout rows = kit.column();
+            boolean cover = !settings.cover().isEmpty();
+            if (cover) {
+                LinearLayout frame = kit.column();
+                frame.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(8));
+                frame.addView(Pictures.view(kit, Pictures.file(app, owner, settings.cover()), "The cover"));
+                rows.addView(frame);
+            }
+            rows.addView(kit.line(kit.glyph("image", kit.p.muted, 21), cover ? "Change the cover" : "Cover picture", cover ? null : "None",
+                cover ? kit.icon("x", "Remove the cover", kit.p.muted, () -> { plan(settings.cover("")); draw[0].run(); }) : kit.chevron(), kit.p.ink,
+                () -> { take.run(); pick(COVER); }));
+            rows.addView(kit.line("chat", "Who can comment", settings.comments().isEmpty() ? "Not chosen" : settings.comments(), kit.chevron(), () ->
+                sheet("Who can comment?").options(COMMENTS, java.util.Arrays.asList(COMMENTS).indexOf(settings.comments()),
+                    (d, which) -> { plan(settings.comments(COMMENTS[which])); draw[0].run(); }).show()));
+            boolean timed = !settings.time().isEmpty();
+            rows.addView(kit.line(kit.glyph("clock", kit.p.muted, 21), "Time to post", !timed ? "When you publish"
+                    : Later.say(kit, settings.time()) + (Later.passed(settings.time()) ? " has passed" : ", not scheduled yet"),
+                timed ? kit.icon("x", "Remove the time", kit.p.muted, () -> { plan(settings.time("")); draw[0].run(); }) : kit.chevron(), kit.p.ink,
+                () -> Later.pick(reader, settings.time(), time -> { plan(settings.time(time)); draw[0].run(); })));
+            rest.addView(rows);
+        };
+        draw[0].run();
+        redraw = draw[0];
+        show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Post settings").setView(kit.scroll(box)).setOnDismissListener(() -> { redraw = null; take.run(); }));
+    }
+
+    private EditText line(LinearLayout box, String label, String hint, String before, int most) {
+        EditText field = kit.box(reader.field(hint, most));
+        field.setSingleLine(true);
+        field.setText(before);
+        labelled(box, label, field);
+        return field;
+    }
+
+    /** Everything Substack needs besides the words, each with a way to copy it. */
+    private java.util.List<View> rest() {
+        java.util.List<View> list = new java.util.ArrayList<>();
+        int pictures = body.getText().getSpans(0, body.length(), PictureSpan.class).length;
+        if (pictures > 0) list.add(kit.line("image", pictures == 1 ? "Add the picture" : "Add the " + pictures + " pictures",
+            "The copied text marks where each one goes. Choose the same ones from your phone.", null, null));
+        if (!settings.cover().isEmpty()) list.add(kit.line("image", "Add the cover", "Choose the same one from your phone", null, null));
+        String[][] words = {{"Short description", settings.summary()}, {"Web address", settings.address()}, {"Section", settings.section()},
+            {"Tags", settings.tags()}, {"Other writers", settings.writers()}};
+        for (String[] one : words) if (!one[1].isEmpty())
+            list.add(kit.line("copy", one[0], one[1], null, () -> reader.menus.copy(one[1], one[0] + " copied")));
+        if (!settings.comments().isEmpty()) list.add(kit.line("chat", "Who can comment", settings.comments(), null, null));
+        if (!settings.time().isEmpty()) list.add(kit.line("clock", "Set the time", Later.say(kit, settings.time())
+            + (Later.passed(settings.time()) ? "\nThis time has passed. Choose another." : ""), null, null));
+        return list;
     }
 
     private void there(String what) {
@@ -293,13 +558,15 @@ final class ArticleDraft {
     private void menu() {
         if (!active()) return;
         saveChanges();
-        show(sheet("Article")
+        Panel.Builder menu = sheet("Article");
+        if (body.getText().getSpans(0, body.length(), PictureSpan.class).length > 0) menu.item("image", "Pictures", this::pictures);
+        show(menu
             .item("eye", "Preview", this::preview)
             .item("refresh", "Older versions", this::versions)
-            .item("hash", "Count", this::count)
+            .item("hash", "Count", null, kit.mono(DraftText.count(body.getText().toString()).split(" · ")[0], kit.p.muted), false, this::count)
             .item("mail", "Email header and footer", this::email)
             .item("copy", "Copy the text", this::copy)
-            .item("gear", "Post settings", "Set in Substack’s editor", null, false, () -> there("the address, cover, section and tags"))
+            .item("gear", "Post settings", "Cover, address, section, tags and time", null, false, this::settle)
             .item("trash", "Delete draft", null, null, true, this::delete));
     }
 
@@ -313,7 +580,7 @@ final class ArticleDraft {
         int split = label.indexOf(" · ");
         LinearLayout box = kit.column();
         String[][] rows = {{"Words", label.substring(0, split).replaceAll("\\D", "")},
-            {"Characters", String.format("%,d", source.length())}, {"Reading time", label.substring(split + 3).replace(" read", "")}};
+            {"Characters", String.format("%,d", DraftText.plain(source).length())}, {"Reading time", label.substring(split + 3).replace(" read", "")}};
         for (String[] row : rows) box.addView(kit.line((View) null, row[0], null, kit.mono(row[1], kit.p.ink), kit.p.ink, null));
         show(sheet("Count").setView(box));
     }
@@ -346,7 +613,7 @@ final class ArticleDraft {
     private void copy() {
         Article article = snapshot();
         StringBuilder text = new StringBuilder();
-        for (String part : new String[]{article.title(), article.subtitle(), article.body()})
+        for (String part : new String[]{article.title(), article.subtitle(), DraftText.portable(article.body())})
             if (!part.isBlank()) text.append(text.length() == 0 ? "" : "\n\n").append(part);
         reader.menus.copy(text.toString(), "Article copied");
     }
@@ -365,6 +632,7 @@ final class ArticleDraft {
                         if (!gone) { reader.notice("The draft couldn’t be deleted. Try again."); return; }
                         dirty = false;
                         page.dismiss();
+                        app.sweepPictures(true);
                         reader.notice("Draft deleted");
                     });
                 });
@@ -389,6 +657,12 @@ final class ArticleDraft {
             {"users", "Choose who gets it", "Check the audience and the time. An email can’t be called back."}};
         for (int i = 0; i < lines.length; i++)
             steps.addView(kit.line(lines[i][0], lines[i][1], lines[i][2], null, i == 0 ? this::copy : null));
+        java.util.List<View> rest = rest();
+        if (!rest.isEmpty()) steps.addView(kit.line("gear", "Set the rest", rest.size() == 1 ? "One more thing, listed here" : rest.size() + " more things, listed here", kit.chevron(), () -> {
+            LinearLayout list = kit.column();
+            for (View one : rest()) list.addView(one);
+            reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Set on Substack").setView(kit.scroll(list)).show();
+        }), 2);
         show(sheet("Publish on Substack").setMessage("Substack sends the article. This draft stays here until you delete it.")
             .setView(steps).setNegativeButton("Go back", null).setPositiveButton("Open Substack", (d, which) -> {
                 saved(() -> {
@@ -434,24 +708,29 @@ final class ArticleDraft {
                 main.post(() -> { if (active()) reader.notice(kept ? "Version kept" : "The version couldn’t be kept. Try again."); });
             });
         }));
+        long edited = storage.getLong(prefix + "modified", 0);
+        if (!blank()) list.addView(kit.line((View) null, edited == 0 ? "Now" : big(Drafts.when(edited)),
+            DraftText.count(body.getText().toString()).split(" · ")[0] + " · this one", null, kit.p.ink, null));
         int current = storage.getInt(prefix + "version-current", -1);
         for (int i = 0; current >= 0 && i < 5; i++) {
             String key = version((current + 5 - i) % 5);
             if (!storage.contains(key + "time")) continue;
             Article old = read(storage, key);
             String time = Drafts.when(storage.getLong(key + "time", 0));
-            list.addView(kit.offer(null, Character.toUpperCase(time.charAt(0)) + time.substring(1), DraftText.count(old.body()),
-                kit.button("Bring back", null, Kit.Look.OUTLINED, true, () -> restore(old)),
+            list.addView(kit.offer(null, big(time), DraftText.count(old.body()),
+                kit.button("Bring back", null, Kit.Look.OUTLINED, true, () -> restore(old, time)),
                 () -> show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older version").setView(reader.localPreview(old)))));
         }
         show(reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Older versions").setView(kit.scroll(list)));
     }
 
-    private void restore(Article old) {
+    private static String big(String words) { return Character.toUpperCase(words.charAt(0)) + words.substring(1); }
+
+    private void restore(Article old, String time) {
         Panel list = sheet;
         Article now = snapshot();
         int edit = revision;
-        reader.readerDialog().setTitle("Bring this one back?").setMessage("The version you have now stays in the list.")
+        reader.readerDialog().setTitle("Bring back " + time + "?").setMessage("The current version stays in this list.")
             .setNegativeButton("Cancel", null).setPositiveButton("Bring back", (d, which) -> worker.execute(() -> {
                 boolean kept = now.empty() || keep(now);
                 main.post(() -> {
@@ -472,6 +751,11 @@ final class ArticleDraft {
         int edit = revision;
         SharedPreferences.Editor pending = write(prefix, snapshot())
             .putLong(prefix + "modified", System.currentTimeMillis()).putInt(prefix + "cursor", body.getSelectionStart());
+        if (settings.equals(PostPlan.NONE)) pending.remove(prefix + "settings");
+        else pending.putString(prefix + "settings", settings.write());
+        String taken = storage.getString(prefix + "picked", "");
+        if (!taken.isEmpty() && (taken.equals(settings.cover()) || body.getText().toString().contains(taken)))
+            pending.remove(prefix + "picked").remove(prefix + "pickedAt");
         dirty = false;
         worker.execute(() -> {
             boolean saved = pending.commit();
@@ -492,7 +776,10 @@ final class ArticleDraft {
     /** Words that never reached the phone's storage, for a new editor on the same draft. */
     Article unsaved() { return dirty ? snapshot() : null; }
 
-    void recover(Article words) {
+    PostPlan settings() { return settings; }
+
+    void recover(Article words, PostPlan plan) {
+        settings = plan;
         load(words);
         dirty = true;
         saveChanges();
@@ -508,6 +795,7 @@ final class ArticleDraft {
         if (!live.getAsBoolean() || over || page.isShowing()) return;
         page.show();
         if (blank()) title.requestFocus();
+        picked();
     }
 
     void close() {

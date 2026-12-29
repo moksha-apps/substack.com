@@ -16,6 +16,8 @@ final class DraftText {
     private static final Pattern INLINE = Pattern.compile(
         "\\[([^\\[\\]\\n]{1,240})\\]\\((https?://[^\\s()]{1,2048})\\)"
         + "|(\\*{1,3})([^*\\n]+)\\3|~~([^~\\n]+)~~", Pattern.CASE_INSENSITIVE);
+    /** A picture kept on this phone stands in the words as "[Picture 3f2a91c0: what it says under it]". */
+    static final Pattern PICTURE = Pattern.compile("\\[Picture ([0-9a-f]{8})(?:: ([^\\[\\]\\n]{1,240}))?\\]");
     private static final String FENCE = "```";
     private static final Pattern END_CODE = Pattern.compile("(?m)^```$");
 
@@ -68,7 +70,9 @@ final class DraftText {
         String headerFor(Mode mode) { return mode == Mode.EMAIL ? header : ""; }
         String footerFor(Mode mode) { return mode == Mode.EMAIL ? footer : ""; }
 
-        Preview preview() { return render(body); }
+        Preview preview() { return render(plain(body)); }
+
+        boolean pictured() { return PICTURE.matcher(body).find(); }
     }
 
     record Entry(int index, String title, long modified, String count, String search) {
@@ -87,7 +91,17 @@ final class DraftText {
         }
     }
 
-    static String count(String value) { return render(value).count(); }
+    static String count(String value) { return render(plain(value)).count(); }
+
+    /** The words alone. Pictures aren't words, so they are neither counted nor found by a search. */
+    static String plain(String value) { return PICTURE.matcher(value).replaceAll(""); }
+
+    /** The words to paste elsewhere, with a place marked where each picture goes. */
+    static String portable(String value) {
+        return PICTURE.matcher(value).replaceAll(found -> Matcher.quoteReplacement(found.group(2) == null ? "[Picture]" : "[Picture: " + found.group(2) + "]"));
+    }
+
+    static String picture(String id, String under) { return "[Picture " + id + (under.isBlank() ? "" : ": " + under.strip()) + "]"; }
 
     static String address(String input) {
         String url = input.trim();

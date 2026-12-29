@@ -14,7 +14,7 @@ import static applet.DraftText.Mode;
 final class ArticlePreview {
     private final Reader reader;
     private final DraftText.Article article;
-    private final CharSequence body;
+    private final MainActivity app;
     private final LinearLayout copy;
     private final Kit kit;
     private final ScrollView scroll;
@@ -24,7 +24,7 @@ final class ArticlePreview {
         this.reader = reader;
         this.article = article;
         kit = reader.kit;
-        body = styled(article.preview());
+        this.app = app;
         scroll = new ScrollView(app);
         scroll.setBackgroundColor(reader.paper);
         copy = new LinearLayout(app) {
@@ -61,13 +61,33 @@ final class ArticlePreview {
         }
         ViewCompat.setAccessibilityHeading(add(article.heading(), next == Mode.WEB ? 28 : 25, 700, kit.p.heading, 8), true);
         if (!article.subtitle().isBlank()) add(article.subtitle(), 17, 400, kit.p.muted, 8);
-        TextView text = add(body, 17, 400, kit.p.ink, 20);
-        text.setLineSpacing(0, 1.45f);
+        String words = article.body();
+        java.util.regex.Matcher pictures = DraftText.PICTURE.matcher(words);
+        int from = 0;
+        while (pictures.find()) {
+            words(words.substring(from, pictures.start()));
+            picture(pictures.group(1), pictures.group(2));
+            from = pictures.end();
+        }
+        words(words.substring(from));
         if (!article.footerFor(next).isBlank()) {
             divider();
             add(article.footerFor(next), 15, 400, kit.p.muted, 0);
         }
         scroll.scrollTo(0, 0);
+    }
+
+    private void words(String part) {
+        // The picture stands on its own line, so the breaks around it are not blank lines.
+        String text = part.replaceAll("\\A\\n+|\\n+\\z", "");
+        if (!text.isBlank()) add(styled(DraftText.render(text)), 17, 400, kit.p.ink, 20).setLineSpacing(0, 1.45f);
+    }
+
+    private void picture(String id, String under) {
+        LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
+        wide.topMargin = kit.dp(20);
+        copy.addView(Pictures.view(kit, Pictures.file(app, String.valueOf(app.owner()), id), under == null ? "" : under), wide);
+        if (under != null) add(under, 14, 400, kit.p.muted, 7);
     }
 
     private void divider() {

@@ -151,6 +151,7 @@ final class Erasure {
             // A download that was just stopped may still be putting its file in place.
             synchronized (Downloads.class) { clean &= gone(new File(home, "episodes-" + owner)); }
             clean &= Copies.erase(home, owner);
+            clean &= gone(Pictures.folder(app, owner));
             for (String name : STORES) {
                 SharedPreferences store = app.getSharedPreferences(name + owner, Context.MODE_PRIVATE);
                 clean &= store.edit().clear().commit() && store.getAll().isEmpty() && app.deleteSharedPreferences(name + owner);

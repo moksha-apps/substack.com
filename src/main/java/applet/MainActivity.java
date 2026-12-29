@@ -117,6 +117,53 @@ public final class MainActivity extends ComponentActivity {
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
+    /** The draft that waits for a picture: its owner and the article's number, or -1 for the note. */
+    private String picking;
+    private final androidx.activity.result.ActivityResultLauncher<androidx.activity.result.PickVisualMediaRequest> photos =
+        registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(), this::picked);
+
+    /** The person's own picker shows one picture to the applet. It needs no access to the others. */
+    void pickPhoto(int article) {
+        if (observedScope == null || !current(generation)) return;
+        picking = article + ":" + observedScope;
+        try {
+            photos.launch(new androidx.activity.result.PickVisualMediaRequest.Builder()
+                .setMediaType(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE).build());
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            picking = null;
+            reader.notice("This phone has no picture picker.");
+        }
+    }
+
+    /** The picker covers the applet, so the editor may be closed by now. The picture waits with its draft until it opens again. */
+    private void picked(android.net.Uri from) {
+        String target = picking;
+        picking = null;
+        if (from == null || target == null) return;
+        int article = Integer.parseInt(target.substring(0, target.indexOf(':')));
+        String owner = target.substring(target.indexOf(':') + 1);
+        worker.execute(() -> {
+            String id = Pictures.take(getApplicationContext(), owner, from);
+            boolean kept = id != null && !Erasure.closed(owner) && (article < 0 ? NoteDraft.storage(this, owner).edit().putString("picked", id)
+                : getSharedPreferences("article-" + owner, MODE_PRIVATE).edit().putString(ArticleDraft.prefix(article) + "picked", id)).commit();
+            main.execute(() -> {
+                if (isDestroyed()) return;
+                if (!kept) reader.notice("That picture couldn’t be opened.");
+                else if (!owner.equals(observedScope)) return;
+                else if (article < 0 && draft != null) draft.picked();
+                else if (article >= 0 && articleDraft != null && articleDraft.index == article) articleDraft.picked();
+            });
+        });
+    }
+
+    /** Drops pictures no draft uses any more. After a deletion they go at once. */
+    void sweepPictures(boolean deleted) {
+        String owner = observedScope;
+        if (owner != null) worker.execute(() -> {
+            if (!Erasure.closed(owner)) Pictures.sweep(getApplicationContext(), owner, deleted ? 0 : 3_600_000L);
+        });
+    }
+
     void pickLibrary(String owner, String type, boolean notes) {
         if (!current(generation) || !owner.equals(observedScope)) {
             reader.notice("Files need your account. Sign in or reconnect first.");
@@ -303,6 +350,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (saved != null) picking = saved.getString("picking");
         getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         DebugControls.install(this);
         SharedPreferences prefs = prefs();
@@ -1200,12 +1248,13 @@ public final class MainActivity extends ComponentActivity {
         String owner = observedScope;
         long ticket = generation;
         if (articleDraft == null || owner == null || !current(ticket) || heldBack()) return;
+        PostPlan plan = articleDraft.settings();
         DraftText.Article words = articleDraft.unsaved();
         if (words == null) { writeArticle(articleDraft.index); return; }
         articleDraft = new ArticleDraft(this, reader, articleDraft.index, getSharedPreferences("article-" + owner, MODE_PRIVATE),
             worker, () -> failedDraft = owner, () -> current(ticket) && owner.equals(observedScope));
         articleDraft.show();
-        articleDraft.recover(words);
+        articleDraft.recover(words, plan);
     }
 
     /** Notes and articles that wait on this phone. */
@@ -1769,6 +1818,7 @@ public final class MainActivity extends ComponentActivity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         super.onSaveInstanceState(out);
+        out.putString("picking", picking);
         if (switching) return;
         out.putInt("slot", slot);
         if (sensitive(path) || path.startsWith("/search/") || history.stream().anyMatch(route -> route.startsWith("/search/"))) return;

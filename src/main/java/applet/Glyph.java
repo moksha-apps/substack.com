@@ -41,6 +41,7 @@ final class Glyph extends Drawable {
             case "left" -> "M19 12H5M11 6l-6 6 6 6";
             case "right" -> "M5 12h14M13 6l6 6-6 6";
             case "cr" -> "m9 6 6 6-6 6";
+            case "cl" -> "m15 6-6 6 6 6";
             case "cd" -> "m6 9 6 6 6-6";
             case "cu" -> "m6 15 6-6 6 6";
             case "search" -> "M4.5 11a6.5 6.5 0 1 0 13 0a6.5 6.5 0 1 0 -13 0M20 20l-4.2-4.2";
