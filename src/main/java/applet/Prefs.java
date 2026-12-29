@@ -173,19 +173,55 @@ final class Prefs implements SharedPreferences {
     @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener told) { file.registerOnSharedPreferenceChangeListener(told); }
     @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener told) { file.unregisterOnSharedPreferenceChangeListener(told); }
 
+    /** Stands for a key that has no value. */
+    private static final Object NOTHING = new Object();
+
+    /**
+     * Android changes its copy in memory before it writes the file, and keeps the change when the file fails. The next
+     * write would then bring half of that work along. So what this edit changed goes back, unless something else has
+     * changed it since.
+     */
+    private void undo(Map<String, ?> before, Map<String, Object> changed) {
+        Map<String, ?> now = file.getAll();
+        Editor back = file.edit();
+        changed.forEach((key, value) -> {
+            if (value == NOTHING ? now.containsKey(key) : !value.equals(now.get(key))) return;
+            Object old = before.get(key);
+            if (old instanceof String one) back.putString(key, one);
+            else if (old instanceof Integer one) back.putInt(key, one);
+            else if (old instanceof Long one) back.putLong(key, one);
+            else if (old instanceof Float one) back.putFloat(key, one);
+            else if (old instanceof Boolean one) back.putBoolean(key, one);
+            else if (old instanceof Set<?> all) {
+                @SuppressWarnings("unchecked") Set<String> same = (Set<String>) all;
+                back.putStringSet(key, same);
+            } else back.remove(key);
+        });
+        back.apply();
+    }
+
     /** Writes only to a file that was read or copied apart. */
     private final class Careful implements Editor {
         private final Editor edit;
+        private final Map<String, Object> changed = new java.util.HashMap<>();
+        private boolean cleared;
         Careful(Editor edit) { this.edit = edit; }
-        @Override public Editor putString(String key, String value) { edit.putString(key, value); return this; }
-        @Override public Editor putStringSet(String key, Set<String> value) { edit.putStringSet(key, value); return this; }
-        @Override public Editor putInt(String key, int value) { edit.putInt(key, value); return this; }
-        @Override public Editor putLong(String key, long value) { edit.putLong(key, value); return this; }
-        @Override public Editor putFloat(String key, float value) { edit.putFloat(key, value); return this; }
-        @Override public Editor putBoolean(String key, boolean value) { edit.putBoolean(key, value); return this; }
-        @Override public Editor remove(String key) { edit.remove(key); return this; }
-        @Override public Editor clear() { edit.clear(); return this; }
-        @Override public boolean commit() { return preserve(app, name) && edit.commit(); }
+        private void note(String key, Object value) { changed.put(key, value == null ? NOTHING : value); }
+        @Override public Editor putString(String key, String value) { edit.putString(key, value); note(key, value); return this; }
+        @Override public Editor putStringSet(String key, Set<String> value) { edit.putStringSet(key, value); note(key, value == null ? null : new java.util.HashSet<>(value)); return this; }
+        @Override public Editor putInt(String key, int value) { edit.putInt(key, value); note(key, value); return this; }
+        @Override public Editor putLong(String key, long value) { edit.putLong(key, value); note(key, value); return this; }
+        @Override public Editor putFloat(String key, float value) { edit.putFloat(key, value); note(key, value); return this; }
+        @Override public Editor putBoolean(String key, boolean value) { edit.putBoolean(key, value); note(key, value); return this; }
+        @Override public Editor remove(String key) { edit.remove(key); note(key, null); return this; }
+        @Override public Editor clear() { edit.clear(); cleared = true; return this; }
+        @Override public boolean commit() {
+            if (!preserve(app, name)) return false;
+            Map<String, ?> before = file.getAll();
+            if (edit.commit()) return true;
+            if (!cleared) undo(before, changed); // Only an erasure clears a whole file, and it asks again by itself.
+            return false;
+        }
         @Override public void apply() { if (preserve(app, name)) edit.apply(); }
     }
 }

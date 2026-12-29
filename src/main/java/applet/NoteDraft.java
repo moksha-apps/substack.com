@@ -648,6 +648,10 @@ final class NoteDraft {
             draw(words);
         }
 
+        /** Names this editor's move to the drafts, and what an earlier try of it put there. The writer alone uses the second. */
+        private final String move = java.util.UUID.randomUUID().toString();
+        private Kept moved;
+
         /** Puts the note aside or drops it. The editor stays open when the phone can't write. */
         private void close(boolean keep) {
             if (!active() || closing || !page.isShowing()) return;
@@ -674,8 +678,10 @@ final class NoteDraft {
                 if (keep) {
                     List<Kept> notes = aside(prefs);
                     if (notes == null) return Prefs.settle(prefs, "note", words, false);
-                    notes.add(0, words);
-                    write.putString("kept", pack(notes));
+                    // One move leaves one draft, however often it is tried.
+                    if (moved != null && move.equals(prefs.getString("moved", ""))) notes.remove(moved);
+                    notes.add(0, moved = words);
+                    write.putString("kept", pack(notes)).putString("moved", move);
                 }
                 return done(prefs, write.commit()) || Prefs.settle(prefs, "note", words, false);
             }, worker).whenCompleteAsync((saved, error) -> {
