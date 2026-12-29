@@ -333,8 +333,8 @@ final class Menus {
 
     // Tabs
 
-    void create() {
-        show(sheet("Create").plain()
+    void create(View from) {
+        show(sheet("Create").plain().from(from)
             .proved(app, "edit", "Note", "Short, shows in Home", () -> app.writeNote())
             .proved(app, "draft", "Article", "Goes out from your publication", app::writeArticle)
             .proved(app, "video", "Video", null, () -> studio("Video"))

@@ -1964,7 +1964,7 @@ final class Reader {
     void restack(JSONObject row) { menus.restack(row); }
     /** The publication of the page on screen. */
     void publication(Publication pub) { menus.publication(pub, page == null ? null : page.optJSONObject("about")); }
-    void create() { menus.create(); }
+    void create(View from) { menus.create(from); }
     void inboxOptions() { menus.inbox(); }
     void chooseFeed() { menus.feed(); }
     void storyMenu() { menus.story(); }

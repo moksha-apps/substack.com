@@ -66,6 +66,9 @@ final class Panel {
     private boolean seen;
     /** The swipe for Back that is under way began before that. */
     private boolean early;
+    /** Where the button that opened this was in the window, and when. */
+    private final android.graphics.Rect opener = new android.graphics.Rect();
+    private long opened;
     private Runnable dismissed;
     private final Motion.Spring spring;
     /** The timed movement on its way, if one is. */
@@ -89,7 +92,7 @@ final class Panel {
         private final Kit kit;
         private Kind kind;
         private CharSequence title, message;
-        private View view, header, footer;
+        private View view, header, footer, opener;
         private Integer tint;
         private final List<View> lines = new ArrayList<>();
         private final String[] labels = new String[3];
@@ -118,6 +121,8 @@ final class Panel {
         Builder danger() { danger = true; return this; }
         /** It names nobody and shows nothing of the account. */
         Builder plain() { plain = true; return this; }
+        /** The button this opens from. The second press of a double tap on it doesn't close the panel again. */
+        Builder from(View value) { opener = value; return this; }
         Builder setPositiveButton(String label, Action action) { return button(0, label, action); }
         Builder setNegativeButton(String label, Action action) { return button(1, label, action); }
         Builder setNeutralButton(String label, Action action) { return button(2, label, action); }
@@ -394,6 +399,12 @@ final class Panel {
     void show() {
         if (showing || leaving || spec.app.isDestroyed()) return;
         showing = true;
+        opened = android.os.SystemClock.uptimeMillis();
+        if (spec.opener != null) {
+            int[] at = new int[2];
+            spec.opener.getLocationInWindow(at);
+            opener.set(at[0], at[1], at[0] + spec.opener.getWidth(), at[1] + spec.opener.getHeight());
+        }
         if (spec.app instanceof MainActivity main && main.reader != null) {
             main.reader.hush(); // A Listen that waits doesn't play behind a sheet.
             main.unask(); // Nor does a tab that waits open below it.
@@ -634,7 +645,10 @@ final class Panel {
             if (what == MotionEvent.ACTION_DOWN) {
                 stopping = !seen && Grasp.silent(this, event.getX(), event.getY());
                 deaf = !seen && !stopping;
-                beside = deaf && !leaving && spec.kind != Kind.PAGE && body.getHeight() > 0 && outside(event.getX(), event.getY());
+                boolean aside = spec.kind != Kind.PAGE && body.getHeight() > 0 && outside(event.getX(), event.getY());
+                boolean twice = aside && !stopping && repeats(event);
+                deaf |= twice;
+                beside = deaf && !twice && !leaving && aside;
             } else if (what == MotionEvent.ACTION_POINTER_DOWN || what == MotionEvent.ACTION_CANCEL) {
                 beside = false;
             } else if (what == MotionEvent.ACTION_UP && beside) {
@@ -759,6 +773,14 @@ final class Panel {
                 default -> { }
             }
             return true;
+        }
+
+        /** The second press of a double tap on the button that opened this. */
+        private boolean repeats(MotionEvent event) {
+            if (opener.isEmpty() || event.getEventTime() - opened > ViewConfiguration.getDoubleTapTimeout()) return false;
+            int[] at = new int[2];
+            getLocationInWindow(at);
+            return opener.contains(at[0] + (int) event.getX(), at[1] + (int) event.getY());
         }
 
         private boolean outside(float x, float y) {

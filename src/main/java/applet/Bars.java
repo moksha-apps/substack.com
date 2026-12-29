@@ -175,7 +175,8 @@ final class Bars {
         switch (at) {
             case 0 -> {
                 first = kit.icon("search", "Explore and search", kit.p.ink, reader::search);
-                second = kit.icon("plus", "Create", kit.p.ink, reader::create);
+                View[] plus = new View[1];
+                second = plus[0] = kit.icon("plus", "Create", kit.p.ink, () -> reader.create(plus[0]));
             }
             case 1 -> {
                 first = finds("Search the inbox");
