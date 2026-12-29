@@ -2390,7 +2390,7 @@ public final class MainActivity extends ComponentActivity {
         return Prefs.of(this, "editor-interruption-" + owner);
     }
 
-    private void rememberEditor() {
+    void rememberEditor() {
         // A stopped window can lose account proof before the activity receives onStop.
         // Store only the editor kind. The draft itself remains in the owner's existing store.
         if (!switching && !website && observedScope != null && !Erasure.closed(observedScope)) {

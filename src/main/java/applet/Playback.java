@@ -981,6 +981,7 @@ final class Playback implements Tape.Screen {
     @Override public void unproved() {
         prompted();
         if (tape.apart()) { if (player == null || !player.showing()) Panel.closePrivate(); return; }
+        app.rememberEditor(); // A note or a draft on the screen comes back with the proof.
         Panel.closePrivate();
         if (local) clear();
         tape.hide(this);
