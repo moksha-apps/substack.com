@@ -86,7 +86,7 @@ final class Topics {
         if (route.equals("/explore")) {
             finder(box);
             ranked = kit.column();
-            box.addView(ranked);
+            box.addView(leaders());
             bestsellers();
             box.addView(kit.line("news", "All bestsellers", "In Substack's order", kit.chevron(), () -> app.navigate(EVERY)));
             box.addView(kit.hairline());
@@ -148,42 +148,77 @@ final class Topics {
     /** Explore is back on screen. Its bestsellers change only if a subscription did. */
     void again() { if (best != null && ranked != null && !marks().equals(marked)) bestsellers(); }
 
+    /** The bestsellers come after the page. Their place is as tall as they will be, so what stands below doesn't move. */
+    private View leaders() {
+        Kit kit = reader.kit;
+        LinearLayout sample = kit.column();
+        sample.addView(section());
+        for (int i = 0; i < 3; i++) {
+            sample.addView(leader(reader.cards.face("", "", 44, false), "", "", kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> { }), null));
+            sample.addView(kit.hairline());
+        }
+        Kit.Room room = new Kit.Room(app, sample);
+        room.addView(ranked, -1, -1);
+        return room;
+    }
+
+    /** One bestseller. Every one is equally tall, whatever its publication says about itself. */
+    private LinearLayout leader(View face, String name, String about, View button, Runnable open) {
+        LinearLayout line = reader.kit.offer(face, name, about.isEmpty() ? " " : about, button, open);
+        LinearLayout words = (LinearLayout) line.getChildAt(1);
+        Kit.level((TextView) words.getChildAt(0), 1);
+        Kit.level((TextView) words.getChildAt(1), 2);
+        return line;
+    }
+
     /** Three from one topic, since only a topic's list can be read without the account. */
     private void bestsellers() {
         Topic topic = ALL[0];
+        Kit kit = reader.kit;
         if (best == null) {
+            say("Loading bestsellers");
             if (asked) return;
             asked = true;
             Wire.read("https://substack.com/api/v1/category/leaderboard/" + topic.id + "/paid?page=0", reply -> {
                 asked = false;
                 best = reply.data() == null ? null : reply.data().optJSONArray("items");
-                if (best != null && ranked != null) bestsellers();
+                if (ranked == null) return;
+                if (best != null) bestsellers(); else say("Substack's bestsellers didn't load. See all opens the list.");
             });
             return;
         }
-        Kit kit = reader.kit;
         marked = marks();
-        ranked.removeAllViews();
-        for (int i = 0; i < best.length() && ranked.getChildCount() < 6; i++) {
+        begin();
+        for (int i = 0; i < best.length() && ranked.getChildCount() < 7; i++) {
             JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");
             Publication pub = about == null ? null : Place.home(about);
             String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), 128);
             if (pub == null || name.isEmpty()) continue;
-            ranked.addView(kit.offer(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
+            ranked.addView(leader(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
                 reader.places.yours(pub) != null ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, () -> reader.places.open(pub, name, logo))
                     : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")),
                 () -> reader.places.open(pub, name, logo)));
             ranked.addView(kit.hairline());
         }
-        if (ranked.getChildCount() == 0) return;
-        LinearLayout head = kit.row();
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(kit.dp(16), kit.dp(8), kit.dp(6), 0);
-        TextView title = kit.text("Bestsellers in " + topic.name, 16, 700, kit.p.heading);
-        androidx.core.view.ViewCompat.setAccessibilityHeading(title, true);
-        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate("/leaderboard/" + topic.slug + "/paid")));
-        ranked.addView(head, 0);
+        if (ranked.getChildCount() == 1) say("Nothing is ranked here now.");
+    }
+
+    private void begin() {
+        ranked.removeAllViews();
+        ranked.addView(section());
+    }
+
+    private View section() {
+        return reader.kit.section("Bestsellers in " + ALL[0].name,
+            reader.kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate("/leaderboard/" + ALL[0].slug + "/paid")));
+    }
+
+    /** What stands in the place of the bestsellers while there are none. */
+    private void say(String words) {
+        begin();
+        TextView label = reader.kit.note(words);
+        label.setPadding(reader.kit.dp(16), reader.kit.dp(12), reader.kit.dp(16), 0);
+        ranked.addView(label);
     }
 
     void interests() { app.site("/settings", "Choose Interests in your content preferences"); }
@@ -207,12 +242,7 @@ final class Topics {
             if (!reader.dismissed(person)) cards.add(person(person));
         }
         if (cards.isEmpty()) return;
-        LinearLayout head = kit.row();
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(kit.dp(16), kit.dp(8), kit.dp(6), 0);
-        head.addView(kit.text("People to follow", 16, 700, kit.p.heading), new LinearLayout.LayoutParams(0, -2, 1));
-        head.addView(kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate(PEOPLE)));
-        box.addView(head);
+        box.addView(kit.section("People to follow", kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate(PEOPLE))));
         HorizontalScrollView row = kit.chips(cards.toArray(new View[0]));
         for (View card : cards) card.getLayoutParams().width = kit.dp(168);
         box.addView(row);

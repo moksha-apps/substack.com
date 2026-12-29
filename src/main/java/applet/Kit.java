@@ -158,6 +158,42 @@ final class Kit {
         return view;
     }
 
+    /**
+     * Room for something that comes later. It is as tall as its first child, which is never seen, so nothing below moves
+     * when the rest is filled in.
+     */
+    static final class Room extends android.widget.FrameLayout {
+        Room(Context context, View sample) {
+            super(context);
+            sample.setVisibility(INVISIBLE);
+            addView(sample);
+        }
+
+        @Override protected void onMeasure(int width, int height) {
+            measureChildWithMargins(getChildAt(0), width, 0, MeasureSpec.UNSPECIFIED, 0);
+            super.onMeasure(width, MeasureSpec.makeMeasureSpec(getChildAt(0).getMeasuredHeight(), MeasureSpec.EXACTLY));
+        }
+    }
+
+    /** The name of one part of a page, with a button after it. */
+    LinearLayout section(String title, View button) {
+        LinearLayout head = row();
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(dp(16), dp(8), dp(6), 0);
+        TextView words = text(title, 16, 700, p.heading);
+        ViewCompat.setAccessibilityHeading(words, true);
+        head.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+        head.addView(button);
+        return head;
+    }
+
+    /** Words that take the same height whatever they say, also in a script with taller letters. */
+    static TextView level(TextView label, int lines) {
+        clamp(label, lines).setMinLines(lines);
+        if (android.os.Build.VERSION.SDK_INT >= 28) label.setFallbackLineSpacing(false);
+        return label;
+    }
+
     View hairline() {
         View line = new View(context);
         line.setBackgroundColor(p.line);

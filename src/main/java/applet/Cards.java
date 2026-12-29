@@ -80,7 +80,7 @@ final class Cards {
         if (reader.destination.equals("/inbox/podcasts") && "episode".equals(row.optString("kind"))) {
             boolean going = reader.started(row);
             if (before != null && reader.started(before) == going) return "";
-            return going ? "Carry on" : before != null ? "New episodes" : "";
+            return going ? "Carry on" : "New episodes";
         }
         if (reader.destination.equals("/activity") && reader.visibleRows.length() > 0 && reader.visibleRows.optJSONObject(0).optBoolean("unread")) {
             boolean unread = row.optBoolean("unread");
