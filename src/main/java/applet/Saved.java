@@ -994,10 +994,9 @@ final class Saved {
             box.addView(kit.line("download", "Saved on Substack", "Bring over what you saved on the site", kit.chevron(), this::bring));
             box.addView(kit.line("upload", "Save a copy as a file", null, kit.chevron(), this::export));
             box.addView(kit.line("open", "Bring in a file", "A full backup made by this applet", kit.chevron(), () -> { if (shelf.writable()) app.pickLibrary(shelf.owner, "restore", false); }));
-            long bytes = 0;
-            for (Library.Item item : book().items.values()) bytes += item.text.length() + item.note.length() + item.link.length();
-            TextView used = kit.mono(android.text.format.Formatter.formatShortFileSize(app, bytes), kit.p.muted);
-            box.addView(kit.line("data", "Space used", posts(book().items.size()) + " of " + Library.LIMIT, used, null));
+            TextView used = kit.mono("", kit.p.muted);
+            app.savedBytes((saved, copies) -> used.setText(android.text.format.Formatter.formatShortFileSize(app, saved)));
+            box.addView(kit.line("data", "Space used", posts(book().items.size()) + " of " + Library.LIMIT, used, () -> reader.you.storage()));
             box.addView(kit.eyebrow("Delete"));
             LinearLayout wipe = kit.line(kit.glyph("trash", kit.p.red, 21), "Delete everything saved", null, null, kit.p.red, this::wipe);
             Kit.enable(wipe, !book().items.isEmpty() || !book().categories.isEmpty());

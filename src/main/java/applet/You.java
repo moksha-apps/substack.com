@@ -106,6 +106,8 @@ final class You {
 
     void alerts() { new Settings(reader, app).alerts(); }
 
+    void storage() { new Settings(reader, app).storage(); }
+
     /** New posts and replies can only be announced by Substack. The applet itself sends nothing. */
     void told() {
         reader.contents = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Get told when it matters?")

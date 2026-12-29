@@ -243,7 +243,7 @@ final class Settings {
         page("Reading and playback", box);
     }
 
-    private void storage() {
+    void storage() {
         LinearLayout box = kit.column();
         Runnable[] draw = new Runnable[1];
         draw[0] = () -> app.savedBytes((saved, posts) -> {
