@@ -37,6 +37,8 @@ final class Topics {
     private JSONArray best;
     private boolean asked;
     private LinearLayout ranked;
+    /** Which of them were marked as subscribed when they were drawn. */
+    private String marked = "";
 
     Topics(Reader reader, MainActivity app) {
         this.reader = reader;
@@ -134,6 +136,18 @@ final class Topics {
         box.addView(kit.chips(chips));
     }
 
+    private String marks() {
+        StringBuilder now = new StringBuilder();
+        for (int i = 0; i < best.length(); i++) {
+            JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");
+            now.append(about != null && reader.places.yours(Place.home(about)) != null ? 1 : 0);
+        }
+        return now.toString();
+    }
+
+    /** Explore is back on screen. Its bestsellers change only if a subscription did. */
+    void again() { if (best != null && ranked != null && !marks().equals(marked)) bestsellers(); }
+
     /** Three from one topic, since only a topic's list can be read without the account. */
     private void bestsellers() {
         Topic topic = ALL[0];
@@ -148,6 +162,7 @@ final class Topics {
             return;
         }
         Kit kit = reader.kit;
+        marked = marks();
         ranked.removeAllViews();
         for (int i = 0; i < best.length() && ranked.getChildCount() < 6; i++) {
             JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");

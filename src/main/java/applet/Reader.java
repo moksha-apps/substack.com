@@ -119,7 +119,11 @@ final class Reader {
         dock = new FrameLayout(app);
         footer = new LinearLayout(app);
         screen.addView(top, -1, -2);
-        screen.addView(progress, -1, dp(2));
+        // The line lies over the page. If it took room, a list would lay out all its rows again whenever it comes or goes.
+        progress.setTranslationZ(1);
+        progress.setOutlineProvider(null);
+        screen.addView(progress, new LinearLayout.LayoutParams(-1, dp(2)));
+        thin();
         screen.addView(strip, -1, -2);
         screen.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
         screen.addView(dock, -1, -2);
@@ -144,6 +148,12 @@ final class Reader {
 
     // Look
 
+    private void thin() {
+        LinearLayout.LayoutParams line = (LinearLayout.LayoutParams) progress.getLayoutParams();
+        line.height = dp(2);
+        line.bottomMargin = -dp(2);
+    }
+
     private void remember() {
         var config = app.getResources().getConfiguration();
         density = config.densityDpi;
@@ -158,7 +168,7 @@ final class Reader {
         if (density == config.densityDpi && fontScale == config.fontScale &&
                 widthDp == config.screenWidthDp && heightDp == config.screenHeightDp) return false;
         remember();
-        progress.getLayoutParams().height = dp(2);
+        thin();
         kit = new Kit(app, kit.p);
         redraw();
         ViewCompat.requestApplyInsets(screen);
@@ -185,6 +195,7 @@ final class Reader {
 
     /** Draws the same page again after a change of theme, text or screen size. */
     void redraw() {
+        unbuild();
         if (page != null) {
             JSONObject same = page;
             stage.prepare(Stage.Move.NONE, null);
@@ -289,6 +300,7 @@ final class Reader {
         previous.clear();
         anchors.clear();
         kept.clear();
+        unbuild();
         origins.clear();
         card = null;
         position = offset = articlePosition = articleOffset = 0;
@@ -326,6 +338,7 @@ final class Reader {
         String id = person.optString("person");
         if (gone) all.add(id); else all.remove(id);
         markStore.edit().putStringSet("people", all).apply();
+        unbuild(); // A covered page may suggest the same person.
     }
 
     boolean inbox() { return java.util.Arrays.asList(Bars.INBOX).contains(destination); }
@@ -563,7 +576,7 @@ final class Reader {
         refreshFilter();
     }
 
-    private static void trim(LinkedHashMap<String, ?> map, int most) {
+    private static <K> void trim(LinkedHashMap<K, ?> map, int most) {
         while (map.size() > most) map.remove(map.keySet().iterator().next());
     }
 
@@ -799,6 +812,164 @@ final class Reader {
         else progress.setVisibility(article && !note && page != null ? View.VISIBLE : View.GONE);
     }
 
+    // Pages that stay built
+
+    /** One page as it was drawn, and what it needs to go on from there. */
+    private static final class Built {
+        final View sheet;
+        final Kit kit;
+        final JSONObject drawn;
+        final boolean offline;
+        ListView list;
+        BaseAdapter adapter;
+        JSONObject page, pending;
+        JSONArray rows;
+        TextView more, pill;
+        FrameLayout blank;
+        LinearLayout episodes;
+        View requests;
+        String category;
+        boolean newest;
+        /** The list asked for a row while the page was covered and got an empty one. */
+        boolean gaps;
+
+        Built(View sheet, Kit kit, JSONObject drawn, boolean offline) {
+            this.sheet = sheet;
+            this.kit = kit;
+            this.drawn = drawn;
+            this.offline = offline;
+        }
+
+        /** What sits above and below the rows is drawn once, so a page whose own facts changed has to be drawn again. */
+        boolean whole() {
+            for (String fact : new String[]{"about", "people", "end"})
+                if (drawn != page && !String.valueOf(drawn.opt(fact)).equals(String.valueOf(page.opt(fact)))) return false;
+            return true;
+        }
+    }
+
+    private Built open;
+    private final LinkedHashMap<String, Built> built = new LinkedHashMap<>();
+
+    /** The person moves on. The page is dropped, but it stays built under the next one. */
+    void leave() {
+        hold();
+        clear();
+    }
+
+    /**
+     * Keeps the page as it is for when the person comes back. It is hidden until the same account has answered again.
+     * Private areas, articles and a list that is being searched are not kept.
+     */
+    private void hold() {
+        Built one = open;
+        if (one == null || page == null || article || copied() != null || subscriptions() || MainActivity.sensitive(page.optString("path"))
+            || destination.equals("/settings") || !localQuery.isEmpty() || !onlyFrom.isEmpty() || onlyUnread || onlyPaid) return;
+        list.smoothScrollBy(0, 0); // Ends a fling.
+        one.list = list;
+        one.adapter = adapter;
+        one.page = page;
+        one.pending = pendingHome;
+        one.rows = visibleRows;
+        one.more = more;
+        one.pill = pill;
+        one.blank = blank;
+        one.episodes = episodesLine;
+        one.requests = requests;
+        one.category = category;
+        one.newest = newest;
+        if (!one.whole()) return;
+        String path = page.optString("path");
+        unbuild(path);
+        built.put(path, one);
+        stage.keep(one.sheet);
+        if (built.size() > 3) unbuild(built.keySet().iterator().next());
+    }
+
+    private void unbuild(String path) {
+        Built one = built.remove(path);
+        if (one != null) stage.drop(one.sheet);
+    }
+
+    /** Lets go of every covered page. */
+    void unbuild() {
+        for (Built one : built.values()) stage.drop(one.sheet);
+        built.clear();
+    }
+
+    /** Shows a page that stayed built, at the row where it was left. False when it has to be drawn. */
+    private boolean bringBack(String path) {
+        Built one = built.get(path);
+        if (one == null) return false;
+        if (one.kit != kit || one.sheet.getParent() != stage || one.offline != app.offline() || !one.category.equals(category)
+            || one.newest != newest || !localQuery.isEmpty()) { unbuild(path); return false; }
+        clear();
+        built.remove(path);
+        open = one;
+        page = one.page;
+        pendingHome = one.pending;
+        list = one.list;
+        adapter = one.adapter;
+        visibleRows = one.rows;
+        more = one.more;
+        pill = one.pill;
+        blank = one.blank;
+        episodesLine = one.episodes;
+        requests = one.requests;
+        lastMessage = null;
+        article = note = false;
+        listPath = path;
+        pendingPosition = -1;
+        bars.draw();
+        stage.show(one.sheet);
+        settleMore();
+        app.restoreExpansion();
+        if (one.gaps) {
+            one.gaps = false;
+            adapter.notifyDataSetChanged();
+            resolveAnchor(path);
+            restoreListPosition();
+        }
+        dock();
+        refreshing(false);
+        return true;
+    }
+
+    /** Draws again only what no longer fits: rows that were marked or moved since, and cards that say something else now. */
+    private void freshen() {
+        if (article || page == null || list == null) return;
+        boolean restore = !scrolling && list.getChildCount() > 0;
+        if (restore) rememberAnchor();
+        JSONArray before = visibleRows;
+        filterRows();
+        if (!alike(before, visibleRows)) {
+            adapter.notifyDataSetChanged();
+            if (episodesLine != null) { episodesLine.removeAllViews(); fillEpisodes(); }
+            settleMore();
+            if (restore) { resolveAnchor(page.optString("path")); restoreListPosition(); }
+        } else {
+            visibleRows = before;
+            if (stale()) adapter.notifyDataSetChanged();
+        }
+        if (destination.equals("/explore")) topics.again();
+    }
+
+    private static boolean alike(JSONArray one, JSONArray other) {
+        if (one == other) return true;
+        if (one == null || other == null || one.length() != other.length()) return false;
+        for (int i = 0; i < one.length(); i++) if (one.opt(i) != other.opt(i)) return false;
+        return true;
+    }
+
+    private boolean stale() {
+        int from = list.getFirstVisiblePosition() - list.getHeaderViewsCount();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            int index = from + i;
+            if (index >= 0 && index < visibleRows.length() && cards.stale(list.getChildAt(i), visibleRows.optJSONObject(index), index)) return true;
+        }
+        return false;
+    }
+
     /** Drops the page. What is on stage stays there until the next page takes its place. */
     void clear() {
         coming = null;
@@ -815,6 +986,7 @@ final class Reader {
         adapter = null;
         more = null;
         blank = null;
+        open = null;
         page = null;
         pendingHome = null;
         pill = null;
@@ -827,9 +999,9 @@ final class Reader {
     /** Ends a move now, so the page that was open is off the screen. */
     void settle() { coming = null; stage.finish(); }
 
-    /** Takes everything private off the screen at once. */
+    /** Takes everything private off the screen at once. The page may stay built, and then it is hidden. */
     void wipe() {
-        clear();
+        leave();
         Panel.closeAll();
         places.clear();
         Snack.clear(app);
@@ -1098,7 +1270,7 @@ final class Reader {
     }
 
     /** Whether nothing at all is on the screen, not even a message. */
-    boolean bare() { return stage.getChildCount() == 0; }
+    boolean bare() { return stage.empty(); }
 
     boolean showingWelcome() { return "Welcome".equals(lastMessage) && page == null; }
 
@@ -1188,7 +1360,7 @@ final class Reader {
             String empty = data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
             // Substack says there is nothing here now, so the earlier page may not come back either.
-            if (!empty.isEmpty()) kept.remove(data.optString("path"));
+            if (!empty.isEmpty()) { kept.remove(data.optString("path")); unbuild(data.optString("path")); }
             message(empty.isEmpty() ? "No readable items yet" : empty, true, true);
             return;
         }
@@ -1196,14 +1368,10 @@ final class Reader {
         String path = data.optString("path");
         boolean same = page != null && path.equals(page.optString("path"));
         if (preview) { preview = false; refreshing(false); }
-        if (same && data != page) {
-            // A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then.
-            coming = data;
-            stage.after(() -> {
-                if (coming != data || page == null || !path.equals(page.optString("path"))) return;
-                coming = null;
-                update(path, data, rows);
-            });
+        if (same && data != page) { replace(path, data, rows); return; }
+        if (!same && !data.has("copied") && bringBack(path)) {
+            if (data != page && data != pendingHome) replace(path, data, rows);
+            else if (proven()) freshen();
             return;
         }
         int first = same ? list.getFirstVisiblePosition() : 0;
@@ -1229,6 +1397,16 @@ final class Reader {
         if (article) begin(path);
     }
 
+    /** A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then. */
+    private void replace(String path, JSONObject data, JSONArray rows) {
+        coming = data;
+        stage.after(() -> {
+            if (coming != data || page == null || !path.equals(page.optString("path"))) return;
+            coming = null;
+            update(path, data, rows);
+        });
+    }
+
     /** What an answer from Substack says besides the page itself. */
     private void learn(JSONObject data, JSONArray rows) {
         learnMe(data);
@@ -1249,12 +1427,7 @@ final class Reader {
         preview = false;
         refreshing(false);
         if (subscriptions()) places.subscribed(rows());
-        boolean marks = false;
-        for (int i = 0; !article && visibleRows != null && i < visibleRows.length() && !marks; i++) {
-            JSONObject row = visibleRows.optJSONObject(i);
-            marks = isRead(Shelf.link(row)) || position(row) != null;
-        }
-        if (marks) adapter.notifyDataSetChanged();
+        freshen();
     }
 
     private JSONObject coming;
@@ -1363,6 +1536,10 @@ final class Reader {
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;
+        FrameLayout sheet = new FrameLayout(app);
+        Built mine = open = new Built(sheet, kit, page, app.offline());
+        // The list recycles by place, and no card fits another row. These are found again by their row.
+        LinkedHashMap<JSONObject, View> drawn = new LinkedHashMap<>(32, .75f, true);
         adapter = new BaseAdapter() {
             // A page on its way out keeps drawing its own rows.
             private JSONArray rows = visibleRows;
@@ -1373,14 +1550,21 @@ final class Reader {
             public int getCount() { return rows.length(); }
             public Object getItem(int index) { return rows.optJSONObject(index); }
             public long getItemId(int index) { return index; }
+            @Override public int getItemViewType(int index) { return words ? 0 : IGNORE_ITEM_VIEW_TYPE; }
             public View getView(int index, View convert, ViewGroup parent) {
-                if (page == null) return convert == null ? new View(app) : convert;
+                if (page == null || adapter != this) {
+                    mine.gaps = true;
+                    return convert == null ? new View(app) : convert;
+                }
                 JSONObject row = rows.optJSONObject(index);
-                return words ? story.paragraph(row, convert, index) : cards.card(row, convert, index);
+                if (words) return story.paragraph(row, convert, index);
+                View before = drawn.get(row), card = cards.card(row, before == null || before.getParent() != null ? null : before, index);
+                if (card != before) drawn.put(row, card);
+                trim(drawn, 24);
+                return card;
             }
         };
         view.setAdapter(adapter);
-        FrameLayout sheet = new FrameLayout(app);
         sheet.setBackgroundColor(paper);
         sheet.addView(view, -1, -1);
         if (Topics.feed(path)) home(sheet);

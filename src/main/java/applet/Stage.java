@@ -25,6 +25,8 @@ final class Stage extends FrameLayout {
     private Runnable settled;
     /** Slower work that waits as well. All of it runs, one piece in a frame. */
     private final java.util.ArrayDeque<Runnable> later = new java.util.ArrayDeque<>();
+    /** Pages that stay built after they left, so coming back only has to show them. */
+    private final java.util.Set<View> kept = new java.util.HashSet<>();
 
     Stage(Context context) { super(context); }
 
@@ -50,6 +52,46 @@ final class Stage extends FrameLayout {
 
     boolean holds(View page) { return current == page && page.getParent() == this; }
 
+    /** Whether no page is on stage. A kept one that is covered doesn't count. */
+    boolean empty() { return current == null; }
+
+    void keep(View page) { kept.add(page); }
+
+    /** Forgets a kept page. One that can still be seen leaves with its own move. */
+    void drop(View page) {
+        kept.remove(page);
+        if (page != current && page != leaving) removeView(page);
+    }
+
+    /** Takes a page away. A kept one stays built, but it is not drawn, read aloud or touched. */
+    private void put(View page) {
+        if (!kept.contains(page)) { removeView(page); return; }
+        page.cancelPendingInputEvents();
+        page.setVisibility(GONE);
+        plain(page);
+    }
+
+    private static void plain(View page) {
+        page.setAlpha(1);
+        page.setTranslationX(0);
+        if (page.getLayerType() != LAYER_TYPE_NONE) page.setLayerType(LAYER_TYPE_NONE, null);
+    }
+
+    /** Puts a page in the tree. One that was kept is there already, with everything it had built. */
+    private void place(View page, boolean under) {
+        kept.remove(page); // It has to be asked for again when it leaves.
+        if (page.getParent() != this) { addView(page, under ? 0 : getChildCount(), new LayoutParams(-1, -1)); return; }
+        if (page instanceof android.view.ViewGroup group) group.setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
+        page.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        page.setVisibility(VISIBLE);
+        if (!under) page.bringToFront();
+    }
+
+    /** The bars change size when a move starts. The page on its way out keeps the size it had, so nothing in it is laid out again. */
+    @Override protected void measureChildWithMargins(View child, int width, int usedWidth, int height, int usedHeight) {
+        if (child != leaving || !child.isLaidOut()) super.measureChildWithMargins(child, width, usedWidth, height, usedHeight);
+    }
+
     Move prepared() { return next; }
 
     /** Puts a page on stage. The old one stays visible until the move ends. */
@@ -62,9 +104,10 @@ final class Stage extends FrameLayout {
         View old = current;
         current = page;
         boolean under = move == Move.POP;
-        addView(page, under ? 0 : getChildCount(), new LayoutParams(-1, -1));
+        place(page, under);
+        if (old == page) return;
         if (old == null || old.getParent() != this || move == Move.NONE || getWidth() == 0) {
-            if (old != null) removeView(old);
+            if (old != null) put(old);
             return;
         }
         leaving = old;
@@ -115,15 +158,12 @@ final class Stage extends FrameLayout {
         ValueAnimator running = motion;
         motion = null;
         if (running != null) running.cancel();
-        if (leaving != null) removeView(leaving);
+        View gone = leaving;
         leaving = null;
+        if (gone != null) put(gone);
         revealed = null;
         reveal = 1;
-        if (current != null) {
-            current.setAlpha(1);
-            current.setTranslationX(0);
-            if (current.getLayerType() != LAYER_TYPE_NONE) current.setLayerType(LAYER_TYPE_NONE, null);
-        }
+        if (current != null) plain(current);
         Runnable next = settled;
         settled = null;
         if (next != null) post(next);
@@ -131,14 +171,14 @@ final class Stage extends FrameLayout {
         invalidate();
     }
 
-    /** Removes every page now, except placeholders that say nothing. Used when the account can no longer be proved. */
+    /** Takes every page off the stage now, except placeholders that say nothing. Used when the account can no longer be proved. */
     void wipe(View neutral) {
         finish();
         next = Move.NONE;
         origin = null;
         if (neutral != null && holds(neutral)) return;
         current = null;
-        removeAllViews();
+        for (int i = getChildCount() - 1; i >= 0; i--) put(getChildAt(i));
     }
 
     boolean moving() { return motion != null; }

@@ -30,10 +30,8 @@ final class Cards {
 
     /** Returns the old view when nothing it shows has changed, so a scroll or a refresh costs little. */
     View card(JSONObject row, View convert, int index) {
-        String heading = heading(row, index);
-        String link = Shelf.link(row);
-        // A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it.
-        Shown sign = new Shown(row, heading, reader.kit, reader.isRead(link), reader.heard(row), reader.hideCounts());
+        Shown sign = sign(row, index);
+        String heading = sign.heading;
         if (convert != null && sign.equals(convert.getTag())) return convert;
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
@@ -53,7 +51,16 @@ final class Cards {
     }
 
     /** What a card was drawn from. JSON objects are equal only to themselves. */
-    private record Shown(JSONObject row, String heading, Kit kit, boolean read, String heard, boolean quiet) { }
+    private record Shown(JSONObject row, String heading, Kit kit, boolean read, String heard, boolean quiet, boolean yours) { }
+
+    /** A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it. */
+    private Shown sign(JSONObject row, int index) {
+        return new Shown(row, heading(row, index), reader.kit, reader.isRead(Shelf.link(row)), reader.heard(row), reader.hideCounts(),
+            "directory".equals(row.optString("kind")) && reader.places.yours(Publication.from(row.optString("target"))) != null);
+    }
+
+    /** Whether this card would look different if it were drawn now. */
+    boolean stale(View card, JSONObject row, int index) { return card.getTag() instanceof Shown sign && !sign.equals(sign(row, index)); }
 
     private String heading(JSONObject row, int index) {
         if (index < 0) return "";

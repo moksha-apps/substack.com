@@ -612,6 +612,12 @@ public final class MainActivity extends ComponentActivity {
      */
     private String carried;
 
+    /** The phone needs the memory more than a covered page does. It is built again when the person comes back to it. */
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_BACKGROUND && reader != null) reader.unbuild();
+    }
+
     /** Whether the pages here still belong to one account. Nothing has said since that it is gone. */
     private boolean standing() { return observedScope != null || carried != null || shelf != null; }
 
@@ -623,7 +629,7 @@ public final class MainActivity extends ComponentActivity {
         carried = observedScope != null ? observedScope : carried != null ? carried : shelf == null ? null : shelf.owner;
         playback.pageLeft();
         retire();
-        reader.clear();
+        reader.leave();
     }
 
     /**
@@ -1558,6 +1564,7 @@ public final class MainActivity extends ComponentActivity {
         playback.leave();
         if (shelf != null) { shelf.close(); shelf = null; }
         if (!reader.showingWelcome()) reader.wipe(); else Snack.clear(this);
+        reader.unbuild();
     }
 
     /**
