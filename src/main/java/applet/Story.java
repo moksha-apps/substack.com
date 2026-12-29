@@ -40,6 +40,10 @@ final class Story {
     int matchRow = -1, matchOffset = -1;
     private View finder;
     private TextView count;
+    /** The newest posts of the publication last read here, as it lists them for everyone. */
+    private String latestOf = "";
+    private JSONArray latest;
+    private LinearLayout after;
 
     Story(Reader reader, MainActivity app) {
         this.reader = reader;
@@ -470,8 +474,39 @@ final class Story {
             LinearLayout.LayoutParams under = new LinearLayout.LayoutParams(-1, -2);
             under.topMargin = kit.dp(18);
             box.addView(more, under);
+            LinearLayout posts = kit.column();
+            box.addView(posts);
+            after = posts;
+            if (latestOf.equals(pub.host)) next(posts);
+            else {
+                latestOf = pub.host;
+                latest = null;
+                Wire.read(pub.home + "api/v1/archive?sort=new&limit=3", reply -> {
+                    if (!latestOf.equals(pub.host)) return;
+                    latest = reply.data() == null ? null : reply.data().optJSONArray("posts");
+                    // Nothing to show is no reason to stop asking on the next article.
+                    if (latest == null) latestOf = "";
+                    // The page may have been drawn again since.
+                    else if (reader.page != null && after != null) next(after);
+                });
+            }
         }
         return box;
+    }
+
+    /** Two other posts by the same publication. The one being read isn't among them. */
+    private void next(LinearLayout box) {
+        Kit kit = reader.kit;
+        box.removeAllViews();
+        String here = reader.destination, source = reader.page == null ? "" : reader.page.optString("source");
+        for (int i = 0; latest != null && i < latest.length() && box.getChildCount() < 2; i++) {
+            JSONObject post = latest.optJSONObject(i);
+            if (post == null || post.optLong("id") <= 0 || post.isNull("title") || post.optString("title").isBlank()) continue;
+            String target = "/home/post/p-" + post.optLong("id"), address = post.optString("canonical_url");
+            if (target.equals(here) || !address.isEmpty() && address.equals(source)) continue;
+            box.addView(kit.line((View) null, post.optString("title"), Place.when(Place.day(post.optString("post_date"))),
+                kit.chevron(), kit.p.ink, () -> app.navigate(target)));
+        }
     }
 
     // Words with links, a match and a quote menu

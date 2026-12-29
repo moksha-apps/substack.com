@@ -346,12 +346,12 @@ final class Place {
 
     static String text(JSONObject from, String key) { return from == null || from.isNull(key) ? "" : from.optString(key).trim(); }
 
-    private static LocalDate day(String date) {
+    static LocalDate day(String date) {
         try { return java.time.Instant.parse(date).atZone(ZoneId.systemDefault()).toLocalDate(); }
         catch (java.time.format.DateTimeParseException unknown) { return null; }
     }
 
-    private static String when(LocalDate day) {
+    static String when(LocalDate day) {
         if (day == null) return "";
         LocalDate today = LocalDate.now();
         return day.equals(today) ? "Today" : day.format(DateTimeFormatter.ofPattern(day.getYear() == today.getYear() ? "d MMM" : "d MMM yyyy"));
@@ -592,7 +592,7 @@ final class Place {
         }
     }
 
-    private static Publication home(JSONObject pub) {
+    static Publication home(JSONObject pub) {
         String own = text(pub, "custom_domain"), sub = text(pub, "subdomain");
         return own.isEmpty() && sub.isEmpty() ? null : Publication.from("https://" + (own.isEmpty() ? sub + ".substack.com" : own) + "/");
     }
