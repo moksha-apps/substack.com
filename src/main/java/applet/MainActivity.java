@@ -488,7 +488,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** The layout belongs to the browser session, so another one needs a new session on the same profile. */
     private void relayout(boolean phone, Runnable then) {
-        invalidate();
+        loseProof();
         disconnectPage();
         playback.pageReplaced();
         this.phone = phone;
@@ -555,7 +555,7 @@ public final class MainActivity extends ComponentActivity {
             visit = null;
             if (website && leaving != null && leaving.ticket >= 0) leaving = null; // Its own visit is over.
             if (website) playback.stop(); // Someone else could sign in there.
-            invalidate();
+            loseProof();
             if (!website) {
                 returned = true;
                 // The page can't be replaced from inside its own signal.
@@ -565,15 +565,16 @@ public final class MainActivity extends ComponentActivity {
             if (phone) return; // Nothing is read there, so no proof is kept.
             // The browser puts the proof away just before onStop, and by then the lifecycle already says so.
             boolean stopping = !account.getVerified() && started && !onScreen();
-            // The page on its way out was drawn under a proof that has just ended.
+            boolean lost = !account.getVerified() && (epoch != null || observedScope != null || reader.previewing());
             if (!account.getVerified()) {
-                reader.settle();
-                // That is no loss. Any other end of the proof is one, whatever caused it.
+                // Our own load puts the proof of the page before it away, and that page may still finish its way out.
+                if (lost || stopping || carried == null) reader.settle();
+                // A window that leaves the screen is no loss. Any other end of the proof is one, whatever caused it.
                 if (stopping) playback.rest(); else playback.revoked();
             }
-            if (account.getVerified() ? epoch != null && !epoch.equals(account.getEpoch()) : epoch != null || observedScope != null || reader.previewing()) {
+            if (lost || account.getVerified() && epoch != null && !epoch.equals(account.getEpoch())) {
                 rememberEditor();
-                invalidate();
+                loseProof();
                 // A document transition retires the old proof. Reloading here can
                 // repeatedly interrupt the replacement document before it settles.
                 long ticket = generation;
@@ -593,14 +594,42 @@ public final class MainActivity extends ComponentActivity {
     /** The proof is put away just before onStop, and by then the lifecycle already says so. */
     boolean onScreen() { return started && getLifecycle().getCurrentState().isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED); }
 
-    private void invalidate() { invalidate(false); }
+    /**
+     * The account whose pages the person moves between. It is set while the next page loads and hasn't proved it yet.
+     * Null once the proof is really gone.
+     */
+    private String carried;
 
-    /** Retires every request for this page. The page itself leaves the screen too, unless another one follows it. */
-    private void invalidate(boolean keep) {
-        if (!keep) Snack.clear(this); // Its words and its Undo belong to the account that was open.
+    /** Whether the pages here still belong to one account. Nothing has said since that it is gone. */
+    private boolean standing() { return observedScope != null || carried != null || shelf != null; }
+
+    /**
+     * The person moves to another page of the same account. That is no loss of proof, although the next page has to
+     * prove the account again. The old page may finish its way out, with its rows.
+     */
+    private void leavePage() {
+        carried = observedScope != null ? observedScope : carried != null ? carried : shelf == null ? null : shelf.owner;
+        playback.pageLeft();
+        retire();
+        reader.clear();
+    }
+
+    /**
+     * Nobody is proved here any more, whether the proof was withdrawn, someone else came or the window was away. Rows,
+     * messages and their Undo belong to the account that was open, so they go at once and nothing moves.
+     */
+    private void loseProof() {
+        carried = null;
+        Snack.clear(this);
+        playback.aside();
+        retire();
+        reader.wipe();
+    }
+
+    /** Ends every request for the page that was open. */
+    private void retire() {
         expanding = retryExpansion = false;
         if (!website) playback.prompted();
-        if (keep) playback.pageLeft(); else playback.aside();
         if (articlePicker != null) articlePicker.dismiss();
         articlePicker = null;
         if (articleDraft != null) articleDraft.close();
@@ -624,7 +653,6 @@ public final class MainActivity extends ComponentActivity {
         subscription = null;
         if (visit != null) visit.cancel(false);
         visit = null;
-        if (keep) reader.clear(); else reader.wipe();
     }
 
     boolean current(long ticket) {
@@ -837,7 +865,7 @@ public final class MainActivity extends ComponentActivity {
             return;
         }
         String samePageEpoch = dirty ? null : epoch;
-        invalidate(true);
+        if (standing()) leavePage(); else loseProof();
         epoch = samePageEpoch;
         long ticket = generation;
         if (returned && leaving != null) leaving.ticket = ticket;
@@ -883,6 +911,7 @@ public final class MainActivity extends ComponentActivity {
             if (error != null || scope.isEmpty()) {
                 // An earlier copy is only shown under a proof, so it goes with it.
                 if (reader.previewing()) {
+                    carried = null;
                     reader.wipe();
                     reader.message("Checking your account…", false);
                 }
@@ -897,7 +926,8 @@ public final class MainActivity extends ComponentActivity {
             outcome = null;
             prefs().edit().remove("visiting-" + slot).apply();
             stayed(scope.get());
-            if (lastOwner != null && !lastOwner.equals(scope.get())) {
+            if (lastOwner != null && !lastOwner.equals(scope.get()) || carried != null && !carried.equals(scope.get())) {
+                carried = null;
                 trip = null;
                 playback.leave();
                 forgetPicks();
@@ -911,7 +941,7 @@ public final class MainActivity extends ComponentActivity {
                 display("/");
                 return;
             }
-            lastOwner = scope.get();
+            lastOwner = carried = scope.get();
             if (resume(lastOwner)) return;
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             // The last copy of this page shows now that the same account has answered. The live page then replaces it.
@@ -1484,9 +1514,10 @@ public final class MainActivity extends ComponentActivity {
     /** Substack was asked and no account was proved. Its sound, controls and titles go. */
     private void unprove() {
         chosen = false;
+        carried = null;
         playback.leave();
         if (shelf != null) { shelf.close(); shelf = null; }
-        if (!reader.showingWelcome()) reader.wipe();
+        if (!reader.showingWelcome()) reader.wipe(); else Snack.clear(this);
     }
 
     /**
@@ -1550,7 +1581,7 @@ public final class MainActivity extends ComponentActivity {
         leaving = null;
         signing = false;
         out = true;
-        invalidate();
+        loseProof();
         playback.leave();
         history.clear();
         way(false);
@@ -1871,7 +1902,7 @@ public final class MainActivity extends ComponentActivity {
             if (open) android.widget.Toast.makeText(this, detail, android.widget.Toast.LENGTH_LONG).show();
             if (open && shown != null) shown.run();
             if (!open && leave != null && leaving == leave) {
-                if (current(ticket)) { invalidate(); unsure(); return; }
+                if (current(ticket)) { loseProof(); unsure(); return; }
                 leaving = null;
             }
             if (current(ticket) && (error != null || !opened)) read(true);
@@ -1896,7 +1927,7 @@ public final class MainActivity extends ComponentActivity {
 
     void switchAccount(int slot) {
         if (!Accounts.valid(slot)) return;
-        invalidate();
+        loseProof();
         playback.leave();
         if (episodeFiles != null) episodeFiles.close();
         switching = true;
@@ -1912,7 +1943,7 @@ public final class MainActivity extends ComponentActivity {
     void fail(long ticket) {
         if (!current(ticket)) return;
         rememberEditor();
-        invalidate();
+        loseProof();
         // Without a connection the last account is still the one here. Otherwise nothing proves it any more.
         if (leaving != null) { unsure(); return; }
         if (!offline() || !openKept()) unprove();
@@ -1930,14 +1961,14 @@ public final class MainActivity extends ComponentActivity {
         rememberEditor();
         disconnected = true;
         playback.leave();
-        invalidate();
+        loseProof();
         if (episodeFiles != null) episodeFiles.close();
         disconnectPage();
         reader.reconnect();
     }
 
     private void close() {
-        invalidate();
+        loseProof();
         if (episodeFiles != null) episodeFiles.close();
         closePage();
     }
@@ -2032,7 +2063,7 @@ public final class MainActivity extends ComponentActivity {
         }
         playback.hide();
         reader.hush();
-        invalidate();
+        loseProof();
         super.onStop();
     }
     @Override protected void onDestroy() {
