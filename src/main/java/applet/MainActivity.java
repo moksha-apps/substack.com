@@ -413,7 +413,7 @@ public final class MainActivity extends ComponentActivity {
         shelf = null;
         observedScope = null;
         ownProfile = false;
-        composeOnHome = null;
+        composeOnHome = quoted = null;
         generation++;
         outSince = 0;
         epoch = null;
@@ -833,8 +833,9 @@ public final class MainActivity extends ComponentActivity {
     private void resumeEditor(String owner, long ticket) {
         if (!current(ticket) || owner == null || !owner.equals(observedScope) || Erasure.closed(owner)) return;
         if (draft != null && owner.equals(composeOnHome)) {
-            composeOnHome = null;
-            editNote();
+            String words = quoted;
+            composeOnHome = quoted = null;
+            draft.edit(words);
             return;
         }
         SharedPreferences state = interruption(owner);
@@ -1080,33 +1081,25 @@ public final class MainActivity extends ComponentActivity {
     /** The words are already the working copy when this runs. */
     void openNote() { writeNote(); }
 
+    /** What goes at the end of the note that a trip to Home opens. It belongs to that trip, and ends when the trip does. */
     private String quoted;
 
     /** Opens the note draft with a quote or link at its end. */
     void writeNote(String words) {
-        quoted = words;
-        writeNote();
-    }
-
-    private void editNote() {
-        String add = quoted;
-        quoted = null;
-        draft.edit(add);
-    }
-
-    void writeNote() {
-        if (heldBack()) quoted = null;
-        else if (commentsBusy) {
-            reader.notice("Checking the previous discussion. Try again shortly.");
-        } else if (draft != null) editNote();
+        if (heldBack()) return;
+        if (commentsBusy) reader.notice("Checking the previous discussion. Try again shortly.");
+        else if (draft != null) draft.edit(words);
         else if (current(generation) && observedScope != null) {
             // The official composer only accepts transfers from Home. Opening
             // this private editor still requires a fresh proof of the same owner.
             String expected = observedScope;
             navigate("/");
             composeOnHome = expected;
+            quoted = words;
         } else reader.notice("Check your sign-in before writing a Note.");
     }
+
+    void writeNote() { writeNote(null); }
 
     void verifiedVisit(String target, String hint) { verifiedVisit(target, hint, null); }
 
