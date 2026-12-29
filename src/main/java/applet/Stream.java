@@ -31,6 +31,8 @@ final class Stream extends MediaDataSource {
     final String sound;
     /** The post it belongs to. The address it comes from has to name both. */
     private final String post;
+    /** What the press asks of the network. Its end is the end of every connection here. */
+    private final Call call;
     private final TreeMap<Integer, byte[]> parts = new TreeMap<>();
     private long size = -1;
     /** What the server calls these exact bytes, or null when it gives no name that can be relied on. */
@@ -58,10 +60,11 @@ final class Stream extends MediaDataSource {
     private boolean closed, cut;
     private IOException trouble;
 
-    /** Opens the recording and looks at it. Nothing plays yet. This waits for the network. */
-    Stream(String post, String sound) throws IOException {
+    /** Opens the recording and looks at it. Nothing plays yet. This waits for the network until the call is over. */
+    Stream(String post, String sound, Call call) throws IOException {
         this.sound = sound;
         this.post = post;
+        this.call = call;
         try { follow(0); }
         catch (IOException | RuntimeException failure) { hang(); throw failure; }
         Thread filler = new Thread(this::fill, "episode-stream");
@@ -103,15 +106,13 @@ final class Stream extends MediaDataSource {
         next.setRequestProperty("Accept-Encoding", "identity");
         next.setRequestProperty("Range", "bytes=" + from + "-");
         if (version != null) next.setRequestProperty("If-Range", version);
-        synchronized (this) {
-            if (closed) throw new IOException("closed");
-            last[1] = now();
-            opening = next;
-        }
+        call.begin(next);
+        opening = next;
+        last[1] = now();
         next.connect();
-        open();
+        call.check();
         next.getResponseCode();
-        open();
+        call.check();
         return next;
     }
 
@@ -132,10 +133,6 @@ final class Stream extends MediaDataSource {
             if (!closed && size >= 0 && missing() != number) throw new Moved();
         }
         return last;
-    }
-
-    private synchronized void open() throws IOException {
-        if (closed) throw new IOException("closed");
     }
 
     private static final String OFTEN = "This part of the recording was asked for too often. Play starts it again.";
@@ -168,8 +165,8 @@ final class Stream extends MediaDataSource {
         next.in = answer.getInputStream();
         next.place = code == 206 ? from : 0;
         next.used = now();
-        synchronized (this) { line = next; opening = null; }
-        open();
+        line = next;
+        opening = null;
         skip(from);
     }
 
@@ -191,11 +188,9 @@ final class Stream extends MediaDataSource {
             return;
         }
         if (aside != null && aside.place == from) {
-            synchronized (this) {
-                Line back = aside;
-                aside = line;
-                line = back;
-            }
+            Line back = aside;
+            aside = line;
+            line = back;
             return;
         }
         follow(from);
@@ -232,7 +227,7 @@ final class Stream extends MediaDataSource {
                 hang();
                 synchronized (this) {
                     if (closed) break;
-                    if (failure instanceof Refused || ++tried > TRIES) {
+                    if (failure instanceof Refused || call.over() || ++tried > TRIES) {
                         // Any other failure can have the address in its words.
                         trouble = failure instanceof Refused one ? one : new IOException("cut");
                         notifyAll();
@@ -266,37 +261,30 @@ final class Stream extends MediaDataSource {
         line.used = now();
         // One that was left for long, or has nothing more to send, isn't kept open.
         if (aside != null && (aside.place >= size || line.used - aside.used > IDLE)) {
-            HttpsURLConnection old = aside.connection;
-            synchronized (this) { aside = null; }
-            old.disconnect();
+            call.shut(aside.connection);
+            aside = null;
         }
         return bytes;
     }
 
     /** Leaves the connection that is read from open for a while, and lets go of the one that waited before it. */
     private void setAside() {
-        Line old;
-        synchronized (this) {
-            old = aside;
-            aside = line;
-            line = null;
-        }
-        if (old != null) old.connection.disconnect();
+        if (aside != null) call.shut(aside.connection);
+        aside = line;
+        line = null;
     }
 
     /** Lets go of what is only being opened. */
     private void shut() {
-        HttpsURLConnection last;
-        synchronized (this) { last = opening; opening = null; }
-        if (last != null) last.disconnect();
+        if (opening != null) call.shut(opening);
+        opening = null;
     }
 
     /** Lets go of what is being opened or read from. The one that waits is still good. */
     private void hang() {
         shut();
-        Line last;
-        synchronized (this) { last = line; line = null; }
-        if (last != null) last.connection.disconnect();
+        if (line != null) call.shut(line.connection);
+        line = null;
     }
 
     @Override public synchronized int readAt(long position, byte[] buffer, int offset, int length) throws IOException {
@@ -325,13 +313,11 @@ final class Stream extends MediaDataSource {
 
     /** Wakes everything that waits here, so it comes before the player is taken down. */
     @Override public void close() {
-        HttpsURLConnection[] last;
         synchronized (this) {
             if (closed) return;
             closed = true;
-            last = new HttpsURLConnection[]{opening, line == null ? null : line.connection, aside == null ? null : aside.connection};
             notifyAll();
         }
-        new Thread(() -> { for (HttpsURLConnection one : last) if (one != null) one.disconnect(); }, "episode-stream-end").start();
+        call.end();
     }
 }

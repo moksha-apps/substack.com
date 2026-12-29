@@ -42,7 +42,8 @@ final class Downloads {
         private volatile boolean accepted;
         /** Added by the setting and not by a tap, so the setting and the connection are looked at before every request. */
         final boolean automatic;
-        private volatile HttpsURLConnection connection;
+        /** Everything it asks of the network. */
+        private final Call call = new Call();
         /** The person gave up an earlier download that can't be read. */
         final boolean replace;
         Job(String id, JSONObject row, boolean automatic, boolean replace) { this.id = id; this.row = row; this.automatic = automatic; this.replace = replace; }
@@ -473,8 +474,7 @@ final class Downloads {
 
     void cancel(Job job) {
         job.stopped = true;
-        HttpsURLConnection connection = job.connection;
-        if (connection != null) new Thread(connection::disconnect).start();
+        job.call.end();
         jobs.remove(job.id);
         changed();
     }
@@ -509,7 +509,7 @@ final class Downloads {
         handler.postDelayed(this::tick, 400);
         if (lapsed(job)) { handler.post(() -> finish(job, "")); return; }
         // An episode can close or get another recording after it was listed, so every download asks again.
-        Episode.find(job.id, found -> {
+        Episode.find(job.id, job.call, found -> {
             if (closed || lapsed(job)) { finish(job, ""); return; }
             if (found.row() == null) {
                 finish(job, switch (found.end()) {
@@ -603,7 +603,7 @@ final class Downloads {
                 boolean led = !kept.isEmpty();
                 if (lapsed(job)) return "";
                 HttpsURLConnection connection = (HttpsURLConnection) new URL(led ? kept : Access.source(job.sound)).openConnection();
-                job.connection = connection;
+                job.call.begin(connection);
                 connection.setInstanceFollowRedirects(false);
                 connection.setUseCaches(false);
                 connection.setConnectTimeout(10000);
@@ -611,7 +611,7 @@ final class Downloads {
                 int status = connection.getResponseCode();
                 if (!led) {
                     String next = connection.getHeaderField("Location");
-                    connection.disconnect();
+                    job.call.shut(connection);
                     kept = Access.leads(status, next, job.id, job.sound, System.currentTimeMillis());
                     if (!kept.isEmpty()) continue;
                     return status >= 300 && status <= 308 ? "This episode is kept somewhere the applet doesn't download from" : "Substack didn't send this episode";
@@ -627,7 +627,7 @@ final class Downloads {
                     if (length > 0 && job.received != length) return "The download stopped early";
                     if (job.received == 0) return "Substack sent an empty recording";
                     if (!audio(part)) return "Substack sent something that isn't a recording";
-                } finally { connection.disconnect(); }
+                } finally { job.call.shut(connection); }
                 synchronized (Downloads.class) {
                     if (job.stopped) return "";
                     return list(part, job) && conclude(job) ? "" : UNKEPT;
@@ -636,7 +636,7 @@ final class Downloads {
         } catch (IOException | RuntimeException failure) {
             return job.stopped ? "" : "The download didn't finish";
         } finally {
-            job.connection = null;
+            job.call.end();
             synchronized (Downloads.class) {
                 part.delete();
                 WRITING.remove(part.getPath());

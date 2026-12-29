@@ -159,6 +159,8 @@ final class Tape implements Sound.Holder {
     /** The person has to say whether that file plays. */
     private boolean doubted;
     private int request, from;
+    /** What the press asks of the network, until the episode is let go. */
+    private Call call = new Call();
     /** Tells one stay in the player from every other, also after the applet was closed in between. */
     private String turn = "";
     /** The last place that was heard and when, to notice a stream that no longer moves. */
@@ -498,6 +500,7 @@ final class Tape implements Sound.Holder {
     private void turn(JSONObject episode, int at, Start start, boolean asked, boolean files) {
         String id = Downloads.id(episode);
         hush();
+        call = new Call();
         finish = null;
         covered = false;
         row = episode;
@@ -600,7 +603,7 @@ final class Tape implements Sound.Holder {
         int mine = request;
         String of = owner;
         JSONObject about = row;
-        Episode.find(id, found -> {
+        Episode.find(id, call, found -> {
             if (mine != request) return;
             unsaid = false;
             stage = READY;
@@ -634,7 +637,7 @@ final class Tape implements Sound.Holder {
     private void find(String id) {
         int mine = request;
         stage = "Substack didn't answer about this episode in time.";
-        Episode.find(id, found -> {
+        Episode.find(id, call, found -> {
             if (mine != request) return;
             if (found.row() == null) {
                 if (!found.reached()) { broke(found.why()); return; }
@@ -647,7 +650,7 @@ final class Tape implements Sound.Holder {
             open = true;
             if (screen != null) screen.turned();
             stage = "Substack's recording didn't open in time.";
-            Wire.source(id, row.optString("sound"), source -> {
+            Wire.source(id, row.optString("sound"), call, source -> {
                 if (mine != request) { if (source.stream() != null) source.stream().close(); return; }
                 if (source.stream() == null) broke(source.why()); else load(null, source.stream());
             });
@@ -915,7 +918,7 @@ final class Tape implements Sound.Holder {
         if (start != null) { ahead.clear(); queued = false; }
         boolean heard = start == null || start.heard(); // Pausing what is paused already changes nothing.
         quit(Start.Result.PAUSED);
-        if (audio == null) request++;
+        if (audio == null) { request++; call.end(); }
         else if (heard) audio.pause();
         else { from = audio.elapsed(); hush(); }
     }
@@ -973,6 +976,7 @@ final class Tape implements Sound.Holder {
     /** Silences the episode that is in the player and forgets every answer still on its way. */
     private void hush() {
         request++;
+        call.end();
         handler.removeCallbacks(beat);
         if (audio != null && !audio.close()) sound.keep(this, audio);
         audio = null;

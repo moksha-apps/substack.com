@@ -43,24 +43,24 @@ final class Wire {
 
     static void read(String url, Consumer<Reply> done) {
         WORKERS.execute(() -> {
-            Reply reply = fetch(url, 2, false);
+            Reply reply = fetch(url, 2, false, new Call());
             MAIN.post(() -> done.accept(reply));
         });
     }
 
     /** Reads what decides whether something may play. Only Substack itself may answer, wherever it sends the question. */
-    static <T> void evidence(String url, java.util.function.Function<Reply, T> weigh, Consumer<T> done) {
+    static <T> void evidence(String url, Call call, java.util.function.Function<Reply, T> weigh, Consumer<T> done) {
         EPISODES.execute(() -> {
-            T found = weigh.apply(fetch(url, 2, true));
+            T found = weigh.apply(fetch(url, 2, true, call));
             MAIN.post(() -> done.accept(found));
         });
     }
 
-    /** Opens the recording of a post where Substack keeps it. Whoever takes the answer closes it. */
-    static void source(String post, String sound, Consumer<Source> done) {
+    /** Opens the recording of a post where Substack keeps it, unless the call is over by then. Whoever takes the answer closes it. */
+    static void source(String post, String sound, Call call, Consumer<Source> done) {
         EPISODES.execute(() -> {
             Source found;
-            try { found = new Source(new Stream(post, sound), ""); }
+            try { found = new Source(new Stream(post, sound, call), ""); }
             catch (Stream.Refused refused) { found = new Source(null, refused.getMessage()); }
             catch (IOException | RuntimeException unavailable) { found = new Source(null, "The recording didn't answer. Check the connection."); }
             Source answer = found;
@@ -124,12 +124,13 @@ final class Wire {
             || to.getHost().equals("www." + from.getHost()) || from.getHost().equals("www." + to.getHost());
     }
 
-    private static Reply fetch(String address, int hops, boolean own) {
+    private static Reply fetch(String address, int hops, boolean own, Call call) {
         HttpsURLConnection connection = null;
         try {
             URL url = new URL(address);
             if (!allowed(url) || own && !url.getHost().equals("substack.com")) return new Reply(null, 0);
             connection = connect(url);
+            call.begin(connection);
             connection.setRequestProperty("Accept", "application/json");
             int code = connection.getResponseCode();
             // A publication that moved between its own address and Substack's answers with the same path there.
@@ -138,7 +139,7 @@ final class Wire {
                 URL moved = next == null ? null : new URL(url, next);
                 if (moved == null || !moved.getPath().equals(url.getPath())) return new Reply(null, own ? code : 404);
                 if (!related(url, moved)) return new Reply(null, code);
-                return fetch(moved.toString(), hops - 1, own);
+                return fetch(moved.toString(), hops - 1, own, call);
             }
             if (code != 200) return new Reply(null, !own && code >= 301 && code <= 308 ? 404 : code);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -154,7 +155,7 @@ final class Wire {
         } catch (IOException | org.json.JSONException | RuntimeException unavailable) {
             return new Reply(null, 0);
         } finally {
-            if (connection != null) connection.disconnect();
+            if (connection != null) call.shut(connection);
         }
     }
 }
