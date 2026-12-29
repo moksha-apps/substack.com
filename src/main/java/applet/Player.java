@@ -201,13 +201,15 @@ final class Player extends LinearLayout {
         face();
         page = new Controls(true);
         box.addView(page, -1, -2);
-        full = reader.readerDialog().sound(null).kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).setBack(app.playback::giveUp).create();
+        full = reader.readerDialog().kind(Panel.Kind.PAGE).paper(p.night).header(head).setView(box).setBack(app.playback::giveUp).create();
         full.setOnDismissListener(() -> { page = null; art = null; });
         full.show();
         update(state);
     }
 
     boolean showing() { return full != null && full.isShowing(); }
+    /** The full player is on top of everything, with its own Stop. */
+    boolean inFront() { return showing() && Panel.front(full.view()); }
 
     /** The words on the full player for the episode that is playing. */
     private void face() {

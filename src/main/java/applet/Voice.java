@@ -210,8 +210,6 @@ final class Voice implements Sound.Holder, Sound.Output {
         face();
     }
 
-    boolean speaking() { return speaking; }
-
     private void face() {
         Kit kit = reader.kit;
         toggle.setImageDrawable(new Glyph(speaking ? "pause" : "play", kit.p.onNight, kit.dp(21)));

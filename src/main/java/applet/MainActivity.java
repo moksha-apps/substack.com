@@ -388,6 +388,7 @@ public final class MainActivity extends ComponentActivity {
             setup = Accounts.untouched(this, prefs);
             setContentView(root);
             root.addView(setup ? reader.screen : Accounts.chooser(this, reader, prefs));
+            Halt.on(this, reader.kit, playback::stops);
             return;
         }
         String profile = prefs.getString("profile-" + slot, "");
@@ -412,6 +413,7 @@ public final class MainActivity extends ComponentActivity {
         }
         root.addView(reader.screen);
         setContentView(root);
+        Halt.on(this, reader.kit, playback::stops);
         // Read into memory only, so the first page after the proof doesn't wait for the phone's storage.
         String known = keeper();
         if (!known.isEmpty()) worker.execute(() -> {

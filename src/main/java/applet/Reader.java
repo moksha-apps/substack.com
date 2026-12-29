@@ -204,7 +204,7 @@ final class Reader {
 
     View localPreview(DraftText.Article article) { return new ArticlePreview(app, this, article).view(); }
     /** Whatever covers the small player keeps a Stop of its own for as long as something can be heard. */
-    Panel.Builder readerDialog() { return new Panel.Builder(app, kit).sound(app.playback == null ? null : app.playback::silencer); }
+    Panel.Builder readerDialog() { return new Panel.Builder(app, kit); }
     /** A field for private words: never saved by Android, filled in or learned by the keyboard. */
     android.widget.EditText field(String hint, int max) {
         android.widget.EditText input = kit.plain(new android.widget.EditText(app));
@@ -1660,8 +1660,8 @@ final class Reader {
         if (app.playback != null) app.playback.tell();
     }
 
-    /** The phone's voice reads the open article now. */
-    boolean aloud() { return voice != null && voice.speaking(); }
+    /** The bar of the phone's voice, while it reads the open article or gets ready to. */
+    View voice() { return voice == null ? null : voice.bar; }
 
     void listen() {
         if (page == null) return;

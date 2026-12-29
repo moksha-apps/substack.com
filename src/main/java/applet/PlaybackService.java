@@ -41,6 +41,7 @@ public final class PlaybackService extends Service {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable watch = this::draw, idle = this::idle;
     private Tape tape;
+    private Sound sound;
     private MediaSession session;
     private PowerManager.WakeLock awake;
     private WifiManager.WifiLock connected;
@@ -69,6 +70,7 @@ public final class PlaybackService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         tape = Tape.of(this);
+        sound = Sound.of(this);
         getSystemService(NotificationManager.class).createNotificationChannel(new NotificationChannel(CHANNEL, "Playing now", NotificationManager.IMPORTANCE_LOW));
         awake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "substack:episode");
         awake.setReferenceCounted(false);
@@ -90,11 +92,12 @@ public final class PlaybackService extends Service {
         }
         // Android expects the notification after every start, also when the episode ended before this ran.
         boolean shown = foreground();
-        if (!shown || !tape.on()) { if (!shown) tape.unbacked(); close(); return START_NOT_STICKY; }
+        if (!shown || over()) { if (!shown) tape.unbacked(); close(); return START_NOT_STICKY; }
         if (closing) registerReceiver(woken, new IntentFilter(Intent.ACTION_SCREEN_ON));
         closing = false;
-        tape.backed = true;
+        if (seen()) tape.backed = true; else tape.unbacked();
         tape.watch = watch;
+        sound.watch(watch, true);
         session.setActive(true);
         drawn = bound = "";
         draw();
@@ -109,10 +112,24 @@ public final class PlaybackService extends Service {
         } catch (IllegalStateException | SecurityException refused) { return false; }
     }
 
+    /** Nothing is open, and what was open is known to be silent. */
+    private boolean over() { return !tape.on() && !sound.unsure(); }
+
+    /** Whether a person can find Stop outside the applet. From Android 13 on, the permission doesn't matter for this. */
+    private boolean seen() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(CHANNEL);
+        return channel != null && channel.getImportance() != NotificationManager.IMPORTANCE_NONE
+            && (Build.VERSION.SDK_INT >= 33 || manager.areNotificationsEnabled());
+    }
+
     private static boolean calm(String operation) { return operation.equals("pause") || operation.equals("stop"); }
 
     private void act(String operation) {
-        if (closing || !tape.on()) return;
+        if (closing) return;
+        // Here Stop asks the player once more, whatever has become of the episode.
+        if (operation.equals("stop") && sound.unsure()) { sound.stop(); return; }
+        if (!tape.on()) return;
         switch (operation) {
             case "stop" -> tape.end();
             case "dismiss" -> { if (!tape.wanted()) tape.end(); }
@@ -155,7 +172,7 @@ public final class PlaybackService extends Service {
 
     private void draw() {
         if (closing) return;
-        if (!tape.on()) { close(); return; }
+        if (over()) { close(); return; }
         stayAwake();
         if (!bound.equals(tape.turn())) {
             bound = tape.turn();
@@ -168,7 +185,7 @@ public final class PlaybackService extends Service {
         boolean veiled = state.optBoolean("veiled"), moves = playing() && !state.optBoolean("loading") && !veiled;
         long now = SystemClock.elapsedRealtime();
         String next = tape.key() + tape.turn() + tape.title() + tape.show() + state.optBoolean("paused") + state.optBoolean("loading")
-            + state.optBoolean("seekable") + veiled + state.optInt("duration") + rate;
+            + state.optBoolean("seekable") + sound.unsure() + veiled + state.optInt("duration") + rate;
         boolean changed = !next.equals(drawn);
         double expected = shownAt + (moves ? (now - shownTime) / 1000d * rate : 0);
         if (!changed && Math.abs(at - expected) < 2) return;
@@ -207,6 +224,8 @@ public final class PlaybackService extends Service {
 
     private Notification notification() {
         boolean on = tape.on();
+        // It names nothing while nobody knows whether the sound is off.
+        if (sound.unsure()) return builder().setContentTitle("Substack").setContentText("The sound may still be on").build();
         Notification.Builder covered = builder().setContentTitle("Substack").setContentText("An episode is open");
         Notification.Builder shown = builder().setContentTitle(on ? tape.title() : "Substack").setContentText(on ? tape.show() : "")
             .setPublicVersion(covered.build());
@@ -216,10 +235,13 @@ public final class PlaybackService extends Service {
     private Notification.Builder builder() {
         Notification.Builder made = new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.play_episode)
             .setContentIntent(window()).setDeleteIntent(tap("dismiss", 9)).setCategory(Notification.CATEGORY_TRANSPORT)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false).setOnlyAlertOnce(true).setOngoing(tape.wanted());
+            .setVisibility(Notification.VISIBILITY_PRIVATE).setShowWhen(false).setOnlyAlertOnce(true).setOngoing(tape.wanted() || sound.unsure());
         Notification.MediaStyle style = new Notification.MediaStyle().setMediaSession(session.getSessionToken());
         if (Build.VERSION.SDK_INT >= 31) made.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE);
-        if (tape.on()) {
+        if (sound.unsure()) {
+            made.addAction(button(R.drawable.play_stop, "Stop again", "stop", 3));
+            style.setShowActionsInCompactView(0);
+        } else if (tape.on()) {
             boolean wanted = tape.wanted(), seekable = state().optBoolean("seekable");
             if (seekable) made.addAction(button(R.drawable.play_back, "Back 15 seconds", "rewind", 1));
             if (wanted) made.addAction(button(R.drawable.play_pause, "Pause", "pause", 2));
@@ -255,7 +277,7 @@ public final class PlaybackService extends Service {
 
     /** The phone stays awake only while there is something to hear or to load. */
     private void stayAwake() {
-        boolean busy = tape.busy();
+        boolean busy = tape.busy() || sound.unsure();
         if (busy) awake.acquire(60_000); else if (awake.isHeld()) awake.release();
         if (busy && tape.streams()) { if (!connected.isHeld()) connected.acquire(); }
         else if (connected.isHeld()) connected.release();
@@ -281,6 +303,7 @@ public final class PlaybackService extends Service {
         pausedAt = 0;
         handler.removeCallbacks(idle);
         if (tape.watch == watch) tape.watch = null;
+        sound.watch(watch, false);
         if (awake.isHeld()) awake.release();
         if (connected.isHeld()) connected.release();
         if (session != null) {

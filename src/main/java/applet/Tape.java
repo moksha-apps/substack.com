@@ -626,9 +626,9 @@ final class Tape implements Sound.Holder {
     }
 
     /** Asks for the controls outside the applet. That only works while the applet is on the screen. */
-    private void back() { if (!backed && screen != null) backed = PlaybackService.start(context); }
+    private void back() { if (!backed && screen != null && !PlaybackService.start(context)) unbacked(); }
 
-    /** The controls are gone or never came. */
+    /** The controls are gone, never came, or can't be seen. {@link PlaybackService} says when they are there. */
     void unbacked() {
         backed = false;
         if (screen == null) command("pause");
@@ -716,8 +716,8 @@ final class Tape implements Sound.Holder {
         return true;
     }
 
-    /** The last look before the sound. */
-    private boolean sounds() { return !locked() && live() && start.sounded(); }
+    /** The last look before the sound. Without a window it needs controls outside that can stop it. */
+    private boolean sounds() { return (backed || screen != null) && !locked() && live() && start.sounded(); }
 
     /** Why what is open may not be heard, or nothing. Time that ran out ends the press on its own. */
     private String doubtful() {

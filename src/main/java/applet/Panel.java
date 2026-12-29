@@ -97,8 +97,6 @@ final class Panel {
         Builder header(View value) { header = value; return this; }
         /** What stays at the bottom of a page, down to the edge of the screen. It makes room for the keyboard. */
         Builder footer(View value) { footer = value; return this; }
-        /** Makes the line that stops what can be heard under this panel, or nothing for a panel that has its own Stop. */
-        Builder sound(java.util.function.Supplier<View> value) { sound = value; return this; }
         /** A page in its own color, up to the edges of the screen. */
         Builder paper(int color) { tint = color; return this; }
         /** A page that was here before returns in place instead of sliding in. */
@@ -248,7 +246,6 @@ final class Panel {
             page.addView(kit.scroll(list), new LinearLayout.LayoutParams(-1, spec.kind == Kind.PAGE ? 0 : -2, 1));
         }
         addButtons(page);
-        if (spec.sound != null) page.addView(spec.sound.get(), -1, -2);
         if (spec.footer != null) page.addView(spec.footer, -1, -2);
         return page;
     }
@@ -335,12 +332,14 @@ final class Panel {
         open.add(this);
         for (int i = 0; i < host.getChildCount(); i++) {
             View under = host.getChildAt(i);
+            if (under instanceof Halt) continue; // Stop stays within reach of everyone.
             if (!covered.containsKey(under)) covered.put(under, new Cover(under));
             under.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
             if (under instanceof ViewGroup group) group.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         }
         View held = host.findFocus();
         host.addView(layer, -1, -1);
+        Halt.settle(host);
         // The keyboard goes with the panel, so keys never reach what it covers.
         if (layer.findFocus() == null) {
             body.setFocusableInTouchMode(true);
@@ -403,6 +402,7 @@ final class Panel {
     private void leave(double speed) {
         if (!showing || leaving) return;
         leaving = true;
+        Halt.settle(host);
         back.remove();
         View focus = body.findFocus();
         if (focus instanceof EditText) Keys.close(body);
@@ -456,6 +456,15 @@ final class Panel {
         bars.setAppearanceLightNavigationBars(!night && !kit.p.dark);
     }
 
+    /** The line with Stop is as dark as a player, so what stands on top of it changes its color as well. */
+    static void shade(ComponentActivity app, Kit kit, boolean dark) {
+        Panel top = null;
+        for (Panel panel : open) if (!panel.leaving) top = panel;
+        icons(app, kit, dark || Halt.shows(app) || top != null && top.spec.tint != null);
+    }
+
+    static boolean layer(View view) { return view instanceof Layer; }
+
     private void finish() {
         if (!showing) return;
         spring.stop();
@@ -465,8 +474,9 @@ final class Panel {
         back.remove();
         open.remove(this);
         host.removeView(layer);
-        if (spec.tint != null) icons(spec.app, kit, false);
+        if (spec.tint != null) shade(spec.app, kit, false);
         restore(host);
+        Halt.settle(host);
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
     }
