@@ -1156,7 +1156,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Substack shows another page than the one asked for. Nothing goes on sounding there, with an account or without. */
     private void wrongPage() {
-        playback.leaving();
+        playback.astray(true);
         noAnswer();
         strayed = true;
         expire(); // The account can still answer here, but a choice may not go on from this page.
@@ -1300,9 +1300,8 @@ public final class MainActivity extends ComponentActivity {
         knownStrays = strays;
         noticed++;
         delivery++; // What was read before this proves nothing now.
-        playback.leaving();
+        playback.astray(true);
         reader.leaving();
-        playback.lapse();
         strayed = true;
         expire();
         boolean shown = reader.hasRows();
@@ -1400,8 +1399,7 @@ public final class MainActivity extends ComponentActivity {
                     // Nobody asked for this page. Silence comes before anything else, also when this one was proved before.
                     // An empty answer from the right address only names nobody, which ends no download that needs no account.
                     reader.leaving();
-                    if (observedScope != null || page.optBoolean("moved") || !actual.isEmpty()) playback.leaving();
-                    playback.lapse();
+                    playback.astray(observedScope != null || page.optBoolean("moved") || !actual.isEmpty());
                     strayed = true;
                     expire();
                     disown();

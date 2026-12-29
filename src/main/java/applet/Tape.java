@@ -178,6 +178,9 @@ final class Tape implements Sound.Holder {
     }
 
     boolean on() { return row != null; }
+
+    /** Whether it was started without an account, so there is no proof it could lose. */
+    boolean apart() { return on() && apart; }
     JSONObject row() { return row; }
     boolean playing(String id) { return on() && !id.isEmpty() && id.equals(Downloads.id(row)); }
     String turn() { return turn; }

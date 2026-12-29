@@ -70,12 +70,18 @@ final class Playback implements Tape.Screen {
 
     /** Plays a list in order. Free and downloaded episodes need no page. */
     void playAll(List<String> links) {
-        if (tape.screen == this) tape.begin(links, reader.proven());
+        if (controls()) tape.begin(links, reader.proven());
     }
 
     /** Plays one downloaded or free episode. */
     void play(JSONObject row, int from) {
-        if (tape.screen == this) tape.play(row, from, reader.proven());
+        if (controls()) tape.play(row, from, reader.proven());
+    }
+
+    /** Whether Play has a player to show here. After a wrong page the kept downloads bring it back at the next press. */
+    private boolean controls() {
+        if (tape.screen == null && app.owner() == null && app.shelf != null) attach(app.shelf.owner);
+        return tape.screen == this;
     }
 
     /** Pressed for a page, and nothing sounds yet. */
@@ -878,6 +884,20 @@ final class Playback implements Tape.Screen {
         tape.hide(this);
         if (local) clear();
         if (!tape.backed && tape.screen == null) tape.command("pause");
+    }
+
+    /**
+     * Substack shows another page than the one asked for. It is silent first, and then the title, the artwork and the
+     * controls go. They come back with the right page's proof. An empty answer isn't sure to be another page, so then
+     * a download that was started without an account plays on with its controls.
+     */
+    void astray(boolean sure) {
+        if (sure) leaving();
+        lapse();
+        if (!sure && (!tape.on() || tape.apart())) return;
+        prompted();
+        if (player != null && player.showing()) Panel.closePrivate(); // At once, as it would slide away with the title on it.
+        aside();
     }
 
     void prompted() { if (restorePrompt != null) restorePrompt.dismiss(); }
