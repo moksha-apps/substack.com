@@ -689,10 +689,46 @@ const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
 const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
 const suggestionsPath = '/home/suggestions';
 // Lists that only arrive as replies, kept for the page that asked for them. Each address answers for its own part.
-type Part = {first: string; next: string; count: number; sent: number; ranked: Json[]; people: Map<string, string>; feed?: {read: boolean; end: boolean}};
+type Part = {first: string; next: string; count: number; empty?: boolean; sent: number; ranked: Json[]; people: Map<string, string>; feed?: {read: boolean; end: boolean}};
 let listing: {path: string; parts: Map<string, Part>} | undefined;
 
+/** The page this document shows and since when, where the browser tells of a change without a new document. */
+let route = {path: '', since: 0, told: false};
+function followRoute(doc: Document) {
+  const history = (doc.defaultView as unknown as {navigation?: EventTarget} | null)?.navigation;
+  route = {path: doc.location.pathname, since: 0, told: !!history?.addEventListener};
+  history?.addEventListener('currententrychange', () => {
+    if (doc.location.pathname !== route.path) route = {path: doc.location.pathname, since: Date.now(), told: true};
+  });
+}
+
+/** What a request asks for besides one of its parts. The order says nothing. */
+function without(search: string, part: string) {
+  const query = new URLSearchParams(search);
+  query.delete(part);
+  query.sort();
+  return query.toString();
+}
+
+const placeName = /cursor|offset|after|before|page|start|skip|token/i;
+
+/** Whether this request goes on where the last answer stopped, with everything else as in the first request. */
+function continues(url: URL, last: Part) {
+  const first = new URLSearchParams(last.first);
+  return [...url.searchParams].some(([name, value]) =>
+    (last.next && value === last.next && (placeName.test(name) || !first.get(name)) || last.count > 0 && name === 'offset' && value === String(last.count)) &&
+    without(url.search, name) === without(last.first, name));
+}
+
+/** Whether a request names a place inside a list that nothing here leads to. */
+function midway(url: URL, last: Part | undefined) {
+  return url.search !== last?.first && [...url.searchParams].some(([name, value]) =>
+    placeName.test(name) && value !== '' && value !== '0' && !(value === '1' && !last));
+}
+
 function learnList(path: string, url: URL, reply: Json, sent: number) {
+  // The page before this one asked for it, so it says nothing about this one.
+  if (route.told && (route.path !== path || sent < route.since)) return;
   const board = boardPath.test(path) && Array.isArray(reply.items) && !!(reply.items[0]?.publication || !reply.items.length);
   const feed = /^\/api\/v1\/reader\/feed(?:\/profile\/\d+)?$/.test(url.pathname) && Array.isArray(reply.items);
   const offered = [reply.suggestions, ...(Array.isArray(reply.items) ? reply.items.map((item: Json) => item?.userSuggestions) : [])]
@@ -702,10 +738,10 @@ function learnList(path: string, url: URL, reply: Json, sent: number) {
   const last = listing.parts.get(url.pathname);
   if (last && sent < last.sent) return;
   // More of the same list names the place where the last answer stopped. Anything else begins the list again.
-  const more = !!last && (!!last.next && [...url.searchParams.values()].includes(last.next) ||
-    last.count > 0 && url.searchParams.get('offset') === String(last.count));
+  const more = !!last && continues(url, last);
   // A chart's place numbers count from its first answer, so an answer from an unknown place is left out.
-  if (board && last && !more && url.search !== last.first) return;
+  // Another filter is another list and replaces this one.
+  if (board && !more && midway(url, last)) return;
   const part: Part = more ? last : {first: url.search, next: '', count: 0, sent, ranked: [], people: new Map()};
   part.sent = sent;
   part.next = reply.nextCursor ? String(reply.nextCursor) : '';
@@ -719,6 +755,9 @@ function learnList(path: string, url: URL, reply: Json, sent: number) {
   for (const group of offered) for (const {user} of group.filter((item: Json) => item?.user))
     if (/^[\w.-]{1,80}$/.test(user.handle ?? '') && Number.isInteger(user.id) && part.people.size < 120)
       part.people.set(String(user.id), user.handle);
+  // The first answer can say that there is nothing. One that holds something this can't read doesn't say so.
+  part.empty = part.count === 0 && !part.next && !part.people.size && !part.ranked.length &&
+    (board ? /leaderboard|categor|rank/i.test(url.pathname) : offered.length > 0 && offered.every(group => !group.length));
   // Only the site's own last page proves that a feed is empty or has ended.
   if (feed) part.feed = {read: part.count > 0, end: !reply.nextCursor};
   listing.parts.set(url.pathname, part);
@@ -961,6 +1000,9 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   } else if (boardPath.test(path) || path === suggestionsPath) {
     if (listing?.path === path) data.rows = (path === suggestionsPath ? suggested() : ranked(path)).slice(0, limit);
+    // Said outright, so the last copy of a list that has since emptied isn't shown again.
+    if (!data.rows.length && partsOf(path).some(part => part.empty))
+      data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
     const seen = new Set<string>();
     if (path === '/explore' && main) {
@@ -1161,6 +1203,7 @@ startAgent(definePageModule({
       if (resumable?.item === event.target) resumable = undefined;
     }, true);
     page.net.holdMedia(true);
+    followRoute(doc);
     if (page.net.supported) {
       page.net.tap(['/api/v1/'], response => {
         const url = new URL(response.url);
