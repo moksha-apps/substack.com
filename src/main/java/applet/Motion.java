@@ -4,10 +4,7 @@ import android.animation.Animator;
 import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
-import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
 import android.provider.Settings;
 import android.view.Choreographer;
 import android.view.HapticFeedbackConstants;
@@ -238,29 +235,27 @@ final class Motion {
         return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + view.getWidth(), a[1] - b[1] + view.getHeight());
     }
 
-    /** Placeholder bars that breathe. The clock stops when the view leaves the screen. */
-    static final class Pulse extends Drawable {
-        private final Paint paint = new Paint();
-        private final float radius;
-        private final boolean moving;
-
-        Pulse(int color, float radius, boolean moving) {
-            paint.setColor(color);
-            this.radius = radius;
-            this.moving = moving;
-        }
-
-        @Override public void draw(Canvas canvas) {
-            if (moving) {
-                double turn = (System.nanoTime() / 1e9 % 1.4) / 1.4 * Math.PI * 2;
-                paint.setAlpha((int) (150 + 70 * Math.cos(turn)));
+    /**
+     * Placeholders breathe as one picture. Nothing in them is drawn again. A page that comes soon never sees it start,
+     * so the busiest moment of loading, when the site itself takes the main thread, has nothing to animate.
+     */
+    static void breathe(View shapes) {
+        if (!on(shapes.getContext())) return;
+        shapes.forceHasOverlappingRendering(false); // The shapes lie side by side, so fading needs no extra picture.
+        shapes.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+            private android.animation.ObjectAnimator breath;
+            @Override public void onViewAttachedToWindow(View view) {
+                breath = android.animation.ObjectAnimator.ofFloat(view, View.ALPHA, 1, .45f);
+                breath.setStartDelay(1200);
+                breath.setDuration(700);
+                breath.setRepeatCount(ValueAnimator.INFINITE);
+                breath.setRepeatMode(ValueAnimator.REVERSE);
+                breath.start();
             }
-            Rect area = getBounds();
-            canvas.drawRoundRect(area.left, area.top, area.right, area.bottom, radius, radius, paint);
-            if (moving && isVisible()) invalidateSelf();
-        }
-        @Override public void setAlpha(int alpha) { }
-        @Override public void setColorFilter(android.graphics.ColorFilter filter) { }
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+            @Override public void onViewDetachedFromWindow(View view) {
+                breath.cancel();
+                view.setAlpha(1);
+            }
+        });
     }
 }

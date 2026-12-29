@@ -67,7 +67,7 @@ final class You {
     private Runnable build(boolean fades) {
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
-        boolean known = !reader.myPath().isEmpty();
+        boolean known = !reader.myPath().isEmpty() && app.owner() != null, checking = app.owner() == null && app.expected();
         LinearLayout me = kit.row();
         me.setGravity(Gravity.CENTER_VERTICAL);
         me.setPadding(kit.dp(16), kit.dp(16), kit.dp(16), kit.dp(16));
@@ -76,10 +76,10 @@ final class You {
         words.setPadding(kit.dp(14), 0, 0, 0);
         words.addView(kit.roomy(kit.text(!reader.myName().equals("You") ? reader.myName() : known ? reader.myPath().substring(2)
             : "Account " + reader.slot, 18, 700, kit.p.heading), 2));
-        words.addView(kit.text(known ? "See your profile" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
+        words.addView(kit.text(known ? "See your profile" : checking ? "Checking your account" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
         me.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         me.addView(kit.chevron());
-        kit.tap(me, () -> leave(() -> { if (known) app.visit(reader.myPath(), false); else if (app.owner() == null) app.site("/sign-in"); else app.site(null); }));
+        kit.tap(me, () -> leave(() -> { if (known) app.visit(reader.myPath(), false); else if (checking && app.owner() == null) reader.notice(Shelf.UNCONFIRMED); else if (app.owner() == null) app.site("/sign-in"); else app.site(null); }));
         Kit.role(me, android.widget.Button.class);
         box.addView(me);
         box.addView(kit.hairline());

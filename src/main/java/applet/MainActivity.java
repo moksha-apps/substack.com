@@ -735,6 +735,9 @@ public final class MainActivity extends ComponentActivity {
         display(target);
     }
 
+    /** Whether an account was open and nothing has said that it is gone. It may be under a check right now. */
+    boolean expected() { return !out && lastOwner != null; }
+
     /** The signed-in account behind this page. Null until the page proves it. */
     String owner() { return observedScope; }
 
@@ -816,7 +819,6 @@ public final class MainActivity extends ComponentActivity {
             if (error != null || !ok) fail(ticket);
             else {
                 // The page before this one could still answer until now, and its proof says nothing about this one.
-                recall(ticket);
                 prove(ticket, SystemClock.elapsedRealtime() + 14000);
             }
         }, main);
@@ -829,18 +831,6 @@ public final class MainActivity extends ComponentActivity {
         keptRoute = route;
         chosen = shelf != null;
         navigate(route);
-    }
-
-    /** Shows the last copy of a page at once, after the same account answers. The live page then replaces it. */
-    private void recall(long ticket) {
-        JSONObject copy = lastOwner == null ? null : reader.keptPage(path);
-        if (copy == null || trip != null) return;
-        String owner = lastOwner;
-        session.accountScope("main").whenCompleteAsync((scope, error) -> {
-            if (!current(ticket)) return;
-            if (error != null || scope.filter(owner::equals).isEmpty()) playback.lapse();
-            else if (reader.page == null && reader.waitingForFirstPage()) reader.preview(copy);
-        }, main);
     }
 
     private void prove(long ticket, long deadline) {
@@ -881,6 +871,11 @@ public final class MainActivity extends ComponentActivity {
             lastOwner = scope.get();
             if (resume(lastOwner)) return;
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
+            // The last copy of this page shows now that the same account has answered. The live page then replaces it.
+            JSONObject copy = trip == null && !reader.hasRows() ? reader.keptPage(path) : null;
+            if (copy != null) reader.stage.rest(() -> {
+                if (current(ticket) && reader.waitingForFirstPage()) reader.preview(copy);
+            });
             session.flushProfile();
             observe(ticket, scope.get());
         }, main);
@@ -933,7 +928,44 @@ public final class MainActivity extends ComponentActivity {
         return text.toString();
     }
 
+    /** Stands for an answer that says what the last one said. */
+    private static final JSONObject SAME = new JSONObject();
+
+    /**
+     * Reads the answers of one subscription, away from the main thread. A row that comes again unchanged stays the same
+     * object, also from the copy that is on screen, so only what is new gets drawn.
+     */
+    private static final class Reading {
+        private String last;
+        private java.util.Map<String, JSONObject> known = new java.util.HashMap<>();
+        private org.json.JSONArray copies;
+
+        Reading(JSONObject copy) { copies = copy == null ? null : copy.optJSONArray("rows"); }
+
+        synchronized JSONObject read(String raw) throws org.json.JSONException {
+            if (raw.equals(last)) return SAME;
+            if (copies != null) for (int i = 0; i < copies.length(); i++) known.putIfAbsent(String.valueOf(copies.opt(i)), copies.optJSONObject(i));
+            copies = null;
+            JSONObject page = Access.judge(new JSONObject(raw));
+            org.json.JSONArray rows = page.optJSONArray("rows");
+            java.util.Map<String, JSONObject> now = new java.util.HashMap<>();
+            for (int i = 0; rows != null && i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String words = row.toString();
+                if (now.containsKey(words)) continue; // Two rows that read alike are still two rows.
+                JSONObject before = known.get(words);
+                if (before != null) rows.put(i, before);
+                now.put(words, before == null ? row : before);
+            }
+            known = now;
+            last = raw;
+            return page;
+        }
+    }
+
     private void observe(long ticket, String owner) {
+        Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
         long revision = ++feedRevision;
         if (subscription != null) subscription.close();
         subscription = null;
@@ -945,12 +977,12 @@ public final class MainActivity extends ComponentActivity {
                 String raw = assemble(rows, ticket);
                 if (raw == null) return null;
                 if (raw.isEmpty()) return new JSONObject();
-                try { return Access.judge(new JSONObject(raw)); }
+                try { return reading.read(raw); }
                 catch (Exception invalid) { return null; }
             }, worker).whenCompleteAsync((page, failure) -> {
                 if (revision != feedRevision || !current(ticket)) return;
                 if (failure != null) { fail(ticket); return; }
-                if (page == null) return;
+                if (page == null || page == SAME) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
@@ -1001,8 +1033,11 @@ public final class MainActivity extends ComponentActivity {
                             remember(owner);
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                         }
+                        if (firstProof) reader.frame();
                         if (firstProof && shut) heldBack();
-                        else if (firstProof) {
+                        // What opens files and lists waits until the page has arrived.
+                        else if (firstProof) reader.stage.rest(() -> {
+                            if (!current(ticket) || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
                             reader.downloaded(); // Marks show from here on, also on a page that was there before.
@@ -1014,8 +1049,11 @@ public final class MainActivity extends ComponentActivity {
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                             if (!unsaved) offerReopen(owner);
-                        }
-                        if (firstProof) { askAgain(); if (!shut) oldChange(); }
+                            askAgain();
+                            oldChange();
+                            copySaves();
+                        });
+                        if (firstProof && shut) askAgain();
                         copySaves();
                         playback.openEpisode(page, owner);
                         if (reader.hasRows() && stableTicket != ticket) {

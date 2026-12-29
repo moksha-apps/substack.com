@@ -231,8 +231,10 @@ final class Reader {
 
     // Who is signed in
 
-    String myFace() { return myFace; }
-    String myName() { return myName.isEmpty() ? "You" : myName; }
+    /** Nobody is named while no account is proved. */
+    private boolean known() { return page != null || app.owner() != null; }
+    String myFace() { return known() ? myFace : ""; }
+    String myName() { return myName.isEmpty() || !known() ? "You" : myName; }
     String myPath() { return myPath; }
     /** The publication Substack names on this account's own profile, once it has said so. */
     JSONObject myPublication() { return proven() ? myPublication : null; }
@@ -539,8 +541,10 @@ final class Reader {
         category = choice;
         refreshFilter();
         if (list != null) Motion.fadeIn(list);
-        resolveAnchor(destination);
-        restoreListPosition();
+        if (page != null) {
+            resolveAnchor(destination);
+            restoreListPosition();
+        }
         bars.draw();
     }
 
@@ -819,8 +823,25 @@ final class Reader {
         Panel.closeAll();
         places.clear();
         Snack.clear(app);
-        stage.wipe();
+        stage.wipe(shapes);
     }
+
+    /**
+     * Whether the header, the tabs and the footer belong on the screen. They stay while the account that was open is
+     * checked again. Without an account, and once the check has failed, the page stands alone.
+     */
+    boolean framed() {
+        if (page != null || confirmed || app.owner() != null) return true;
+        return app.expected() && lastMessage != null && !java.util.Set.of("Welcome", "Signed out", "Unsure").contains(lastMessage)
+            && (!lastRetry || app.offline() || !lastMessage.toLowerCase(Locale.ROOT).contains("sign"));
+    }
+
+    /** Draws the bars again. They change only where they say something new. */
+    void frame() { bars.draw(); }
+
+    /** The placeholders on stage, and what they were made for. They hold nothing private, so they may stay through a check. */
+    private View shapes;
+    private String shapesFor = "";
 
     boolean hasRows() { return page != null || confirmed; }
     static final String UNFINISHED = "Sign-in didn't finish";
@@ -898,7 +919,10 @@ final class Reader {
         confirmed = verified;
         bars.draw();
         if (!retry) {
-            stage.show(waiting());
+            String now = System.identityHashCode(kit) + destination;
+            if (shapes != null && now.equals(shapesFor) && stage.holds(shapes)) return;
+            shapesFor = now;
+            stage.show(shapes = waiting());
             return;
         }
         boolean offline = app.offline();
@@ -997,6 +1021,7 @@ final class Reader {
         clear();
         destination("/");
         lastMessage = "Welcome";
+        lastRetry = false;
         bars.draw();
         int from = app.cameFrom();
         stage.show(new WelcomeView(app, warm, paper, kit.p.card, ink, muted, accent,
@@ -1060,8 +1085,8 @@ final class Reader {
     void reconnect() {
         clear();
         destination("/");
-        bars.draw();
         lastMessage = null;
+        bars.draw();
         stage.show(kit.empty(true, "The reader stopped", "Your drafts and saved posts are still on this phone.",
             kit.button("Start again", "refresh", Kit.Look.FILLED, false, app::recreate)));
     }
@@ -1077,7 +1102,8 @@ final class Reader {
     private void settleMore() {
         if (more == null || page == null) return;
         more.setEnabled(true);
-        more.setText(continuation(page));
+        String words = continuation(page);
+        if (!words.contentEquals(more.getText())) more.setText(words);
         fillBlank();
     }
 

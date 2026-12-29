@@ -23,6 +23,8 @@ final class Stage extends FrameLayout {
     private View revealed;
     /** What waits until the page has arrived. */
     private Runnable settled;
+    /** Slower work that waits as well. All of it runs, one piece in a frame. */
+    private final java.util.ArrayDeque<Runnable> later = new java.util.ArrayDeque<>();
 
     Stage(Context context) { super(context); }
 
@@ -34,6 +36,19 @@ final class Stage extends FrameLayout {
 
     /** Runs this once nothing moves any more. Only the last one waits. */
     void after(Runnable action) { if (motion == null) action.run(); else settled = action; }
+
+    /** Runs this once nothing moves any more, after what was asked before it. */
+    void rest(Runnable action) { if (motion == null && later.isEmpty()) action.run(); else later.add(action); }
+
+    private final Runnable work = new Runnable() {
+        @Override public void run() {
+            Runnable one = motion == null ? later.poll() : null; // A new move holds the rest back until it ends.
+            if (one != null) one.run();
+            if (motion == null && !later.isEmpty()) postOnAnimation(this);
+        }
+    };
+
+    boolean holds(View page) { return current == page && page.getParent() == this; }
 
     Move prepared() { return next; }
 
@@ -64,6 +79,9 @@ final class Stage extends FrameLayout {
         }
         boolean out = move == Move.POP;
         long time = move == Move.FADE ? Motion.STATE : move == Move.PUSH ? Motion.PAGE : move == Move.POP ? Motion.PAGE_OUT : 220;
+        // Each page is drawn once and then only moved.
+        page.setLayerType(LAYER_TYPE_HARDWARE, null);
+        old.setLayerType(LAYER_TYPE_HARDWARE, null);
         pose(move, page, old, 0, far * side);
         motion = Motion.run(getContext(), time, false, at -> pose(move, page, old, (float) at, far * side), this::finish);
         if (motion == null || !motion.isStarted()) finish();
@@ -104,19 +122,22 @@ final class Stage extends FrameLayout {
         if (current != null) {
             current.setAlpha(1);
             current.setTranslationX(0);
+            if (current.getLayerType() != LAYER_TYPE_NONE) current.setLayerType(LAYER_TYPE_NONE, null);
         }
         Runnable next = settled;
         settled = null;
         if (next != null) post(next);
+        if (!later.isEmpty()) { removeCallbacks(work); postOnAnimation(work); }
         invalidate();
     }
 
-    /** Removes every page now. Used when the account can no longer be proved. */
-    void wipe() {
+    /** Removes every page now, except placeholders that say nothing. Used when the account can no longer be proved. */
+    void wipe(View neutral) {
         finish();
-        current = null;
         next = Move.NONE;
         origin = null;
+        if (neutral != null && holds(neutral)) return;
+        current = null;
         removeAllViews();
     }
 

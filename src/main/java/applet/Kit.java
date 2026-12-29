@@ -592,27 +592,27 @@ final class Kit {
     LinearLayout skeleton(int rows, boolean circle, boolean cover) {
         LinearLayout page = column();
         page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        boolean moving = Motion.on(context);
         for (int i = 0; i < rows; i++) {
             LinearLayout line = row();
             line.setGravity(Gravity.TOP);
             line.setPadding(dp(16), dp(16), dp(16), dp(16));
             line.setBackground(ruled(Color.TRANSPARENT));
-            if (circle) bone(line, dp(40), dp(40), 20, moving, dp(12));
+            if (circle) bone(line, dp(40), dp(40), 20, dp(12));
             LinearLayout bars = column();
-            bone(bars, dp(i % 2 == 0 ? 130 : 96), dp(12), 2, moving, 0);
-            bone(bars, -1, dp(12), 2, moving, 0);
-            bone(bars, dp(i % 2 == 0 ? 190 : 150), dp(12), 2, moving, 0);
+            bone(bars, dp(i % 2 == 0 ? 130 : 96), dp(12), 2, 0);
+            bone(bars, -1, dp(12), 2, 0);
+            bone(bars, dp(i % 2 == 0 ? 190 : 150), dp(12), 2, 0);
             line.addView(bars, new LinearLayout.LayoutParams(0, -2, 1));
-            if (cover) bone(line, dp(70), dp(70), 3, moving, 0);
+            if (cover) bone(line, dp(70), dp(70), 3, 0);
             page.addView(line);
         }
+        Motion.breathe(page);
         return page;
     }
 
-    private void bone(LinearLayout parent, int width, int height, int radius, boolean moving, int end) {
+    private void bone(LinearLayout parent, int width, int height, int radius, int end) {
         View bone = new View(context);
-        bone.setBackground(new Motion.Pulse(p.fog, dp(radius), moving));
+        bone.setBackground(shape(p.fog, radius));
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height);
         params.setMarginEnd(end);
         if (parent.getOrientation() == LinearLayout.VERTICAL) params.bottomMargin = dp(10);

@@ -32,7 +32,8 @@ final class Cards {
     View card(JSONObject row, View convert, int index) {
         String heading = heading(row, index);
         String link = Shelf.link(row);
-        String sign = row + heading + System.identityHashCode(reader.kit) + reader.isRead(link) + reader.heard(row) + reader.hideCounts();
+        // A row that Substack sent again unchanged is the same object, so nothing has to be written out to compare it.
+        Shown sign = new Shown(row, heading, reader.kit, reader.isRead(link), reader.heard(row), reader.hideCounts());
         if (convert != null && sign.equals(convert.getTag())) return convert;
         Kit kit = reader.kit;
         LinearLayout box = kit.column();
@@ -50,6 +51,9 @@ final class Cards {
         box.addView(kit.hairline());
         return box;
     }
+
+    /** What a card was drawn from. JSON objects are equal only to themselves. */
+    private record Shown(JSONObject row, String heading, Kit kit, boolean read, String heard, boolean quiet) { }
 
     private String heading(JSONObject row, int index) {
         if (index < 0) return "";

@@ -36,7 +36,10 @@ final class Bars {
     private final View[] badges = new View[5];
     private Kit built;
     private int lit = -1;
-    private String stripKey = "";
+    /** What each bar shows now. The same again needs no new views, so the bars stay put while an account is checked. */
+    private String headerKey = "", footerKey = "", stripKey = "";
+    private FrameLayout me;
+    private String mine = "";
     private boolean searching;
 
     Bars(Reader reader, MainActivity app, LinearLayout header, FrameLayout strip, LinearLayout footer) {
@@ -61,78 +64,123 @@ final class Bars {
 
     private void header() {
         Kit kit = reader.kit;
+        String route = reader.destination;
+        boolean known = known(), framed = reader.framed(), kept = reader.article && saved();
+        String title = title(route, known);
+        String key = String.join("|", String.valueOf(System.identityHashCode(kit)), route, title, reader.category, String.valueOf(seeking()),
+            String.valueOf(framed), String.valueOf(reader.article && reader.page != null), String.valueOf(kept), String.valueOf(reader.article),
+            String.valueOf(reader.missed()), String.valueOf(reader.own() && known));
+        if (key.equals(headerKey)) { meet(kit); return; }
+        headerKey = key;
+        me = null;
         header.removeAllViews();
         header.setPadding(0, 0, 0, 0);
-        String route = reader.destination;
-        boolean ready = reader.page != null;
-        if (searching && (ready || reader.confirmed) && !reader.article) {
+        if (reader.article) searching = false;
+        if (seeking()) {
             LinearLayout box = kit.column();
             box.addView(field(kit), -1, -2);
             if (reader.inbox()) box.addView(narrow(kit), -1, -2);
             header.addView(box, -1, -2);
             return;
         }
-        searching = false;
         LinearLayout bar;
         if (reader.article) bar = kit.header(reader.note ? "Note" : "", app::back, reading(kit));
-        else if (!ready && !reader.confirmed && app.owner() == null) {
+        else if (!framed) {
             TextView gear = MokshaSettings.gear(app);
             gear.setTextColor(kit.p.ink);
             gear.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(48), kit.dp(48)));
             bar = kit.header("Substack", null, gear);
         } else if (route.startsWith("/search/")) {
-            String query = android.net.Uri.decode(route.split("[?]", 2)[0].substring("/search/".length()));
-            bar = kit.header(query, app::back, kit.icon("search", "Search again", kit.p.ink, reader::search));
+            bar = kit.header(title, app::back, kit.icon("search", "Search again", kit.p.ink, reader::search));
         } else if (reader.subscriptions()) {
             bar = kit.header("Subscriptions", app::back, kit.icon("sort", "Sort subscriptions", kit.p.ink, reader.menus::subscriptions));
         } else if (MainActivity.isProfile(route) && reader.missed()) {
             bar = kit.header("", app::back);
         } else if (MainActivity.isProfile(route)) {
-            boolean own = reader.own();
-            bar = kit.header(own ? "" : route.split("/")[1], app::back,
-                kit.icon("search", own ? "Search your posts" : "Search their posts", kit.p.ink, this::find),
+            boolean own = reader.own() && known;
+            bar = kit.header(title, app::back,
+                kit.icon("search", own ? "Search your posts" : known ? "Search their posts" : "Search these posts", kit.p.ink, this::find),
                 // Large text needs the room for the name. Sharing is in the options as well.
                 app.getResources().getConfiguration().fontScale > 1.3f ? null
-                    : kit.icon("share", own ? "Share your profile" : "Share this profile", kit.p.ink, reader::shareProfile),
-                kit.icon("dots", "Options", kit.p.ink, reader::profileMenu));
+                    : kit.icon("share", own ? "Share your profile" : "Share this profile", kit.p.ink, once(reader::shareProfile)),
+                kit.icon("dots", "Options", kit.p.ink, once(reader::profileMenu)));
         } else if (Topics.branch(route)) {
-            bar = kit.header(reader.sectionName(), app::back,
+            bar = kit.header(title, app::back,
                 Topics.of(route) != null ? kit.button("Follow", null, Kit.Look.OUTLINED, true, reader.topics::interests) : null,
                 route.equals("/explore") ? kit.icon("search", "Search", kit.p.ink, reader::search) : null,
                 Topics.board(route) ? kit.icon("search", "Find in this list", kit.p.ink, this::find) : null);
-        } else bar = root(kit, route);
+        } else bar = root(kit, route, title);
         header.addView(bar, -1, -2);
     }
 
-    private LinearLayout root(Kit kit, String route) {
+    /** Whether Substack has said whose page this is. Until then the bars name nobody. */
+    private boolean known() { return app.owner() != null || reader.page != null; }
+
+    /** The search field shows over a page, and comes back with it after a check. */
+    private boolean seeking() { return searching && !reader.article && (reader.page != null || reader.confirmed); }
+
+    private boolean saved() { return reader.page != null && app.shelf != null && app.shelf.has(reader.currentLink()); }
+
+    private String title(String route, boolean known) {
+        if (route.startsWith("/search/")) return known ? android.net.Uri.decode(route.split("[?]", 2)[0].substring("/search/".length())) : "Search";
+        if (MainActivity.isProfile(route)) return !known || reader.own() ? "" : route.split("/")[1];
         int at = tab(route);
-        String title = at == 0 ? reader.category.equals("Hidden here") ? "Hidden notes" : route.equals("/") ? "For you" : "Following" : at < 0 ? reader.sectionName() : NAMES[at];
+        if (at == 0) return known && reader.category.equals("Hidden here") ? "Hidden notes" : route.equals("/") ? "For you" : "Following";
+        return at < 0 ? reader.sectionName() : NAMES[at];
+    }
+
+    /** An action that needs the account says so while it is still being checked. */
+    private Runnable once(Runnable action) {
+        return () -> { if (known()) action.run(); else reader.notice(Shelf.UNCONFIRMED); };
+    }
+
+    /** Puts the account's picture in the header, or a plain mark until it is confirmed. */
+    private void meet(Kit kit) {
+        if (me == null) return;
+        String now = System.identityHashCode(kit) + "|" + known() + "|" + reader.myFace() + "|" + reader.myName();
+        if (now.equals(mine) && me.getChildCount() > 0) return;
+        mine = now;
+        me.removeAllViews();
+        View face;
+        if (known()) face = reader.cards.face(reader.myFace(), reader.myName(), 32, true);
+        else {
+            face = kit.glyph("user", kit.p.muted, 18);
+            face.setBackground(kit.shape(kit.p.fog, 16));
+            face.setPadding(kit.dp(7), kit.dp(7), kit.dp(7), kit.dp(7));
+        }
+        me.addView(face, new FrameLayout.LayoutParams(kit.dp(32), kit.dp(32), Gravity.CENTER));
+    }
+
+    private LinearLayout root(Kit kit, String route, String title) {
+        int at = tab(route);
         View first = null, second = null;
         switch (at) {
             case 0 -> {
                 first = kit.icon("search", "Explore and search", kit.p.ink, reader::search);
-                second = kit.icon("plus", "Create", kit.p.ink, reader::create);
+                second = kit.icon("plus", "Create", kit.p.ink, once(reader::create));
             }
             case 1 -> {
                 first = kit.icon("search", "Search the inbox", kit.p.ink, this::find);
-                second = kit.icon("dots", "Inbox options", kit.p.ink, reader::inboxOptions);
+                second = kit.icon("dots", "Inbox options", kit.p.ink, once(reader::inboxOptions));
             }
             case 2 -> {
                 first = kit.icon("search", "Search podcasts", kit.p.ink, reader::search);
-                second = kit.icon("download", "Downloads", kit.p.ink, reader::downloads);
+                second = kit.icon("download", "Downloads", kit.p.ink, () -> { if (app.shelf == null) reader.notice(Shelf.UNCONFIRMED); else reader.downloads(); });
             }
             case 3 -> {
                 first = kit.icon("search", "Search chats", kit.p.ink, this::find);
-                second = kit.icon("compose", "New message", kit.p.ink, () ->
-                    app.verifiedVisit(null, "Choose New message and check the recipient before sending"));
+                second = kit.icon("compose", "New message", kit.p.ink, () -> {
+                    if (app.owner() == null) reader.notice(Shelf.UNCONFIRMED);
+                    else app.verifiedVisit(null, "Choose New message and check the recipient before sending");
+                });
             }
             case 4 -> second = kit.icon("gear", "Alerts", kit.p.ink, reader::alerts);
             default -> { }
         }
         LinearLayout bar = kit.header(title, null, first, second);
-        View me = reader.cards.face(reader.myFace(), reader.myName(), 32, true);
-        FrameLayout target = new FrameLayout(app);
-        target.addView(me, new FrameLayout.LayoutParams(kit.dp(32), kit.dp(32), Gravity.CENTER));
+        FrameLayout target = me = new FrameLayout(app);
+        mine = "";
+        meet(kit);
         target.setContentDescription("You");
         target.setBackground(kit.touch(null, 24));
         Kit.role(target, android.widget.Button.class);
@@ -149,7 +197,7 @@ final class Bars {
             name.setGravity(Gravity.CENTER_VERTICAL);
             name.setContentDescription(title + ", choose what to show");
             Kit.role(name, android.widget.Button.class);
-            kit.tap(name, reader::chooseFeed);
+            kit.tap(name, once(reader::chooseFeed));
             bar.addView(new View(app), 2, new LinearLayout.LayoutParams(0, 1, 1));
         }
         return bar;
@@ -162,7 +210,7 @@ final class Bars {
 
     private View[] reading(Kit kit) {
         if (reader.page == null) return new View[0];
-        boolean kept = app.shelf != null && app.shelf.has(reader.currentLink());
+        boolean kept = saved();
         android.widget.ImageButton save = kit.icon("bookmark", kept ? "Saved. Change categories" : "Save", kept ? kit.p.accent : kit.p.ink,
             () -> reader.saveStory(app.shelf != null && app.shelf.has(reader.currentLink())));
         if (kept && save.getDrawable() instanceof Glyph mark) mark.fill(kit.p.accent);
@@ -176,13 +224,15 @@ final class Bars {
 
     /** Finds words in what is already loaded, as they are typed. */
     void find() {
+        if (reader.page == null && !reader.confirmed) { reader.notice("Search opens once this page has loaded"); return; }
         searching = true;
+        headerKey = "";
         header();
         strip();
     }
 
     boolean leaveSearch() {
-        if (!searching) return false;
+        if (!seeking()) return false;
         searching = false;
         InputMethodManager keys = app.getSystemService(InputMethodManager.class);
         keys.hideSoftInputFromWindow(header.getWindowToken(), 0);
@@ -272,11 +322,10 @@ final class Bars {
     /** Tabs under the header. They stay in place while the page below changes, so the line can glide. */
     void strip() {
         String route = reader.destination;
-        boolean ready = reader.page != null || reader.confirmed;
         String[] names = null;
         int at = 0;
         java.util.function.IntConsumer choose = null;
-        if (reader.article || app.owner() == null || searching && reader.inbox()) { /* no tabs */ }
+        if (reader.article || !reader.framed() || seeking() && reader.inbox()) { /* no tabs */ }
         else if (route.equals("/chat") || route.equals("/activity")) {
             String[] kinds = route.equals("/chat") ? CHAT : ACTIVITY;
             names = route.equals("/chat") ? new String[]{"All", "Direct", "Subscriber chats", "Unread"} : kinds;
@@ -305,17 +354,15 @@ final class Bars {
             names = new String[]{"Top", "Bestsellers", "Rising"};
             at = Topics.tab(route);
             choose = i -> go(routes[i]);
-        } else if (MainActivity.isProfile(route) && ready) {
-            // Profile tabs scroll with the page, under the name and the numbers.
-            names = null;
-        }
+        } // Profile tabs scroll with the page, under the name and the numbers.
         if (names == null) {
             stripKey = "";
             strip.removeAllViews();
             strip.setVisibility(View.GONE);
             return;
         }
-        String key = System.identityHashCode(reader.kit) + String.join("|", names) + (Topics.of(route) == null ? route.split("[?]", 2)[0].split("/")[1] : "topic");
+        String key = System.identityHashCode(reader.kit) + String.join("|", names) + (Topics.of(route) != null ? String.join("|", Topics.tabs(Topics.of(route)))
+            : route.startsWith("/search/") ? route.split("[?]", 2)[0] : route.split("/")[1]);
         strip.setVisibility(View.VISIBLE);
         if (key.equals(stripKey) && strip.getChildAt(0) instanceof Kit.Tabs tabs) {
             if (!tabs.tab(at).isSelected()) tabs.select(at, true);
@@ -337,14 +384,24 @@ final class Bars {
     }
 
     /** The dot belongs to the account that was open. */
-    void forget() { if (badges[4] != null) badges[4].setVisibility(View.GONE); }
+    void forget() {
+        searching = false;
+        headerKey = footerKey = mine = "";
+        if (badges[4] != null) badges[4].setVisibility(View.GONE);
+    }
 
     private void footer() {
         Kit kit = reader.kit;
-        boolean show = !reader.article && (reader.page != null || reader.confirmed || app.owner() != null);
+        boolean show = !reader.article && reader.framed();
+        int at = tab(reader.destination);
+        // The dot says something about one account, so it waits for the proof as well.
+        boolean news = at != 4 && known() && (reader.page != null ? reader.page.optBoolean("activityBadge")
+            : badges[4] != null && badges[4].getVisibility() == View.VISIBLE);
+        String key = System.identityHashCode(kit) + "|" + show + "|" + at + "|" + news;
+        if (key.equals(footerKey)) return;
+        footerKey = key;
         footer.setVisibility(show ? View.VISIBLE : View.GONE);
         if (built != kit) build(kit);
-        int at = tab(reader.destination);
         for (int i = 0; i < 5; i++) {
             boolean on = i == at;
             labels[i].setTextColor(on ? kit.p.accent : kit.p.muted);
@@ -356,7 +413,7 @@ final class Bars {
             if (on && lit >= 0 && lit != i) Motion.pop(icons[i]);
         }
         lit = at;
-        if (reader.page != null) badges[4].setVisibility(reader.page.optBoolean("activityBadge") && at != 4 ? View.VISIBLE : View.GONE);
+        badges[4].setVisibility(news ? View.VISIBLE : View.GONE);
         ((View) labels[4].getParent()).setContentDescription(badges[4].getVisibility() == View.VISIBLE ? "Activity, something new" : "Activity");
         footer.invalidate();
     }
