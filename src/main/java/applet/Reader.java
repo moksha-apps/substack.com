@@ -191,7 +191,7 @@ final class Reader {
             show(same);
         } else if (showingWelcome()) welcome();
         else if (lastMessage != null) message(lastMessage, lastRetry, confirmed);
-        else reconnect();
+        else if (unmuted) loud(); else reconnect();
     }
 
     int dp(double value) { return (int) Math.round(value * app.getResources().getDisplayMetrics().density); }
@@ -1097,13 +1097,22 @@ final class Reader {
 
     boolean showingWelcome() { return "Welcome".equals(lastMessage) && page == null; }
 
-    void reconnect() {
+    void reconnect() { stopped("The reader stopped", "Your drafts and saved posts are still on this phone.", "Start again"); }
+
+    void loud() {
+        stopped("This browser can't be muted", "Substack's page could make a sound behind the reader, so it was closed. An update of Android System WebView may help. Your drafts and saved posts are still on this phone.", "Try again");
+        unmuted = true;
+    }
+
+    private boolean unmuted;
+
+    private void stopped(String title, String words, String again) {
         clear();
         destination("/");
         lastMessage = null;
+        unmuted = false;
         bars.draw();
-        stage.show(kit.empty(true, "The reader stopped", "Your drafts and saved posts are still on this phone.",
-            kit.button("Start again", "refresh", Kit.Look.FILLED, false, app::recreate)));
+        stage.show(kit.empty(true, title, words, kit.button(again, "refresh", Kit.Look.FILLED, false, app::recreate)));
     }
 
     // The end of a list

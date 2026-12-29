@@ -521,7 +521,11 @@ public final class MainActivity extends ComponentActivity {
                     root.removeAllViews();
                     signals = client.onSignal(this::signal);
                     client.mount("main", root, reader.screen, reader.paper,
-                        new SiteOptions(false, phone ? null : new DesktopPage()), fault -> fail(generation));
+                        new SiteOptions(false, phone ? null : new DesktopPage()), fault -> {
+                            playback.lost();
+                            fail(generation);
+                        });
+                    // The session has loaded nothing yet, so this comes before its first page.
                     playback.connected();
                     String visit = startupVisit;
                     startupVisit = null;
@@ -849,11 +853,14 @@ public final class MainActivity extends ComponentActivity {
         else {
             reader.message("Opening Substack…", false);
         }
-        CompletableFuture<Boolean> ready = dirty ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
+        boolean loads = dirty;
+        if (loads) playback.loading();
+        CompletableFuture<Boolean> ready = loads ? session.loadPath("main", path) : CompletableFuture.completedFuture(true);
         ready.whenCompleteAsync((ok, error) -> {
             if (!current(ticket)) return;
             if (error != null || !ok) fail(ticket);
             else {
+                if (loads) playback.loaded();
                 // The page before this one could still answer until now, and its proof says nothing about this one.
                 prove(ticket, SystemClock.elapsedRealtime() + 14000);
             }
@@ -1837,18 +1844,21 @@ public final class MainActivity extends ComponentActivity {
     private void visit(String target, String detail, Leaving leave, Runnable shown) {
         boolean entering = "/sign-in".equals(target);
         long ticket = generation;
-        session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(LANDING) : target).whenCompleteAsync((ok, failure) -> {
+        playback.silent(quiet -> {
             if (!current(ticket)) return;
-            if (failure != null || !ok) { fail(ticket); return; }
-            playback.silent(quiet -> {
-                if (!current(ticket)) return;
-                if (quiet) { present(ticket, entering, detail, leave, shown); return; }
-                // Nothing was shown, so nobody can have signed out there.
+            if (!quiet) {
+                // Nothing was loaded or shown, so nobody can have signed out there.
                 if (leave != null && leaving == leave) leaving = null;
                 read(true);
                 playback.unmuted(leave == null ? () -> site(target, detail, null, shown) : null);
-            });
-        }, main);
+                return;
+            }
+            session.loadPath("main", entering ? "/sign-in?redirect=" + android.net.Uri.encode(LANDING) : target).whenCompleteAsync((ok, failure) -> {
+                if (!current(ticket)) return;
+                if (failure != null || !ok) fail(ticket);
+                else present(ticket, entering, detail, leave, shown);
+            }, main);
+        });
     }
 
     private void present(long ticket, boolean entering, String detail, Leaving leave, Runnable shown) {
@@ -1907,6 +1917,12 @@ public final class MainActivity extends ComponentActivity {
         if (leaving != null) { unsure(); return; }
         if (!offline() || !openKept()) unprove();
         reader.message(offline() ? "You’re offline. Check your connection." : "Couldn’t read this page. Check the original on Substack.", true);
+    }
+
+    /** This browser can't mute its pages, and a page behind the reader must never sound. So the page goes. */
+    void unsilenced() {
+        disconnect();
+        if (disconnected) reader.loud();
     }
 
     private void disconnect() {
