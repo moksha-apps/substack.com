@@ -255,7 +255,10 @@ final class Player extends LinearLayout {
         bar.setMinimumHeight(kit.dp(48));
         bar.setContentDescription("Speed");
         box.addView(bar, -1, -2);
-        LinearLayout picks = kit.row();
+        // Five speeds side by side at the usual size. At a large one they take two rows with their full text size.
+        LinearLayout picks = kit.large() ? kit.column() : kit.row();
+        int wide = kit.large() ? 3 : SPEEDS.length;
+        LinearLayout line = picks;
         List<TextView> chips = new java.util.ArrayList<>();
         java.util.function.DoubleConsumer mark = speed -> {
             value.setText(number(speed) + "×");
@@ -267,10 +270,12 @@ final class Player extends LinearLayout {
                 app.playback.speed(Double.parseDouble(speed));
             });
             pick.setPadding(0, 0, 0, 0);
-            chips.add(kit.capped(pick, 14, 1.2f));
+            if (chips.size() % wide == 0 && kit.large()) picks.addView(line = kit.row(), -1, -2);
+            boolean first = chips.size() % wide == 0;
+            chips.add(pick);
             LayoutParams at = new LayoutParams(0, -2, 1);
-            if (chips.size() > 1) at.setMarginStart(kit.dp(6));
-            picks.addView(pick, at);
+            if (!first) at.setMarginStart(kit.dp(6));
+            line.addView(pick, at);
         }
         box.addView(picks, -1, -2);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {

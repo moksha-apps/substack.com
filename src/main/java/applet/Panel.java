@@ -47,6 +47,8 @@ final class Panel {
     private boolean showing, leaving, cancelled, fixed;
     private Runnable dismissed;
     private final Motion.Spring spring;
+    /** The timed movement on its way, if one is. */
+    private android.animation.ValueAnimator driver;
     private final View before;
 
     private Panel(Builder spec) {
@@ -275,6 +277,7 @@ final class Panel {
 
     private final OnBackPressedCallback back = new OnBackPressedCallback(true) {
         @Override public void handleOnBackPressed() { cancel(); }
+        @Override public void handleOnBackStarted(BackEventCompat event) { if (!leaving) takeOver(); }
         @Override public void handleOnBackProgressed(BackEventCompat event) {
             if (leaving || !Motion.on(kit.context)) return;
             float t = event.getProgress();
@@ -286,10 +289,23 @@ final class Panel {
         }
         @Override public void handleOnBackCancelled() {
             if (leaving) return;
+            takeOver();
             body.animate().translationX(0).translationY(0).scaleX(1).scaleY(1).alpha(1).setDuration(Motion.STATE)
                 .setInterpolator(Motion.EASE).setUpdateListener(a -> layer.invalidate()).start();
         }
     };
+
+    /** Only one thing moves the panel. What did so until now stops, and what was still arriving counts as arrived. */
+    private void takeOver() {
+        spring.stop();
+        if (driver != null) driver.cancel();
+        driver = null;
+        body.animate().cancel();
+        if (leaving) return;
+        layer.progress = 1;
+        if (spec.kind == Kind.PAGE) recede(1);
+        layer.invalidate();
+    }
 
     void cancel() {
         if (leaving || cancelled || fixed) return;
@@ -323,6 +339,7 @@ final class Panel {
     }
 
     private void enter() {
+        if (leaving) return;
         switch (spec.kind) {
             case SHEET -> {
                 if (!Motion.on(kit.context)) { layer.progress = 1; spring.snap(0); return; }
@@ -333,14 +350,14 @@ final class Panel {
             case PAGE -> {
                 int from = spec.fades ? 0 : kit.dp(56);
                 body.setTranslationX(from);
-                Motion.run(kit.context, spec.fades ? Motion.STATE : Motion.PAGE, false, t -> {
+                driver = Motion.run(kit.context, spec.fades ? Motion.STATE : Motion.PAGE, false, t -> {
                     if (leaving) return;
                     body.setTranslationX((float) (from * (1 - t)));
                     body.setAlpha((float) Math.min(1, t * 1.6));
                     recede((float) t);
                 }, null);
             }
-            case ASK -> Motion.run(kit.context, Motion.STATE, false, t -> {
+            case ASK -> driver = Motion.run(kit.context, Motion.STATE, false, t -> {
                 if (leaving) return;
                 layer.progress = (float) t;
                 body.setAlpha((float) t);
@@ -365,31 +382,42 @@ final class Panel {
         leaving = true;
         back.remove();
         InputMethodManager keys = kit.context.getSystemService(InputMethodManager.class);
-        if (keys != null && body.findFocus() instanceof EditText) keys.hideSoftInputFromWindow(body.getWindowToken(), 0);
+        View focus = body.findFocus();
+        if (keys != null && focus instanceof EditText) keys.hideSoftInputFromWindow(body.getWindowToken(), 0);
+        // What is on its way out can still be seen, but takes no keys and no accessibility actions.
+        layer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (focus != null) focus.clearFocus();
+        layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        int at = host.indexOfChild(layer);
+        if (at > 0 && at == host.getChildCount() - 1) uncover(host.getChildAt(at - 1));
+        float shade = layer.progress;
+        takeOver();
         switch (spec.kind) {
             case SHEET -> {
                 if (!Motion.on(kit.context) || body.getHeight() == 0) { finish(); break; }
                 float from = body.getTranslationY();
-                spring.stop();
                 if (speed > 400) { spring.to(body.getHeight(), speed, this::finish); break; }
-                Motion.run(kit.context, Motion.SHEET_OUT, true, t -> {
+                driver = Motion.run(kit.context, Motion.SHEET_OUT, true, t -> {
                     body.setTranslationY((float) (from + (body.getHeight() - from) * t));
                     layer.invalidate();
                 }, this::finish);
             }
             case PAGE -> {
                 float from = body.getTranslationX(), alpha = body.getAlpha();
-                Motion.run(kit.context, Motion.PAGE_OUT, true, t -> {
+                driver = Motion.run(kit.context, Motion.PAGE_OUT, true, t -> {
                     body.setTranslationX((float) (from + (kit.dp(56) - from) * t));
                     body.setAlpha((float) (alpha * (1 - t)));
                     recede((float) (1 - t));
                 }, this::finish);
             }
-            case ASK -> Motion.run(kit.context, Motion.PRESS, true, t -> {
-                layer.progress = (float) (1 - t);
-                body.setAlpha((float) (1 - t));
-                layer.invalidate();
-            }, this::finish);
+            case ASK -> {
+                float alpha = body.getAlpha();
+                driver = Motion.run(kit.context, Motion.PRESS, true, t -> {
+                    layer.progress = (float) (shade * (1 - t));
+                    body.setAlpha((float) (alpha * (1 - t)));
+                    layer.invalidate();
+                }, this::finish);
+            }
         }
         settle();
     }
@@ -418,16 +446,30 @@ final class Panel {
         host.removeView(layer);
         if (spec.tint != null) icons(spec.app, kit, false);
         int top = host.getChildCount() - 1;
-        if (top >= 0) {
-            View under = host.getChildAt(top);
-            Integer old = covered.remove(under);
-            if (old != null) under.setImportantForAccessibility(old);
-        }
+        if (top >= 0) uncover(host.getChildAt(top));
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
     }
 
+    private static void uncover(View under) {
+        Integer old = covered.remove(under);
+        if (old != null) under.setImportantForAccessibility(old);
+    }
+
+    /** Whether a view sits in a panel that is on its way out. A service can still reach a button it found before. */
+    static boolean left(View view) {
+        for (Object at = view; at instanceof View one; at = one.getParent())
+            if (one instanceof Layer layer) return layer.left();
+        return false;
+    }
+
     private final class Layer extends FrameLayout {
+        boolean left() { return leaving; }
+
+        @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+            return leaving && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK || super.dispatchKeyEvent(event);
+        }
+
         float progress;
         private float downX, downY;
         private boolean dragging;

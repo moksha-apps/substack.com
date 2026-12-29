@@ -201,7 +201,7 @@ final class Cards {
         LinearLayout names = kit.column();
         TextView name = Kit.clamp(kit.text(author.isBlank() ? "Substack" : author, 15, 700, kit.p.heading), 2);
         names.addView(name);
-        if (!about.isEmpty()) names.addView(Kit.clamp(kit.text(about, 13, 400, kit.p.muted), 1));
+        if (!about.isEmpty()) names.addView(kit.roomy(kit.text(about, 13, 400, kit.p.muted), 1));
         if (!row.optString("profile").isEmpty()) {
             names.setContentDescription(join(author, about, "Open profile"));
             names.setOnClickListener(v -> openPerson(row, face));
@@ -282,7 +282,7 @@ final class Cards {
             LinearLayout top = kit.row();
             top.setGravity(Gravity.CENTER_VERTICAL);
             top.addView(face(row.optString("logo", row.optString("avatar")), author, 20, row.optString("logo").isEmpty()));
-            TextView name = Kit.clamp(kit.text(author, 13, 500, kit.p.soft), 1);
+            TextView name = kit.roomy(kit.text(author, 13, 500, kit.p.soft), 1);
             name.setPadding(kit.dp(8), 0, kit.dp(6), 0);
             top.addView(name, new LinearLayout.LayoutParams(-2, -2));
             if (reader.inbox() && !read && row.optBoolean("unread", true) && !reader.destination.equals("/inbox/history") && !reader.destination.equals("/inbox/saved")) {
@@ -452,8 +452,8 @@ final class Cards {
         line.addView(face(row.optString("avatar"), title, 44, !row.optString("category").equals("Subscriber")));
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(13), 0, kit.dp(8), 0);
-        words.addView(Kit.clamp(kit.text(title, 15.5f, unread ? 700 : 500, kit.p.heading), detail.isEmpty() ? 3 : 1));
-        if (!detail.isEmpty()) words.addView(Kit.clamp(kit.text(detail, 14, 400, unread ? kit.p.ink : kit.p.muted), 1));
+        words.addView(kit.roomy(kit.text(title, 15.5f, unread ? 700 : 500, kit.p.heading), detail.isEmpty() ? 3 : 1));
+        if (!detail.isEmpty()) words.addView(kit.roomy(kit.text(detail, 14, 400, unread ? kit.p.ink : kit.p.muted), 1));
         line.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         LinearLayout side = kit.column();
         side.setGravity(Gravity.END);
@@ -513,7 +513,7 @@ final class Cards {
             expand.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             expand.setPadding(kit.dp(73), 0, kit.dp(16), 0);
             expand.setOnClickListener(v -> {
-                boolean open = more.getVisibility() == View.GONE;
+                boolean open = !Motion.open(more);
                 Motion.expand(more, open);
                 expand.setText(open ? "Hide the others" : label);
             });

@@ -156,7 +156,7 @@ final class Crowd {
         top.addView(reader.cards.face(row.optString("avatar"), row.optString("author"), 40, true));
         LinearLayout names = kit.column();
         names.setPadding(kit.dp(12), 0, 0, 0);
-        names.addView(Kit.clamp(kit.text(row.optString("author"), 15, 700, kit.p.heading), 1));
+        names.addView(kit.roomy(kit.text(row.optString("author"), 15, 700, kit.p.heading), 1));
         if (row.optLong("stamp") > 0) names.addView(kit.text(Story.date(row.optLong("stamp")), 13, 400, kit.p.muted));
         top.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         box.addView(top);

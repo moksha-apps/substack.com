@@ -215,18 +215,10 @@ final class Talk {
         foot.addView(box, -1, -2);
         if (off) { box.addView(kit.note("Comments are closed. You can still read them.")); return; }
         if (locked && !allowed.equals("only_paid")) {
-            LinearLayout line = kit.row();
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.addView(kit.note("Substack doesn't let this account comment here."), new LinearLayout.LayoutParams(0, -2, 1));
-            line.addView(kit.button("See why", "globe", Kit.Look.PLAIN, true, () -> app.verifiedVisit(null, "Open the comments to see who can write")));
-            box.addView(line);
+            box.addView(kit.beside(kit.note("Substack doesn't let this account comment here."), kit.button("See why", "globe", Kit.Look.PLAIN, true, () -> app.verifiedVisit(null, "Open the comments to see who can write"))));
         }
         if (allowed.equals("only_paid")) {
-            LinearLayout line = kit.row();
-            line.setGravity(Gravity.CENTER_VERTICAL);
-            line.addView(kit.note("Only paid subscribers can comment."), new LinearLayout.LayoutParams(0, -2, 1));
-            line.addView(kit.button("See plans", null, Kit.Look.PLAIN, true, reader.story::plans));
-            box.addView(line);
+            box.addView(kit.beside(kit.note("Only paid subscribers can comment."), kit.button("See plans", null, Kit.Look.PLAIN, true, reader.story::plans)));
         }
         if (locked && !hasDraft("original")) return;
         TextView write = kit.text(hasDraft("original") ? "Continue your comment" : "Write a comment", 16, 400, kit.p.muted);
@@ -266,9 +258,9 @@ final class Talk {
         who.addView(reader.cards.face(row.optString("avatar"), author, depth > 0 ? 32 : 40, true));
         LinearLayout names = kit.column();
         names.setPadding(kit.dp(11), 0, 0, 0);
-        names.addView(Kit.clamp(kit.text(author, 15, 700, kit.p.heading), 1));
+        names.addView(kit.roomy(kit.text(author, 15, 700, kit.p.heading), 1));
         String about = Cards.join(row.optBoolean("pinned") ? "Pinned" : "", row.optBoolean("writer") ? "Writer" : "", ago(row.optLong("stamp"), System.currentTimeMillis()));
-        if (!about.isEmpty()) names.addView(Kit.clamp(kit.text(about, 13, 400, kit.p.muted), 1));
+        if (!about.isEmpty()) names.addView(kit.roomy(kit.text(about, 13, 400, kit.p.muted), 1));
         who.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
         if (!row.optString("profile").isEmpty()) {
             who.setContentDescription(Cards.join(author, about, "Open profile"));

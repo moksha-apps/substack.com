@@ -40,6 +40,20 @@ final class Kit {
 
     Typeface mono() { return p.warm ? Fonts.mono(context) : Typeface.MONOSPACE; }
 
+    /** Whether the person reads at a size where words no longer fit beside a button. */
+    boolean large() { return context.getResources().getConfiguration().fontScale > 1.3f; }
+
+    /** One more line for the same words at a large size. */
+    TextView roomy(TextView label, int lines) { return clamp(label, large() ? lines + 1 : lines); }
+
+    /** Words with a button after them, or below them at a large size. */
+    LinearLayout beside(View words, View button) {
+        LinearLayout group = large() ? column() : row();
+        group.addView(words, new LinearLayout.LayoutParams(large() ? -1 : 0, -2, large() ? 0 : 1));
+        group.addView(button, new LinearLayout.LayoutParams(-2, -2));
+        return group;
+    }
+
     LinearLayout column() {
         LinearLayout group = new LinearLayout(context);
         group.setOrientation(LinearLayout.VERTICAL);
@@ -140,7 +154,7 @@ final class Kit {
     <T extends View> T tap(T view, Runnable action) {
         view.setFocusable(true);
         view.setBackground(touch(view.getBackground(), 0));
-        view.setOnClickListener(v -> action.run());
+        view.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return view;
     }
 
@@ -173,7 +187,7 @@ final class Kit {
         key.setBackground(touch(null, 3));
         key.setPadding(0, 0, 0, 0);
         key.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(48)));
-        key.setOnClickListener(v -> action.run());
+        key.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return Motion.press(key);
     }
 
@@ -204,7 +218,7 @@ final class Kit {
         }
         key.setFocusable(true);
         role(key, Button.class);
-        key.setOnClickListener(v -> action.run());
+        key.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return Motion.press(key);
     }
 
@@ -276,7 +290,7 @@ final class Kit {
         chip.setSelected(on);
         chip.setFocusable(true);
         role(chip, Button.class);
-        chip.setOnClickListener(v -> action.run());
+        chip.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return Motion.press(chip);
     }
 

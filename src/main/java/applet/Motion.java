@@ -86,6 +86,12 @@ final class Motion {
 
         @Override public void doFrame(long now) {
             if (!running) return;
+            if (!on(view.getContext())) { // Animations were turned off on the way.
+                Runnable done = rest;
+                snap(target);
+                if (done != null) done.run();
+                return;
+            }
             double dt = last == 0 ? 1 / 120d : Math.min(.05, (now - last) / 1e9);
             last = now;
             double offset = value - target, push = speed + omega * offset, decay = Math.exp(-omega * dt);
@@ -105,13 +111,16 @@ final class Motion {
         }
     }
 
+    /** Its end runs once it arrives. One that is cancelled was replaced, so it says nothing more. */
     static ValueAnimator run(Context context, long time, boolean leaving, DoubleConsumer frame, Runnable end) {
         ValueAnimator animation = ValueAnimator.ofFloat(0, 1);
         animation.setDuration(on(context) ? time : 0);
         animation.setInterpolator(leaving ? LEAVE : EASE);
         animation.addUpdateListener(a -> frame.accept((float) a.getAnimatedValue()));
         animation.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator done) { if (end != null) end.run(); }
+            private boolean replaced;
+            @Override public void onAnimationCancel(Animator done) { replaced = true; }
+            @Override public void onAnimationEnd(Animator done) { if (end != null && !replaced) end.run(); }
         });
         animation.start();
         return animation;
@@ -160,43 +169,53 @@ final class Motion {
         }).start();
     }
 
+    /** What each section or card is on its way to. The latest request decides and goes on from where the last one was. */
+    private static final java.util.WeakHashMap<View, Fold> FOLDS = new java.util.WeakHashMap<>();
+    private static final class Fold { ValueAnimator by; boolean open; double at; }
+
+    private static void fold(View view, boolean open, DoubleConsumer size, Runnable rest) {
+        Fold fold = FOLDS.remove(view);
+        if (fold == null) { fold = new Fold(); fold.at = view.getVisibility() == View.VISIBLE ? 1 : 0; }
+        else fold.by.cancel();
+        Runnable end = () -> {
+            FOLDS.remove(view);
+            rest.run();
+            view.setAlpha(1);
+            view.setVisibility(open ? View.VISIBLE : View.GONE);
+            view.requestLayout();
+        };
+        if (!on(view.getContext()) || !view.isLaidOut() && view.getParent() == null) { end.run(); return; }
+        Fold now = fold;
+        double from = fold.at, to = open ? 1 : 0;
+        now.open = open;
+        view.setVisibility(View.VISIBLE);
+        FOLDS.put(view, now);
+        now.by = run(view.getContext(), STATE, !open, t -> {
+            now.at = from + (to - from) * t;
+            size.accept(now.at);
+            view.setAlpha((float) now.at);
+            view.requestLayout();
+        }, end);
+    }
+
+    /** Whether a section is open or on its way there. */
+    static boolean open(View view) {
+        Fold moving = FOLDS.get(view);
+        return moving != null ? moving.open : view.getVisibility() == View.VISIBLE;
+    }
+
     /** Opens or closes a section without moving what is above it. */
     static void expand(View view, boolean open) {
-        if (open == (view.getVisibility() == View.VISIBLE)) return;
-        if (!on(view.getContext()) || !view.isLaidOut() && view.getParent() == null) {
-            view.setVisibility(open ? View.VISIBLE : View.GONE);
-            return;
-        }
+        if (open == open(view)) return;
         int width = view.getParent() instanceof View parent ? parent.getWidth() : 0;
         view.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), 0);
         int full = view.getMeasuredHeight();
-        view.setVisibility(View.VISIBLE);
-        run(view.getContext(), STATE, !open, at -> {
-            view.getLayoutParams().height = Math.max(1, (int) (full * (open ? at : 1 - at)));
-            view.setAlpha((float) (open ? at : 1 - at));
-            view.requestLayout();
-        }, () -> {
-            view.getLayoutParams().height = -2;
-            view.setAlpha(1);
-            if (!open) view.setVisibility(View.GONE);
-            view.requestLayout();
-        });
+        fold(view, open, at -> view.getLayoutParams().height = Math.max(1, (int) (full * at)), () -> { if (view.getLayoutParams() != null) view.getLayoutParams().height = -2; });
     }
 
     /** The same for a card in a sideways row: its neighbours close the gap. */
     static void slot(View card, int width, boolean open) {
-        if (!on(card.getContext())) { card.setVisibility(open ? View.VISIBLE : View.GONE); return; }
-        card.setVisibility(View.VISIBLE);
-        run(card.getContext(), STATE, !open, at -> {
-            card.getLayoutParams().width = Math.max(1, (int) (width * (open ? at : 1 - at)));
-            card.setAlpha((float) (open ? at : 1 - at));
-            card.requestLayout();
-        }, () -> {
-            card.getLayoutParams().width = width;
-            card.setAlpha(1);
-            if (!open) card.setVisibility(View.GONE);
-            card.requestLayout();
-        });
+        fold(card, open, at -> card.getLayoutParams().width = Math.max(1, (int) (width * at)), () -> { if (card.getLayoutParams() != null) card.getLayoutParams().width = width; });
     }
 
     /** Digits roll in the direction of the change. */

@@ -296,7 +296,9 @@ final class Reader {
         notice("Removed from suggestions", "Undo", () -> {
             if (markStore == null || !owner.equals(anchorOwner) || !confirmed()) return;
             remove(person, false);
-            Motion.slot(card, dp(168), true);
+            // The row may have been drawn again without this card since.
+            if (card.isAttachedToWindow()) Motion.slot(card, dp(168), true);
+            else if (page != null && page.optJSONArray("people") != null) redraw();
         });
     }
 

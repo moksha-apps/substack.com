@@ -58,8 +58,8 @@ final class You {
         me.addView(reader.cards.face(reader.myFace(), reader.myName(), 52, true));
         LinearLayout words = kit.column();
         words.setPadding(kit.dp(14), 0, 0, 0);
-        words.addView(Kit.clamp(kit.text(!reader.myName().equals("You") ? reader.myName() : known ? reader.myPath().substring(2)
-            : "Account " + reader.slot, 18, 700, kit.p.heading), 1));
+        words.addView(kit.roomy(kit.text(!reader.myName().equals("You") ? reader.myName() : known ? reader.myPath().substring(2)
+            : "Account " + reader.slot, 18, 700, kit.p.heading), 2));
         words.addView(kit.text(known ? "See your profile" : app.owner() == null ? "Not signed in" : "Signed in", 14, 500, kit.p.accent));
         me.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
         me.addView(kit.chevron());
