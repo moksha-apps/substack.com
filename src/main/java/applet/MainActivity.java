@@ -585,21 +585,29 @@ public final class MainActivity extends ComponentActivity {
                 playback.revoked();
             }
             if (lost || account.getVerified() && epoch != null && !epoch.equals(account.getEpoch())) {
-                rememberEditor();
-                loseProof();
-                // A document transition retires the old proof. Reloading here can
-                // repeatedly interrupt the replacement document before it settles.
-                long ticket = generation;
-                reader.message("Checking your account…", false);
-                if (stopping) { /* The next start asks again. */ }
-                else if (++proofAttempts <= 2) {
-                    handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), 800);
-                } else {
-                    playback.leave();
-                    reader.message("Check your sign-in", true);
-                }
+                askOnceMore(!stopping);
             }
             epoch = account.getVerified() ? account.getEpoch() : null;
+        }
+    }
+
+    /**
+     * Nothing proves the account at this moment, so what was private is hidden, and the page is asked again. The bars
+     * stay, and the list is still built for when the same account answers. A document that is being replaced retires
+     * the proof without anyone signing out. Loading it again here could keep interrupting the one that takes its place.
+     */
+    private void askOnceMore(boolean now) {
+        rememberEditor();
+        loseProof();
+        long ticket = generation;
+        reader.message("Checking your account…", false);
+        if (!now) return; // The next start asks again.
+        // Mostly the next document answers at once. One that keeps changing gets more time after each loss.
+        if (++proofAttempts <= 4)
+            handler.postDelayed(() -> prove(ticket, SystemClock.elapsedRealtime() + 14000), proofAttempts == 1 ? 100 : proofAttempts == 2 ? 400 : 800);
+        else {
+            playback.leave();
+            reader.message("Check your sign-in", true);
         }
     }
 
@@ -1000,12 +1008,15 @@ public final class MainActivity extends ComponentActivity {
             long now = SystemClock.elapsedRealtime();
             if (outSince == 0) outSince = now;
             // The site can draw its public page for a moment before it fills in the account.
-            if (now - outSince >= 4000) signedOut(); else handler.postDelayed(() -> prove(ticket, deadline), 600);
+            if (now - outSince >= 4000) signedOut(); else handler.postDelayed(() -> prove(ticket, deadline), pace(deadline));
         }, main);
     }
 
+    /** A page that has just arrived names its account within moments, so it is asked often at first and less later. */
+    private static long pace(long deadline) { return deadline - SystemClock.elapsedRealtime() > 11000 ? 150 : 600; }
+
     private void unproved(long ticket, long deadline) {
-        if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), 600);
+        if (SystemClock.elapsedRealtime() < deadline) handler.postDelayed(() -> prove(ticket, deadline), pace(deadline));
         else if (leaving != null) unsure();
         else if (out && path.equals("/")) return;
         else {
@@ -1117,7 +1128,9 @@ public final class MainActivity extends ComponentActivity {
                 }
                 session.accountScope("main").whenCompleteAsync((scope, error) -> {
                     if (revision != feedRevision || !current(ticket) || sequence != delivery) return;
-                    if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
+                    // No answer isn't another account. The page may just be between two documents.
+                    if (error == null && scope.isEmpty() && !offline() && leaving == null) askOnceMore(true);
+                    else if (error != null || !scope.filter(owner::equals).isPresent()) fail(ticket);
                     else {
                         if (page.optJSONArray("rows") != null && page.optJSONArray("rows").length() > 0)
                             expanding = retryExpansion = false;
