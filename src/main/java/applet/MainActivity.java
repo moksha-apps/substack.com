@@ -210,6 +210,8 @@ public final class MainActivity extends ComponentActivity {
     /** The sign-in page was opened and no account has been proved since. */
     private boolean signing;
     boolean started, website, switching;
+    /** Nothing covers the window. Android can take the proof away while it leaves the screen, before onStop. */
+    boolean front;
     private boolean disconnected, dirty;
     long generation;
     private long delivery;
@@ -644,6 +646,7 @@ public final class MainActivity extends ComponentActivity {
                     reader.wipe();
                     reader.message("Checking your account…", false);
                 }
+                if (offline()) playback.lapse();
                 if (error != null || offline()) { outSince = 0; unproved(ticket, deadline); }
                 else askSignedOut(ticket, deadline);
                 return;
@@ -1623,12 +1626,14 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
+        front = false;
         rememberEditor();
         super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        front = true;
         // A brief interruption may have left the editor open.
         if (observedScope != null && (reader.talk.editing() || (articleDraft != null && articleDraft.editing()) ||
                 (draft != null && draft.editing()))) {

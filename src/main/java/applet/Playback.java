@@ -531,14 +531,22 @@ final class Playback implements Tape.Screen {
         Positions.forget(owner);
     }
 
-    /** The account behind the page is proved, so its player may be shown. */
+    /** Shows the player of this account. Up next and what was heard come back only when the account is proved. */
     void attach(String owner) {
-        tape.owner(owner);
+        tape.owner(owner, owner.equals(app.owner()));
         tape.show(this);
+        tape.restore();
     }
 
-    /** No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. */
+    /** Substack can't say who is here. */
+    void lapse() { tape.lapse(); }
+
+    /**
+     * No account is proved, so the player is not shown. What plays goes on if it has controls elsewhere. A window that
+     * only leaves the screen says nothing about the account, so Up next goes on behind it.
+     */
     void aside() {
+        if (app.front) lapse();
         if (!tape.on()) stop();
         tape.hide(this);
         if (local) clear();
@@ -621,6 +629,11 @@ final class Playback implements Tape.Screen {
     }
 
     @Override public void elsewhere(List<String> links, int at, boolean asked) {
+        if (!reader.proven()) {
+            tape.park(null, links, at);
+            reader.notice("This episode plays on its own page once Substack confirms your account");
+            return;
+        }
         if (asked) playPages(links, at);
         else reader.notice("The next episode plays on its own page", "Open", () -> {
             if (tape.on()) stop();

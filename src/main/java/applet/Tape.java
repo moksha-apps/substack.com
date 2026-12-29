@@ -52,7 +52,7 @@ final class Tape {
     private final LinkedHashMap<String, JSONObject> queue = new LinkedHashMap<>();
     /** Skipped before they were heard. They stay in Up next but this run doesn't come back to them. */
     private final Set<String> skipped = new HashSet<>();
-    private final Runnable beat = this::beat, slow = this::broke, doze = this::doze;
+    private final Runnable beat = this::beat, slow = this::broke, doze = this::doze, patience = this::settle;
     private final BroadcastReceiver unplugged = new BroadcastReceiver() {
         @Override public void onReceive(Context from, Intent intent) {
             if (AudioManager.ACTION_AUDIO_BECOMING_NOISY.equals(intent.getAction())) command("pause");
@@ -92,6 +92,12 @@ final class Tape {
     private Positions places;
     /** Started while no account was proved. It then neither shows nor changes what was heard before or waits in Up next. */
     private boolean apart;
+    /** Whether the owner is still proved. Without it what plays may finish, but Up next, positions and marks wait. */
+    private boolean proven;
+    /** This episode began while the owner was not proved, so it still has to leave Up next. */
+    private boolean owed;
+    /** This episode ended while the owner was not proved, and what follows it waits. */
+    private boolean over;
     private LocalAudio audio;
     /** The episode in the player, also while it loads or after it failed. */
     private JSONObject row;
@@ -125,13 +131,36 @@ final class Tape {
 
     // Whose it is and what comes next
 
-    /** An account was proved. What played for another one ends here. */
-    void owner(String next) {
-        if (next.equals(owner)) return;
-        leave();
-        owner = next;
-        places = Positions.of(context, next);
+    /** Whose sound this is from here on, and whether that was proved just now. What played for another one ends here. */
+    void owner(String next, boolean sure) {
+        if (!next.equals(owner)) {
+            leave();
+            owner = next;
+            places = Positions.of(context, next);
+        }
+        if (sure) proven = true; else lapse();
     }
+
+    /** The owner is no longer proved. The episode may finish, and nothing of the owner's is used or changed until then. */
+    void lapse() {
+        if (!proven) return;
+        proven = false;
+        if (places != null) places.save();
+        if (watch != null) watch.run(); // Next goes from the controls outside too.
+    }
+
+    /** The same owner is proved again, so what waited for that goes on. */
+    void restore() {
+        if (!on() || !personal()) return;
+        if (owed) leaveQueue(Downloads.id(row));
+        owed = false;
+        if (over && wants(plays)) next(false);
+        else if (watch != null) watch.run();
+    }
+
+    private boolean personal() { return proven && !apart; }
+    /** What follows belongs to an owner who is not proved now. A list started without an account has none. */
+    private boolean locked() { return !proven && !apart; }
 
     /** The account is gone, and with it everything that belonged to it. */
     void leave() {
@@ -141,6 +170,7 @@ final class Tape {
         parted = null;
         owner = null;
         places = null;
+        proven = false;
     }
 
     boolean of(String account) { return account.equals(owner); }
@@ -156,7 +186,7 @@ final class Tape {
         if (on() && watch != null) watch.run(); // Next can come or go with the list.
     }
 
-    boolean hasNext() { return !ahead.isEmpty() || following() != null; }
+    boolean hasNext() { return !locked() && (!ahead.isEmpty() || following() != null); }
 
     private String following() {
         if (apart) return null;
@@ -194,6 +224,7 @@ final class Tape {
 
     /** The next episode, asked for from outside the applet, where no page can open. */
     void skip() {
+        if (locked()) return;
         ask();
         wanted = true;
         held = false;
@@ -231,7 +262,7 @@ final class Tape {
         catch (JSONException impossible) { throw new AssertionError(impossible); }
         from = at;
         turn = java.util.UUID.randomUUID().toString();
-        begun = broken = away = false;
+        begun = broken = away = owed = over = false;
         stored = kept != null;
         open = false;
         page = List.of();
@@ -313,7 +344,7 @@ final class Tape {
         page = List.of();
         turn = java.util.UUID.randomUUID().toString();
         from = at;
-        begun = broken = stored = open = asked = wanted = false;
+        begun = broken = stored = open = asked = wanted = owed = over = false;
         away = true;
         if (screen != null) screen.turned();
         report();
@@ -323,8 +354,8 @@ final class Tape {
     void show(Screen next) {
         boolean same = screen == next;
         screen = next;
-        List<String> rest = page;
-        page = List.of();
+        List<String> rest = proven ? page : List.of();
+        if (proven) page = List.of();
         if (!rest.isEmpty()) next.elsewhere(rest, pageAt, false);
         if (!on() || same) return;
         next.turned();
@@ -348,7 +379,7 @@ final class Tape {
     }
 
     private void load(String source) {
-        EpisodeProgress.Position at = apart ? null : places.get(row);
+        EpisodeProgress.Position at = personal() ? places.get(row) : null;
         if (from < 0) from = at == null || at.ended() ? 0 : at.elapsed();
         try { audio = new LocalAudio(context, source, from, rate(), beat, this::focused); }
         catch (IOException unreadable) { broke(); return; }
@@ -372,7 +403,7 @@ final class Tape {
         if (audio.ready()) handler.removeCallbacks(slow);
         if (audio.ended()) {
             report();
-            if (lastEpisode) end(); else next(false);
+            if (lastEpisode) end(); else if (locked()) await(); else next(false);
             return;
         }
         if (sleepAt > 0 && audio.running() && SystemClock.elapsedRealtime() >= sleepAt) { doze(); return; }
@@ -396,8 +427,24 @@ final class Tape {
             if (screen != null) screen.say("Another app is using the sound");
         } else if (!begun) {
             begun = true;
-            if (!apart) leaveQueue(Downloads.id(row));
+            if (personal()) leaveQueue(Downloads.id(row)); else owed = !apart;
         }
+    }
+
+    /** The episode is over while nobody is proved. What follows waits a moment for its owner, then for the person. */
+    private void await() {
+        if (ahead.isEmpty() && following() == null) { end(); return; }
+        hush();
+        from = 0;
+        over = true;
+        handler.postDelayed(patience, PATIENCE);
+        report();
+    }
+
+    private void settle() {
+        callOff();
+        wanted = false;
+        report();
     }
 
     /** An episode leaves Up next once it is heard. The library may be closed, so the change waits for it. */
@@ -431,7 +478,7 @@ final class Tape {
             case "resume" -> {
                 ask();
                 asked = true;
-                if (broken) { turn(row, from, true); return; }
+                if (broken || over) { turn(row, from, true); return; }
                 if (sleepAt > 0 && SystemClock.elapsedRealtime() >= sleepAt) awake();
                 wanted = true;
                 held = false;
@@ -459,7 +506,7 @@ final class Tape {
     }
 
     private void broke() {
-        if (begun) from = apart ? state.optInt("elapsed") : -1; // The last place that was written down.
+        if (begun) from = personal() ? -1 : state.optInt("elapsed"); // The last place that was written down.
         hush();
         broken = true;
         wanted = false;
@@ -473,6 +520,7 @@ final class Tape {
         held = false;
         handler.removeCallbacks(beat);
         handler.removeCallbacks(slow);
+        handler.removeCallbacks(patience);
         if (audio != null) audio.close();
         audio = null;
         if (places != null) places.save();
@@ -483,7 +531,7 @@ final class Tape {
         hush();
         ahead.clear();
         listen(false);
-        wanted = broken = away = false;
+        wanted = broken = away = owed = over = false;
         boolean was = on();
         row = null;
         state = new JSONObject();
@@ -541,7 +589,7 @@ final class Tape {
                 .put("elapsed", audio == null ? Math.max(0, from) : audio.elapsed())
                 .put("duration", ready ? audio.duration() : row.optInt("seconds"));
         } catch (JSONException impossible) { throw new AssertionError(impossible); }
-        if (begun && ready && !apart) places.observe(row.optString("target"), key(), state);
+        if (begun && ready && personal()) places.observe(row.optString("target"), key(), state);
         if (ended) return;
         this.state = state;
         if (screen != null) screen.heard(state);
