@@ -190,6 +190,7 @@ final class Stream extends MediaDataSource {
             skip(from);
             return;
         }
+        tidy(); // The player may have been away for long, and then nobody is at the other end any more.
         if (aside != null && aside.place == from) {
             Line back = aside;
             aside = line;
@@ -264,12 +265,15 @@ final class Stream extends MediaDataSource {
             line.place += got;
         }
         line.used = now();
-        // One that was left for long, or has nothing more to send, isn't kept open.
-        if (aside != null && (aside.place >= size || line.used - aside.used > IDLE)) {
-            call.shut(aside.connection);
-            aside = null;
-        }
+        tidy();
         return bytes;
+    }
+
+    /** A connection that was left for long, or has nothing more to send, isn't kept open. */
+    private void tidy() {
+        if (aside == null || aside.place < size && now() - aside.used <= IDLE) return;
+        call.shut(aside.connection);
+        aside = null;
     }
 
     /** Leaves the connection that is read from open for a while, and lets go of the one that waited before it. */
