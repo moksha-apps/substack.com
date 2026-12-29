@@ -277,12 +277,14 @@ final class Sound {
 
     /**
      * Pause or Stop from the notification, a headset or another device. The controls were drawn for one episode, but
-     * the command is for whatever has the sound now, also when that is only getting ready.
+     * the command is for whatever has the sound now, also when that is only getting ready. Returns who was told.
      */
-    void silence(boolean stop) {
-        if (stop) { stop(); return; }
+    Holder silence(boolean stop) {
+        Holder who = holder;
+        if (stop) { stop(); return who; }
         calm();
-        if (holder != null) holder.pause();
+        if (who != null) who.pause();
+        return who;
     }
 
     private void retry() {

@@ -131,11 +131,12 @@ public final class PlaybackService extends Service {
 
     /**
      * Pause and Stop go to whatever has the sound now, before anything here looks at the episode. That can be over
-     * already while the phone's voice gets ready. An episode that waits for Play has no sound, so it is told here.
+     * already while the phone's voice gets ready. An episode that waits for Play has no sound, so it is told here, and
+     * one that had the sound isn't told twice.
      */
     private void silence(String operation) {
-        sound.silence(operation.equals("stop"));
-        if (closing || !tape.on()) return;
+        Sound.Holder told = sound.silence(operation.equals("stop"));
+        if (told == tape || closing || !tape.on()) return;
         if (operation.equals("stop")) tape.end(); else tape.command("pause");
     }
 
