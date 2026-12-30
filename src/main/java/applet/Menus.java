@@ -270,6 +270,7 @@ final class Menus {
         int backs = picture.isEmpty() ? PICTURE : names.length;
         Bitmap[] made = new Bitmap[1], photo = new Bitmap[1];
         boolean[] waits = new boolean[2];
+        int[] latest = {0};
         LinearLayout box = kit.column();
         ImageView preview = new ImageView(app);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -287,6 +288,10 @@ final class Menus {
         Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Save as image").setView(box)
             .setNegativeButton("Share", (d, i) -> { if (made[0] != null) app.shareImage(made[0]); })
             .setPositiveButton("Save picture", (d, i) -> { if (made[0] != null) app.exportImage(made[0]); }).create();
+        Runnable ready = () -> {
+            for (int side : new int[]{Panel.POSITIVE, Panel.NEGATIVE})
+                if (sheet.getButton(side) != null) Kit.enable(sheet.getButton(side), made[0] != null);
+        };
         draw[0] = () -> {
             choices.removeAllViews();
             View[] colors = new View[backs], forms = new View[shapes.length];
@@ -314,15 +319,18 @@ final class Menus {
             for (int i = 0; i < shapes.length; i++) { int n = i; forms[i] = kit.chip(shapes[i], pick[1] == i, false, () -> { pick[1] = n; draw[0].run(); }); }
             choices.addView(kit.chips(colors));
             choices.addView(kit.chips(forms));
+            // Until the chosen picture is drawn nothing can leave, or the one before it would be sent.
+            int turn = ++latest[0];
+            made[0] = null;
+            ready.run();
             QuoteImage.Look base = looks[pick[0]];
             app.prepareQuote(words, source, new QuoteImage.Look(base.fill(), base.ink(), base.accent(), ratios[pick[1]]), pick[0] == PICTURE ? photo[0] : null, image -> {
-                if (!sheet.isShowing()) return;
-                made[0] = image;
+                if (!sheet.isShowing() || turn != latest[0]) return;
+                // While the background still loads, the earlier one is only shown.
+                made[0] = waits[0] ? null : image;
                 preview.setImageBitmap(image);
                 small.setVisibility(image == null ? View.VISIBLE : View.GONE);
-                TextView save = sheet.getButton(Panel.POSITIVE);
-                if (save != null) Kit.enable(save, image != null);
-                if (sheet.getButton(Panel.NEGATIVE) != null) Kit.enable(sheet.getButton(Panel.NEGATIVE), image != null);
+                ready.run();
             });
         };
         reader.contents = sheet;
