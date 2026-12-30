@@ -34,11 +34,23 @@ final class Topics {
 
     private final Reader reader;
     private final MainActivity app;
-    /** The first bestsellers of the topic Explore shows, as Substack lists them for everyone. */
-    private JSONArray best;
-    private boolean asked;
-    private LinearLayout ranked;
-    /** Which of them were marked as subscribed when they were drawn. */
+    /** A ranking of the topic Explore shows, as Substack lists it for everyone, and the place it is drawn in. */
+    private static final class Ranking {
+        final String title, kind;
+        JSONArray items;
+        boolean asked;
+        LinearLayout box;
+
+        Ranking(String title, String kind) {
+            this.title = title;
+            this.kind = kind;
+        }
+
+        String route() { return "/leaderboard/" + ALL[0].slug + "/" + kind; }
+    }
+
+    private final Ranking best = new Ranking("Bestsellers", "paid"), rising = new Ranking("Rising", "rising");
+    /** Which bestsellers were marked as subscribed when they were drawn. */
     private String marked = "";
 
     Topics(Reader reader, MainActivity app) {
@@ -109,12 +121,12 @@ final class Topics {
         Kit kit = reader.kit;
         if (route.equals("/explore")) {
             finder(box);
-            ranked = kit.column();
-            box.addView(leaders());
-            bestsellers();
-            box.addView(kit.line("news", "All bestsellers", "In Substack's order", kit.chevron(), () -> app.navigate(EVERY)));
+            for (Ranking list : new Ranking[]{best, rising}) {
+                box.addView(room(list));
+                fill(list);
+            }
             box.addView(kit.hairline());
-            box.addView(kit.line("up", "Rising", "Growing now, by topic", kit.chevron(), () -> app.navigate("/leaderboard/culture/rising")));
+            box.addView(kit.line("news", "All bestsellers", "In Substack's order", kit.chevron(), () -> app.navigate(EVERY)));
             box.addView(kit.hairline());
             box.addView(kit.line("user", "People to follow", "Substack's suggestions for you", kit.chevron(), () -> app.navigate(PEOPLE)));
             box.addView(kit.hairline());
@@ -162,27 +174,29 @@ final class Topics {
 
     private String marks() {
         StringBuilder now = new StringBuilder();
-        for (int i = 0; i < best.length(); i++) {
-            JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");
+        for (int i = 0; i < best.items.length(); i++) {
+            JSONObject about = publication(best, i);
             now.append(about != null && reader.places.yours(Place.home(about)) != null ? 1 : 0);
         }
         return now.toString();
     }
 
     /** Explore is back on screen. Its bestsellers change only if a subscription did. */
-    void again() { if (best != null && ranked != null && !marks().equals(marked)) bestsellers(); }
+    void again() { if (best.items != null && best.box != null && !marks().equals(marked)) fill(best); }
 
-    /** The bestsellers come after the page. Their place is as tall as they will be, so what stands below doesn't move. */
-    private View leaders() {
+    /** A ranking comes after the page. Its place is as tall as it will be, so what stands below doesn't move. */
+    private View room(Ranking list) {
         Kit kit = reader.kit;
+        list.box = kit.column();
         LinearLayout sample = kit.column();
-        sample.addView(section());
-        for (int i = 0; i < 3; i++) {
+        sample.addView(section(list));
+        if (list == rising) sample.addView(kit.chips(cover("", "", "", null)));
+        else for (int i = 0; i < 3; i++) {
             sample.addView(leader(reader.cards.face("", "", 44, false), "", "", kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> { }), null));
             sample.addView(kit.hairline());
         }
         Kit.Room room = new Kit.Room(app, sample);
-        room.addView(ranked, -1, -1);
+        room.addView(list.box, -1, -1);
         return room;
     }
 
@@ -195,54 +209,81 @@ final class Topics {
         return line;
     }
 
-    /** Three from one topic, since only a topic's list can be read without the account. */
-    private void bestsellers() {
-        Topic topic = ALL[0];
+    /** One rising publication: its picture with its name and a line about it below. */
+    private View cover(String logo, String name, String about, Runnable open) {
         Kit kit = reader.kit;
-        if (best == null) {
-            say("Loading bestsellers");
-            if (asked) return;
-            asked = true;
-            Wire.read("https://substack.com/api/v1/category/leaderboard/" + topic.id + "/paid?page=0", reply -> {
-                asked = false;
-                best = reply.data() == null ? null : reply.data().optJSONArray("items");
-                if (ranked == null) return;
-                if (best != null) bestsellers(); else say("Substack's bestsellers didn't load. See all opens the list.");
+        LinearLayout card = kit.column();
+        card.addView(reader.cards.face(logo, name, 140, false));
+        TextView title = kit.text(name, 15, 700, kit.p.ink), line = kit.text(about.isEmpty() ? " " : about, 13, 400, kit.p.muted);
+        title.setPadding(0, kit.dp(8), 0, 0);
+        for (TextView words : new TextView[]{title, line}) {
+            Kit.level(words, 1);
+            card.addView(words, kit.dp(140), -2);
+        }
+        if (open == null) return card;
+        card.setContentDescription(name + (about.isEmpty() ? "" : ", " + about));
+        Kit.role(card, android.widget.Button.class);
+        kit.tap(card, open);
+        return card;
+    }
+
+    private static JSONObject publication(Ranking list, int at) {
+        JSONObject item = list.items.optJSONObject(at);
+        return item == null ? null : item.optJSONObject("publication");
+    }
+
+    /** Both come from one topic, since only a topic's list can be read without the account. */
+    private void fill(Ranking list) {
+        Kit kit = reader.kit;
+        if (list.items == null) {
+            say(list, "Loading…");
+            if (list.asked) return;
+            list.asked = true;
+            Wire.read("https://substack.com/api/v1/category/leaderboard/" + ALL[0].id + "/" + list.kind + "?page=0", reply -> {
+                list.asked = false;
+                list.items = reply.data() == null ? null : reply.data().optJSONArray("items");
+                if (list.box == null) return;
+                if (list.items != null) fill(list); else say(list, "This list didn't load. See all opens it.");
             });
             return;
         }
-        marked = marks();
-        begin();
-        for (int i = 0; i < best.length() && ranked.getChildCount() < 7; i++) {
-            JSONObject item = best.optJSONObject(i), about = item == null ? null : item.optJSONObject("publication");
+        if (list == best) marked = marks();
+        begin(list);
+        List<View> covers = new ArrayList<>();
+        for (int i = 0, shown = 0; i < list.items.length() && shown < (list == best ? 3 : 8); i++) {
+            JSONObject about = publication(list, i);
             Publication pub = about == null ? null : Place.home(about);
-            String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), 128);
+            String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), list == best ? 128 : 424);
             if (pub == null || name.isEmpty()) continue;
-            ranked.addView(leader(reader.cards.face(logo, name, 44, false), name, Place.text(about, "hero_text"),
-                reader.places.yours(pub) != null ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, () -> reader.places.open(pub, name, logo))
-                    : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")),
-                () -> reader.places.open(pub, name, logo)));
-            ranked.addView(kit.hairline());
+            shown++;
+            String says = Place.text(about, "hero_text");
+            Runnable open = () -> reader.places.open(pub, name, logo);
+            if (list == rising) { covers.add(cover(logo, name, says, open)); continue; }
+            list.box.addView(leader(reader.cards.face(logo, name, 44, false), name, says,
+                reader.places.yours(pub) != null ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, open)
+                    : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")), open));
+            list.box.addView(kit.hairline());
         }
-        if (ranked.getChildCount() == 1) say("Nothing is ranked here now.");
+        if (!covers.isEmpty()) list.box.addView(kit.chips(covers.toArray(new View[0])));
+        if (list.box.getChildCount() == 1) say(list, "Nothing is ranked here now.");
     }
 
-    private void begin() {
-        ranked.removeAllViews();
-        ranked.addView(section());
+    private void begin(Ranking list) {
+        list.box.removeAllViews();
+        list.box.addView(section(list));
     }
 
-    private View section() {
-        return reader.kit.section("Bestsellers in " + ALL[0].name,
-            reader.kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate("/leaderboard/" + ALL[0].slug + "/paid")));
+    private View section(Ranking list) {
+        return reader.kit.section(list.title + " in " + ALL[0].name,
+            reader.kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate(list.route())));
     }
 
-    /** What stands in the place of the bestsellers while there are none. */
-    private void say(String words) {
-        begin();
+    /** What stands in the place of a ranking while there is none. */
+    private void say(Ranking list, String words) {
+        begin(list);
         TextView label = reader.kit.note(words);
         label.setPadding(reader.kit.dp(16), reader.kit.dp(12), reader.kit.dp(16), 0);
-        ranked.addView(label);
+        list.box.addView(label);
     }
 
     void interests() { app.site("/settings", "Choose Interests in your content preferences"); }
