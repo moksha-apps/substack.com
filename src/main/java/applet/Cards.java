@@ -184,8 +184,9 @@ final class Cards {
             body.setPadding(0, kit.dp(3), kit.dp(12), kit.dp(8));
             words.addView(clip(body, 11));
         }
-        media(words, row, 12);
-        attachment(words, row);
+        boolean linked = !row.optString("article").isEmpty();
+        if (!linked || row.optBoolean("video")) media(words, row, 12);
+        if (linked) attachment(words, row);
         JSONArray choices = row.optJSONArray("choices");
         if (choices != null && choices.length() > 0) {
             View poll = reader.story.poll(choices, row.optBoolean("ended"), () -> open(row, null));
@@ -239,12 +240,16 @@ final class Cards {
         return top;
     }
 
+    /** How high a note's picture stands in its column. */
+    private int height(JSONObject row, int side) {
+        double ratio = Math.max(.35, Math.min(1.25, row.optDouble("ratio", .58)));
+        return (int) (Math.max(reader.kit.dp(160), reader.screen.getWidth() - reader.kit.dp(68 + side)) * ratio);
+    }
+
     private void media(LinearLayout words, JSONObject row, int side) {
         Kit kit = reader.kit;
         String src = row.optString("src");
         if (src.isEmpty()) return;
-        double ratio = Math.max(.35, Math.min(1.25, row.optDouble("ratio", .58)));
-        int width = Math.max(kit.dp(160), reader.screen.getWidth() - kit.dp(68 + side));
         ImageView photo = picture(src, row.optString("alt").isEmpty() ? "Photo" : row.optString("alt"), 3, 1280);
         FrameLayout frame = new FrameLayout(app);
         frame.addView(photo, -1, -1);
@@ -254,7 +259,7 @@ final class Cards {
             play.setPadding(kit.dp(13), kit.dp(13), kit.dp(13), kit.dp(13));
             frame.addView(play, new FrameLayout.LayoutParams(kit.dp(52), kit.dp(52), Gravity.CENTER));
         }
-        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, (int) (width * ratio));
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, height(row, side));
         at.setMarginEnd(kit.dp(side));
         at.bottomMargin = kit.dp(6);
         photo.setOnClickListener(v -> {
@@ -265,28 +270,45 @@ final class Cards {
         words.addView(frame, at);
     }
 
-    /** The post inside a note, as its own small card. */
+    /** The post inside a note: its picture, its title and its own Save. A tap anywhere else opens the post. */
     private void attachment(LinearLayout words, JSONObject row) {
-        String link = row.optString("article");
-        if (link.isEmpty()) return;
         Kit kit = reader.kit;
-        LinearLayout card = kit.row();
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(kit.dp(12), kit.dp(11), kit.dp(8), kit.dp(11));
+        String link = row.optString("article"), title = row.optString("articleTitle"), src = row.optBoolean("video") ? "" : row.optString("src");
+        LinearLayout card = kit.column();
         card.setBackground(kit.touch(kit.outline(kit.p.card, kit.p.edge, 3), 3));
+        card.setClipToOutline(true);
+        int edge = Math.max(1, kit.dp(1));
+        card.setPadding(edge, edge, edge, edge);
+        if (!src.isEmpty()) {
+            ImageView photo = picture(src, "", 0, 1280);
+            photo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            card.addView(photo, new LinearLayout.LayoutParams(-1, height(row, 12)));
+        }
         LinearLayout text = kit.column();
+        text.setPadding(kit.dp(12), kit.dp(11), kit.dp(12), kit.dp(11));
         Publication pub = Publication.from(link);
         if (pub != null) text.addView(Kit.clamp(kit.text(pub.host, 12.5f, 500, kit.p.muted), 1));
-        TextView title = kit.text(row.optString("articleTitle", "Read article"), 16, 700, kit.p.heading);
-        text.addView(Kit.clamp(title, 3));
-        card.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-        card.addView(kit.glyph("cr", kit.p.muted, 20));
+        text.addView(Kit.clamp(kit.text(title.isEmpty() ? "Read article" : title, 16, 700, kit.p.heading), 3));
+        card.addView(text);
+        if (Library.allowed(link)) {
+            card.addView(kit.hairline());
+            LinearLayout foot = kit.row();
+            foot.setGravity(Gravity.END);
+            foot.addView(new Keep(kit, inside(link, title.isEmpty() ? link : title, src), "Save post"), new LinearLayout.LayoutParams(-2, -2));
+            card.addView(foot);
+        }
         Kit.role(card, android.widget.Button.class);
         kit.tap(card, () -> app.link(link));
         LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
         at.setMarginEnd(kit.dp(12));
         at.bottomMargin = kit.dp(6);
         words.addView(card, at);
+    }
+
+    /** What the note says about the post inside it. Whoever wrote the note may not have written the post. */
+    private static JSONObject inside(String link, String title, String src) {
+        try { return new JSONObject().put("kind", "post").put("target", link).put("text", title).put("src", src); }
+        catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
     }
 
     // Posts and episodes
@@ -691,17 +713,32 @@ final class Cards {
     }
 
     /** The bookmark. One tap saves to the phone. A long press asks for categories. */
-    final class Keep extends FrameLayout {
+    final class Keep extends LinearLayout {
         private final JSONObject row;
         private final ImageView icon;
+        /** The word beside the bookmark, where there is one, and what is read out for it. */
+        private final TextView label;
+        private final String name;
         private final Kit kit;
 
-        Keep(Kit kit, JSONObject row) {
+        Keep(Kit kit, JSONObject row) { this(kit, row, null); }
+
+        /** With a name the bookmark says Save or Saved beside it. */
+        Keep(Kit kit, JSONObject row, String name) {
             super(app);
             this.kit = kit;
             this.row = row;
             icon = kit.glyph("bookmark", kit.p.muted, 20);
-            addView(icon, new FrameLayout.LayoutParams(kit.dp(20), kit.dp(20), Gravity.CENTER));
+            this.name = name == null ? "Save" : name;
+            label = name == null ? null : kit.text("Save", 14, 700, kit.p.accent);
+            setGravity(Gravity.CENTER);
+            addView(icon, kit.dp(20), kit.dp(20));
+            if (label != null) {
+                setMinimumHeight(kit.dp(48));
+                setPadding(kit.dp(14), 0, kit.dp(14), 0);
+                label.setPadding(kit.dp(8), 0, 0, 0);
+                addView(label);
+            }
             setBackground(kit.touch(null, 22));
             Kit.role(this, android.widget.Button.class);
             kit.tap(this, () -> {
@@ -723,9 +760,10 @@ final class Cards {
         void draw() {
             boolean saved = app.shelf != null && app.shelf.has(Shelf.link(row));
             Glyph glyph = (Glyph) icon.getDrawable();
-            glyph.color(saved ? kit.p.accent : kit.p.muted);
+            if (label != null) label.setText(saved ? "Saved" : "Save");
+            glyph.color(saved || label != null ? kit.p.accent : kit.p.muted);
             glyph.fill(saved ? kit.p.accent : Color.TRANSPARENT);
-            setContentDescription(saved ? "Saved. Change categories" : "Save");
+            setContentDescription(saved ? "Saved. Change categories" : name);
         }
     }
 
