@@ -70,92 +70,32 @@ function linkedPerson(link: HTMLAnchorElement) {
   return link.origin === 'https://substack.com' ? link.pathname.match(/^\/(?:@|%40|profile\/)[^/]*/i)?.[0] : undefined;
 }
 
-/** Whether an item belongs to the menu, not to the page's own content where a container holds both. */
-function inMenu(rail: Element, item: Element) {
-  const content = item.closest('main,[role="main"],article');
-  return !content || !rail.contains(content);
-}
-
-function currentItems(doc: Document, rail: Element) {
-  return Array.from(doc.querySelectorAll('a[aria-current="page"][aria-label]:not([href])'))
-    .filter(item => rail.contains(item) && inMenu(rail, item) && item.querySelector('img'));
-}
-
 /**
- * Substack takes the address off the menu's item for the page that is open. On your own profile that is the only link
- * that names you. It counts when that item is the only current one, and this address is the profile of the person the
- * document was made for. Neither the address nor the session data is enough alone. Undefined when there is no such item.
+ * The reader this document belongs to, by the site's menu. The menu is the one part marked as navigation outside the
+ * page's own content. With none, or more than one, nobody can say what belongs to it, and that proves nobody. What the
+ * page shows elsewhere, such as people it recommends, counts neither for nor against.
  */
-function ownPage(doc: Document, rail: Element) {
-  const mine = currentItems(doc, rail);
-  if (!mine.length) return undefined;
-  const path = doc.location.pathname;
-  return [...rail.querySelectorAll('[aria-current="page"]')].filter(item => inMenu(rail, item)).length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
-    /^\/@[\w.-]+$/.test(path) && path === '/@' + sessionHandle(doc) ? path : null;
-}
-
-/**
- * Where a contradiction to a group of menu links is looked for. That is the landmark around the group, or around this
- * page's item in it. Without one nobody can say where the menu ends, so it is all of the document except the page's own
- * content. Undefined when that content can't be told apart either.
- */
-function wholeMenu(doc: Document, rail: Element) {
-  const marks = [...doc.querySelectorAll('nav,[role="navigation"]')], item = currentItems(doc, rail)[0];
-  const menu = marks.find(part => part.contains(rail)) ?? (item && marks.find(part => part.contains(item)));
-  if (menu) return { menu, marked: true };
-  return doc.querySelector('main,[role="main"]') ? { menu: doc.documentElement, marked: false } : undefined;
-}
-
 function owner(doc: Document) {
-  const navigation = ['/explore', '/chat', '/activity', '/inbox', '/inbox/podcasts'];
-  const selector = navigation.map(path => 'a[href="' + path + '"]').join(',');
-  const candidates = new Set<string>();
-  const named = new Set<string>();
-  const checked = new Set<Element>();
-  const groups: Element[] = [];
-  for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
-    if (anchor.origin !== 'https://substack.com') continue;
-    let rail = anchor.parentElement;
-    for (let depth = 0; rail && depth < 4; depth++, rail = rail.parentElement) {
-      if (checked.has(rail)) continue;
-      checked.add(rail);
-      if (rail.querySelectorAll('a').length > 12) break;
-      const links = rail.querySelectorAll<HTMLAnchorElement>(selector);
-      if (new Set([...links].filter(a => a.origin === 'https://substack.com').map(a => a.pathname)).size < 3) continue;
-      for (const profile of rail.querySelectorAll<HTMLAnchorElement>('a[href^="/@"][aria-label]')) {
-        if (profile.origin !== 'https://substack.com' || !/^\/@[\w.-]+$/.test(profile.pathname)) return null;
-        candidates.add(profile.pathname);
-        named.add(profile.pathname);
-      }
-      // Whichever way its address is written, a profile here names somebody. Only in the page's own content it needs a label for that.
-      for (const link of rail.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        const person = linkedPerson(link);
-        if (person && (link.hasAttribute('aria-label') || inMenu(rail, link))) named.add(person);
-      }
-      groups.push(rail);
-    }
+  const marks = [...doc.querySelectorAll('nav,[role="navigation"]')].filter(part => !part.closest('main,[role="main"],article'));
+  if (marks.length !== 1) return null;
+  const menu = marks[0], links = [...menu.querySelectorAll<HTMLAnchorElement>('a[href]')];
+  const known = ['/explore', '/chat', '/activity', '/inbox', '/inbox/podcasts'];
+  if (known.filter(path => links.some(link => link.origin === 'https://substack.com' && link.pathname === path)).length < 3) return null;
+  // Whichever way its address is written, and with or without a label, a profile here names somebody.
+  const people = new Set(links.map(linkedPerson).filter(person => person !== undefined));
+  // Substack takes the address off the menu's item for the page that is open. On your own profile that is the only item
+  // that names you. It counts when nothing else is current, no profile is linked beside it, and this address is the profile
+  // of the person the document was made for. Neither the address nor the session data is enough alone.
+  const current = [...menu.querySelectorAll('[aria-current="page"]')];
+  const mine = current.filter(item => item.matches('a[aria-label]:not([href])') && item.querySelector('img'));
+  if (mine.length) {
+    const path = doc.location.pathname;
+    return current.length === 1 && !people.size && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
+      /^\/@[\w.-]+$/.test(path) && path === '/@' + sessionHandle(doc) ? path : null;
   }
-  // The limits above say which group can name somebody. What contradicts it can stand anywhere in the menu, so the menu is
-  // judged once and whole. A group without this page's item says nothing about it.
-  let own: string | null | undefined;
-  const menus = new Map<Element, boolean>();
-  for (const rail of groups) {
-    const here = ownPage(doc, rail), whole = wholeMenu(doc, rail);
-    if (here === null || here && !whole) own = null;
-    // Without a landmark this can refuse this page's item, but not a link that names you.
-    if (whole && (whole.marked || here !== undefined)) menus.set(whole.menu, menus.get(whole.menu) || here !== undefined);
-  }
-  for (const [menu, held] of menus) {
-    for (const link of menu.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      const person = linkedPerson(link);
-      if (person && inMenu(menu, link)) named.add(person);
-    }
-    const here = ownPage(doc, menu);
-    if (here !== undefined && own !== null) own = held ? here : null;
-  }
-  // A profile link beside an item that stands for this page is a disagreement, and proves nobody.
-  if (own !== undefined) return named.size ? null : own;
-  return candidates.size === 1 && named.size === 1 ? [...candidates][0] : null;
+  const [person] = people;
+  return people.size === 1 && /^\/@[\w.-]+$/.test(person) &&
+    links.some(link => link.matches('[href^="/@"][aria-label]') && link.origin === 'https://substack.com' && link.pathname === person) ? person : null;
 }
 
 type Span = [string, number, number, string?];
