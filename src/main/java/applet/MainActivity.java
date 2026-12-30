@@ -50,10 +50,11 @@ public final class MainActivity extends ComponentActivity {
         pickLibrary(observedScope,"txt",false);
     }
 
-    void prepareQuote(String value, String source, QuoteImage.Look look, java.util.function.Consumer<android.graphics.Bitmap> result) {
+    void prepareQuote(String value, String source, QuoteImage.Look look, android.graphics.Bitmap photo,
+            java.util.function.Consumer<android.graphics.Bitmap> result) {
         long ticket = generation;
         if (!current(ticket) || observedScope == null) return;
-        CompletableFuture.supplyAsync(() -> QuoteImage.render(this,value,source,look),worker)
+        CompletableFuture.supplyAsync(() -> QuoteImage.render(this,value,source,look,photo),worker)
             .whenCompleteAsync((image,error) -> {
                 if (current(ticket) && observedScope != null) result.accept(error == null ? image : null);
             }, main);

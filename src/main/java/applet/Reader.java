@@ -2326,7 +2326,7 @@ final class Reader {
 
     void quote(String value, String source) {
         if (value.length() > 1200 || value.isBlank()) { notice("Select up to 1,200 characters"); return; }
-        menus.quoteLook(value, source);
+        menus.quoteLook(value, source, lead());
     }
 
     // Likes and restacks
@@ -2517,6 +2517,13 @@ final class Reader {
         if (app.shelf != null && page != null) app.shelf.save(item(), choose);
     }
 
+    /** The picture at the top of the open post, or nothing. */
+    private String lead() {
+        for (int i = 0; i < rows().length(); i++)
+            if (rows().optJSONObject(i).optString("kind").equals("lead")) return rows().optJSONObject(i).optString("src");
+        return "";
+    }
+
     private Library.Item item() {
         StringBuilder excerpt = new StringBuilder();
         String author = "";
@@ -2534,8 +2541,7 @@ final class Reader {
         if (article && !note && about != null) Shelf.name(item, about);
         if (about != null) try {
             JSONObject look = new JSONObject().put("minutes", about.optInt("minutes")).put("stamp", about.optLong("stamp")).put("paid", about.optBoolean("paid"));
-            for (int i = 0; i < rows().length() && !look.has("src"); i++)
-                if (rows().optJSONObject(i).optString("kind").equals("lead")) look.put("src", rows().optJSONObject(i).optString("src"));
+            if (!lead().isEmpty()) look.put("src", lead());
             item.look = Shelf.look(look);
         } catch (org.json.JSONException impossible) { /* It is saved without its looks. */ }
         return item;

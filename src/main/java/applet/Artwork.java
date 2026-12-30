@@ -94,6 +94,17 @@ final class Artwork {
         });
     }
 
+    /** Reads one picture for something other than a view. Null when it can't be had. */
+    void load(String src, int edge, java.util.function.Consumer<Bitmap> done) {
+        long ticket = generation;
+        try {
+            workers.execute(() -> {
+                Bitmap image = fetch(src, edge);
+                main.post(() -> done.accept(ticket == generation ? image : null));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) { done.accept(null); }
+    }
+
     private Bitmap fetch(String src, int edge) {
         java.io.File folder = kept, file = folder == null ? null : new java.io.File(folder, name(src));
         byte[] data = null;
