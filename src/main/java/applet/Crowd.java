@@ -21,6 +21,8 @@ final class Crowd {
         final List<JSONObject> rows = new ArrayList<>();
         final Set<Long> writers = new HashSet<>();
         boolean asked, ready, failed, missed;
+        /** One of the two answers behind the restacks never came, so the people of that one are missing. */
+        boolean half;
     }
 
     private final Reader reader;
@@ -97,7 +99,10 @@ final class Crowd {
             list.setItemsCanFocus(true);
             list.setSelector(android.R.color.transparent);
             list.setAdapter(adapter);
-            body.addView(list, -1, -1);
+            LinearLayout both = kit.column();
+            if (part.half) both.addView(kit.banner("refresh", "Substack gave only part of this list.", "Try again", () -> { parts[tab] = new Part(); show(false); }));
+            both.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
+            body.addView(both, -1, -1);
         }
         if (moving || part.ready) Motion.fadeIn(body);
     }
@@ -110,7 +115,7 @@ final class Crowd {
         // Restacks with words on top come first, then everyone else.
         Wire.read("https://substack.com/api/v1/note/" + key + "/restacks", reply -> {
             JSONArray items = reply.data() == null ? null : reply.data().optJSONArray("items");
-            part.missed = items == null;
+            part.half = part.missed = items == null;
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject item = items.optJSONObject(i), note = item == null ? null : item.optJSONObject("comment");
                 if (note == null || Place.text(note, "handle").isEmpty()) part.missed = true;
@@ -123,6 +128,7 @@ final class Crowd {
     private void people(Part part, String url, String about) {
         Wire.read(url, reply -> {
             JSONArray items = reply.data() == null ? null : reply.data().optJSONArray("items");
+            part.half |= items == null;
             part.missed |= items == null;
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject person = items.optJSONObject(i);
