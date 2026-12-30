@@ -43,11 +43,44 @@ function begin(item: HTMLMediaElement, until: number | undefined, failed: () => 
 
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
+let sessionName: {script: Element; name: string} | undefined;
+/** The name of the person this document was made for, by the page's own session data. It can be older than what shows. */
+function sessionHandle(doc: Document) {
+  const script = doc.querySelector('script#preloads-json[type="application/json"]');
+  if (!script) return '';
+  if (sessionName?.script === script) return sessionName.name;
+  let name = '';
+  try {
+    const text = script.textContent ?? '';
+    let data = text && text.length <= 6000000 ? JSON.parse(text) : undefined;
+    if (typeof data === 'string') data = JSON.parse(data);
+    if (typeof data?.user?.handle === 'string') name = data.user.handle;
+  } catch { /* Without it nobody is named. */ }
+  // While the document still arrives, its data can be cut short.
+  if (name || doc.readyState === 'complete') sessionName = {script, name};
+  return name;
+}
+
+/**
+ * Substack takes the address off the menu's item for the page that is open. On your own profile that is the only link
+ * that names you. It counts when that item is the only current one, and this address is the profile of the person the
+ * document was made for. Neither the address nor the session data is enough alone. Undefined when there is no such item.
+ */
+function ownPage(doc: Document, rail: Element) {
+  const mine = Array.from(doc.querySelectorAll('a[aria-current="page"][aria-label]:not([href])'))
+    .filter(item => rail.contains(item) && item.querySelector('img'));
+  if (!mine.length) return undefined;
+  const path = doc.location.pathname;
+  return rail.querySelectorAll('[aria-current="page"]').length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
+    /^\/@[\w.-]+$/.test(path) && path === '/@' + sessionHandle(doc) ? path : null;
+}
+
 function owner(doc: Document) {
   const navigation = ['/explore', '/chat', '/activity', '/inbox', '/inbox/podcasts'];
   const selector = navigation.map(path => 'a[href="' + path + '"]').join(',');
   const candidates = new Set<string>();
   const checked = new Set<Element>();
+  let own: string | null | undefined;
   for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
     if (anchor.origin !== 'https://substack.com') continue;
     let rail = anchor.parentElement;
@@ -61,8 +94,11 @@ function owner(doc: Document) {
         if (profile.origin !== 'https://substack.com' || !/^\/@[\w.-]+$/.test(profile.pathname)) return null;
         candidates.add(profile.pathname);
       }
+      if (own === undefined) own = ownPage(doc, rail);
     }
   }
+  // A named profile link beside an item that stands for this page is a disagreement, and proves nobody.
+  if (own !== undefined) return candidates.size ? null : own;
   return candidates.size === 1 ? [...candidates][0] : null;
 }
 
