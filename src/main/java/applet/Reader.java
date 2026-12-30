@@ -781,6 +781,8 @@ final class Reader {
         for (int i = 0; i < adapter.getCount(); i++) {
             if (anchor.target.equals(targetAt(i)) && occurrence++ == anchor.occurrence) {
                 pendingPosition = i + list.getHeaderViewsCount();
+                // Someone at the very top stays there, so a line that now stands above the first row is seen.
+                if (i == 0 && anchor.index == 0 && anchor.top >= 0) pendingPosition = pendingOffset = 0;
                 return;
             }
         }
