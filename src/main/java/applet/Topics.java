@@ -41,6 +41,10 @@ final class Topics {
         final String title, route;
         final Ranking list;
         LinearLayout box;
+        /** What the place shows now. Null while it shows no list. */
+        List<Ranking.Entry> drawn;
+        /** Whether the place says that the list failed. */
+        boolean failing;
 
         Strip(String title, String route) {
             this.title = title;
@@ -50,6 +54,8 @@ final class Topics {
     }
 
     private final Strip best = new Strip("Bestsellers", tabs(ALL[0])[1]), rising = new Strip("Rising", tabs(ALL[0])[2]);
+    /** Whether Explore was left since its rankings were last looked at. */
+    private boolean away;
     /** Which bestsellers were marked as subscribed when they were drawn. */
     private String marked = "";
 
@@ -143,6 +149,7 @@ final class Topics {
         Kit kit = reader.kit;
         if (route.equals("/explore")) {
             finder(box);
+            returned();
             for (Strip list : new Strip[]{best, rising}) {
                 box.addView(room(list));
                 fill(list);
@@ -200,8 +207,49 @@ final class Topics {
         return now.toString();
     }
 
-    /** Explore is back on screen. Its bestsellers change only if a subscription did. */
-    void again() { if (best.list.entries != null && best.box != null && !marks().equals(marked)) fill(best); }
+    /** Explore is back on screen. A ranking changes only if it came meanwhile, may be tried again, or a subscription changed. */
+    void again() {
+        returned();
+        for (Strip strip : new Strip[]{best, rising})
+            if (strip.box != null && (strip.drawn != strip.list.entries || strip.failing != strip.list.failed
+                || strip.drawn == null && !strip.failing || strip == best && !marks().equals(marked))) fill(strip);
+    }
+
+    /** A list that failed stays so while Explore is open. Whoever left and comes back after a minute gets another try. */
+    private void returned() {
+        if (away) for (Strip strip : new Strip[]{best, rising}) strip.list.forgive();
+        away = false;
+    }
+
+    /**
+     * Asks for the list of a place once it is its turn. Bestsellers come first. Rising follows when they are here or have
+     * failed, and its place is on screen or little more than a finger's move below it.
+     */
+    private void ask(Strip strip) {
+        if (strip.box == null || strip.list.entries != null || strip.list.failed) return;
+        if (strip == rising) {
+            if (best.list.entries == null && !best.list.failed || !reader.destination.equals("/explore")
+                || !near(strip.box)) return;
+        }
+        strip.list.ask("strip", () -> {
+            if (strip.box == null) return;
+            fill(strip);
+            if (strip == best) ask(rising);
+        });
+    }
+
+    /** Whether a view stands in the list on screen, and not far below its end. */
+    private boolean near(View view) {
+        int top = 0;
+        for (View at = view; at != reader.list; at = (View) at.getParent()) {
+            if (!at.isLaidOut() || !(at.getParent() instanceof View)) return false;
+            top += at.getTop();
+        }
+        return top <= reader.list.getHeight() + reader.kit.dp(200);
+    }
+
+    /** Explore moved on screen, or was laid out. */
+    void moved() { if (!rising.list.asked()) ask(rising); }
 
     /** A ranking comes after the page. Its place is as tall as it will be, so what stands below doesn't move. */
     private View room(Strip list) {
@@ -251,13 +299,17 @@ final class Topics {
         Kit kit = reader.kit;
         List<Ranking.Entry> all = strip.list.entries;
         if (all == null) {
-            say(strip, "Loading…");
-            strip.list.ask("strip", () -> {
-                if (strip.box == null) return;
-                if (strip.list.entries != null) fill(strip); else say(strip, "This list didn't load. See all opens it.");
-            });
+            strip.drawn = null;
+            strip.failing = strip.list.failed;
+            if (strip.failing) say(strip, "This list didn't load.", () -> { strip.list.failed = false; fill(strip); });
+            else {
+                say(strip, "Loading…", null);
+                ask(strip);
+            }
             return;
         }
+        strip.drawn = all;
+        strip.failing = strip.list.failed;
         if (strip == best) marked = marks();
         begin(strip);
         List<View> covers = new ArrayList<>();
@@ -271,7 +323,7 @@ final class Topics {
             strip.box.addView(kit.hairline());
         }
         if (!covers.isEmpty()) strip.box.addView(kit.chips(covers.toArray(new View[0])));
-        if (strip.box.getChildCount() == 1) say(strip, "Nothing is ranked here now.");
+        if (strip.box.getChildCount() == 1) say(strip, "Nothing is ranked here now.", null);
     }
 
     private void begin(Strip list) {
@@ -285,11 +337,15 @@ final class Topics {
     }
 
     /** What stands in the place of a ranking while there is none. */
-    private void say(Strip list, String words) {
+    private void say(Strip list, String words, Runnable retry) {
         begin(list);
         TextView label = reader.kit.note(words);
         label.setPadding(reader.kit.dp(16), reader.kit.dp(12), reader.kit.dp(16), 0);
         list.box.addView(label);
+        if (retry == null) return;
+        LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-2, -2);
+        at.setMarginStart(reader.kit.dp(6));
+        list.box.addView(reader.kit.button("Try again", null, Kit.Look.PLAIN, true, retry), at);
     }
 
     void interests() { app.site("/settings", "Choose Interests in your content preferences"); }
@@ -316,7 +372,10 @@ final class Topics {
     private Visit visited;
 
     /** Another page is opening. From the same place, it wasn't chosen there. */
-    void leave(String from) { if (visited != null && visited.from.equals(from)) visited = null; }
+    void leave(String from) {
+        if (from.equals("/explore")) away = true;
+        if (visited != null && visited.from.equals(from)) visited = null;
+    }
 
     /** Back led from one page to another. */
     void comeBack(String left, String to) {

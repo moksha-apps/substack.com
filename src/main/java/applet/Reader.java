@@ -1163,6 +1163,7 @@ final class Reader {
             resolveAnchor(path);
             restoreListPosition();
         }
+        if (path.equals("/explore")) topics.again();
         dock();
         refreshing(false);
         return true;
@@ -2119,6 +2120,7 @@ final class Reader {
                 if (state == SCROLL_STATE_TOUCH_SCROLL) pendingPosition = -1;
             }
             public void onScroll(AbsListView of, int first, int visible, int total) {
+                if (of == list && destination.equals("/explore")) topics.moved();
                 if (of != list || !article || note || visible == 0 || progress.isIndeterminate()) return;
                 View child = of.getChildAt(0);
                 float part = child == null ? 0 : -child.getTop() / (float) Math.max(1, child.getHeight());

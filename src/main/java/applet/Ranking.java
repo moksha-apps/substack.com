@@ -24,6 +24,9 @@ final class Ranking {
     List<Entry> entries;
     private boolean more, asked;
     private long heard;
+    /** Whether the last request brought no list, and when that was. */
+    boolean failed;
+    private long failedAt;
     private JSONArray rows;
     private final Map<String, Runnable> waiting = new LinkedHashMap<>();
     /** The visit whose page asked last. A list that failed isn't asked for again by the same visit. */
@@ -42,6 +45,8 @@ final class Ranking {
         Wire.read("https://substack.com/api/v1/category/leaderboard/" + name + "?page=0", reply -> {
             asked = false;
             List<Entry> found = read(reply.data());
+            failed = found == null;
+            failedAt = android.os.SystemClock.elapsedRealtime();
             if (found != null) {
                 entries = found;
                 more = reply.data().optBoolean("more");
@@ -53,6 +58,11 @@ final class Ranking {
             for (Runnable one : all) one.run();
         });
     }
+
+    boolean asked() { return asked; }
+
+    /** After a minute a list that failed may be asked for again. */
+    void forgive() { if (failed && android.os.SystemClock.elapsedRealtime() - failedAt >= 60_000) failed = false; }
 
     /** The person asked for a newer list. */
     void renew() { heard = 0; }
