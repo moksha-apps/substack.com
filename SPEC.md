@@ -1,95 +1,109 @@
-# Substack product specification
+# Substack for Android
 
-A reader can follow a writer, subscribe to a publication, read or listen and join a conversation. Home, Inbox, Podcasts, Chat and Activity form the main navigation. Home also leads to discovery, the personal profile and creation. The target assumes one account. Reconcile that with the existing browser slots before changing identity handling.
+Home, Inbox, Podcasts, Chat and Activity are the five main tabs. The profile picture opens You. Home also leads to Explore, Search and Create. A bookmark saves a link on this phone. The Saved tab in Inbox shows what Substack has saved. Only an explicit import copies those entries into the phone library.
 
-These are target behaviors. Verify site permissions, account eligibility and device support before offering an action. The [task list](TODO.md) tracks delivery and open decisions.
+The [screen and flow inventory](TODO.md) names each design state, including ones the reader cannot show. The [website guide](docs/site.md) explains what the applet can establish about the page. The [verification guide](docs/verification.md) distinguishes behavior in source from phone observations.
 
-## 1. Sign-in and first use
+## 1. Start and sign in
 
-Allow guest exploration. Keep email, password, one-time code and email-link sign-in on Substack. After first sign-in offer skippable interests, suggested publications and alert choices. Let readers close or retry the original page and reconnect after expiry.
+On first open, choose sign-in or guest exploration. Both open a visible Substack page. Substack handles passwords, email codes, links, setup and recommendations. Close the page to return. An unfinished sign-in can be retried there. Guest reading stays on the site.
 
-## 2. Notes and Home
+Two independent browser slots share one visible reader. Switching slots changes the browser profile. The applet checks the current page's navigation and profile before showing private content. A slot label alone proves nothing. If proof expires, private rows and editing controls disappear while the reader checks again. Retry, return Home or open the original page if the check fails. Returning from a website visit can reload the page. A separate session can ask for sign-in again.
 
-Separate recommendations from chronological Following. Announce new notes without displacing the reader. Show suggestions and mark the end of new content. Give writer, note and embedded article distinct destinations. Support photos, video, polls, note images, replies, likes, restacks, reaction lists, sharing and private forwarding.
+Lists distinguish loading, an explicit empty result, no matches after filtering and a failed read. A slow or changed page can look like a failure. An earlier list can remain visible with a warning where the owner is known. Offline notices use the last load time when available. Show more expands supported lists within the current document. Open the site for content it has yet to expose.
 
-Sort reply threads, indent up to three levels and identify the parent beyond that. Respect reply restrictions. Handle follow, hide, mute, block, report and owner actions. Display only the site's actual AI text assessment when available.
+## 2. Home and Notes
+
+Switch between For you and Following. Filter to Notes, posts or locally hidden items. The new-items control brings waiting entries into view without forcing a jump as they arrive. Following can show an end marker. A quiet feed cannot establish that the reader follows nobody. Browse suggested writers, dismiss a suggestion or open the longer list. Follow takes place on Substack.
+
+Tap a byline for a profile, a Note for its discussion or an embedded post for that story. Its bookmark belongs to the post. Hold a card for options. Hide removes it locally and offers Undo. Open photos to zoom and save. Video opens on the site. Poll choices can appear in the feed. Votes and results belong to Substack.
+
+Open replies, sort by Top, Newest or Oldest and follow nested conversations. A missing Note and a Note with no replies have different states. Start a local reply of up to 5,000 characters, add emoji or a link and choose whether to keep unfinished text on exit. Copy the words and finish attachments and submission on the site. Check the thread before retrying.
+
+Likes and restacks can open lists of people. Incomplete lists can show a warning. A complete list can displace an inconsistent count. Like, restack, undo a restack, follow, mute, block, report, scan for AI text and owner actions such as editing, pinning and deleting open the site. A quote can start a local Note. Copy a link, share through Android, make an image or open Substack for an embed or message.
 
 ## 3. Explore and search
 
-Browse topic lists in Substack's order. Offer recent search removal and suggestions. Keep position separately for Top, Posts, Notes, Publications, People and Podcasts. Filter post results and ignore late responses to replaced queries.
+Explore has a topic directory and Culture rankings. A topic opens Notes, Bestsellers and Rising. Bestsellers loads first on Explore. Rising waits until its strip approaches the viewport. A failed strip has its own retry. If the page embeds a board without a usable list response, the applet can request the matching public ranking. The built-in directory is a subset of the site's topics.
 
-## 4. Subscription inbox
+Type a query, choose a recent term or use suggestions from loaded data. Subscription suggestions depend on opening that list first. Remove a term or confirm clearing recent searches. Recent terms stay in the activity. Submitting a query sends it to Substack. Podcast search starts with shows.
 
-Show newest articles from subscriptions separately from social follows. Include author or publication, title, subtitle, date, reading time and paid status. Offer filtering, search, mark read, archive, bulk read and subscription management. Listen aggregates duration and Play all. Keep paid posts, website saves and reading history by day separate. Link to the phone library explicitly.
+Results offer Top, Posts, Notes, Publications, People and Podcasts. Notes filters the Top results. Posts can narrow the time to a day, week, month or year and the source to subscriptions. Changing the query replaces the old request. Back can restore the earlier filters and list position. The empty state suggests another search. A failed search offers retry. Show results do not imply a separate list of matching episodes.
 
-## 5. Publications and reading
+## 4. Inbox
 
-Show pinned and recent posts, Notes, monthly archives, audio and About with writers and recommendations. Support search, custom publication domains, sharing, gifts, free subscription, paid site checkout, management and unsubscribe. Confirm paid access with the service.
+All, Listen, Paid, Saved and History show different site lists. Listen combines playable entries and articles that the phone can read aloud. Play all excludes speech-only posts. Paid and Saved have their own empty states. An unreadable list offers recovery instead of a false empty result.
 
-Render headings, images, lists, footnotes, embeds, code, recommendations and paywalls. Offer narration, text and spacing controls, progress navigation, authorized offline copies, original-page access and link copy. Support selection for copy, quotes, restacks, image sharing and a collapsible source panel over external links. Allow likes, reaction lists, sharing, sorted comments, replies and moderation according to permissions.
+Search loaded rows, put unread posts first, limit the view to unread or paid entries and revisit archived posts. New dots reflect available read information. Opening an item can mark it read locally while keeping its place in an unread list. Hold for options. Read and archive changes offer Undo. The reader keeps up to 1,000 links for each of read, archive and hidden marks. Mark all as read asks first and applies to the eligible loaded selection. These marks live on the phone. The website can independently record a visit.
+
+Open subscriptions to browse in site order or alphabetically and visit a publication. Counts depend on loading the list. Renewal dates and per-publication unread totals are unavailable. Substack manages plans and subscription changes.
+
+## 5. Publications and articles
+
+A publication leads to posts, Notes, its archive, listening, About and search. Sort the archive, search within the publication, share its link or open the site. The header uses available metadata. Subscribe, gifts, paid plans, payment, sections, alerts, mute, report and cancellation stay on Substack. A known subscription opens management. Dismissing payment proves no purchase.
+
+The reader opens the available body with byline, pictures, headings, lists, links, footnotes, quotes, code and embeds. A paid boundary ends the excerpt. Linked posts without a confirmed identity stay embeds. At the end, related stories depend on the public list. A removed or unavailable post can still have a kept copy. A publication shortcut needs a known source.
+
+Use Contents to jump to the beginning, a heading or the end. Find in post moves between matches. Adjust type, line spacing, theme and screen wake. Reading position belongs to the reader. Keep offline stores an eligible article separately from its bookmark. Remove that copy without deleting the bookmark. Older copies without current public evidence need the verified owner.
+
+Select text to copy, share or start a quote. The image editor offers a preview before saving or sharing. A linked page covers the reader. Back closes it. Scrolling the site cannot tuck the article beneath it. Phone narration follows paragraphs, estimates remaining time from words and supports pause, resume and moving back a paragraph. Missing narration and embedded recordings have separate exits.
+
+Open Comments for a bounded discussion. Sort the loaded threads. Empty, closed and subscriber-only states depend on the page. A comment needs a known target for individual actions. Copy a local reply into the website to send. Substack handles changes to a comment, moderation and reactions.
 
 ## 6. Podcasts
 
-Separate recommendations, latest releases, saved episodes and playback history. Sort show episodes and mark progress. Expand the mini player without restarting. Offer pause, stop, speed, timer, transcript following, a locally ordered queue, downloads and cleanup. Test screen lock and full-screen video rotation with audio continuity.
+For you combines Carry on, recommendations and available shows. Latest, Paid, Saved and History are separate lists. History uses listening dates only when supplied. An empty Latest leads to show search. A populated or uncertain Paid list opens on Substack. Browse loaded suggestions, open a show and order episodes newest or oldest first. An episode can show description, timed chapter links, transcript and captions when supplied. Open Words to follow the highlighted line, search the transcript or tap a line to seek.
 
-## 7. Saved on this phone
+Press Play for an eligible public recording. Preparation and buffering precede sound. An error offers Close or Try again. Pause retains a position. Resume, scrub or jump 15 seconds either way. Select a speed from 0.5 to 3 times normal. Sleep can stop playback after 15, 30 or 60 minutes or at the end. Minimize keeps controls above the tabs. Expand to return to the player. Stop ends the session. Remote controls can pause or stop. Starting again requires a deliberate action after interruption.
 
-Save locally without interrupting reading. Offer five seconds to categorize or hold Save to choose immediately. Store text, author, timestamp and link without video. Allow private notes, multiple categories, six color choices, reorder, rename, delete, sort, search and bulk operations. Back leaves selection first. Preserve the local record when its source disappears.
+Up next separates the current episode from waiting entries. Add, remove, clear or drag waiting entries into order. Undo can restore removed entries. The current menu belongs to the episode that opened it. Find an episode returns to the podcast inbox. Local progress and queue details require the owner. During a page change, an already playing stream can continue for up to ten seconds while proof returns. A public download that needs no proof can continue independently. Loss of focus, unplugging, opening a website or picker, leaving the applet or switching off the screen interrupts playback. Return silently.
 
-Treat copying website saves, exporting a backup and restoring a file as separate operations. Explain what removal, clearing the library and uninstalling will erase.
+Download an eligible recording, check progress, cancel, retry or remove it. Downloads shows space and offers removal of played items. Optional automatic downloads apply to free episodes added to Up next on an unmetered network. Unknown, paid and preview-only audio cannot use the public player. For video and unsupported recordings, choose Close or open a separate website session. A waiting episode can offer a skip. Rotation does not guarantee fullscreen video.
 
-## 8. Conversations
+## 7. Saved and categories
 
-Filter all, direct, subscriber and unread chats. Search, handle requests, start conversations and manage alerts. Support attachments, reactions, replies and owner deletion. Only expose voice messages when supported. Distinguish publication threads from direct chats. Respect who can start a subscriber thread and allow muting or leaving.
+Tap Save to store a URL and excerpt. Hold Save for categories. Choose several, search for one or make one with a unique name and one of six colors. Names ignore case for duplicate checks. Each library holds up to 500 items and 48 categories. Add or edit one searchable private note of up to 1,000 characters per item. Choose a default category or a prompt in Saved settings.
+
+Browse all, uncategorized, one category or kept posts. Filter by type and sort by save date, post date, length or author. Missing dates sort last under Newest post. Search, clear the query or return from an empty result. Open an original or a kept copy. A deleted original does not erase the local entry.
+
+Hold a saved row to start selection. Tap rows to change the selection. Back leaves selection first. Change categories in bulk or confirm removal. Rename, recolor, reorder, move a category's contents or delete the category. Removing membership keeps the item. Removing an item with a note or category asks first. Use Undo when offered. Clearing everything requires confirmation.
+
+Import the loaded part of the website list, choose a category, stop or continue and review additions and duplicates. The site list stays intact. Opt into a prompt at launch to check for new saves. Export HTML, CSV or a restorable backup through the file picker. Check whether notes are included. Restore previews what fits before merging. Without account proof only public titles are searchable. Other entries use a neutral label and private details stay hidden.
+
+## 8. Chat
+
+Chat warns once per owner before loading because a visit can mark messages read. Cancel stays on the current page. All, Direct, Subscriber and Unread filter the loaded conversations. Dots indicate unread state. Search names and previews. Empty, nothing unread, no matches and failure have different exits.
+
+Tap a conversation to open the website. Hold a supported row for options, including a local message draft. Copy and paste into the intended thread. New message opens recipient selection on Substack. Requests, membership, paid access, threads, attachments, voice messages, reactions, delivery, deletion, muting and leaving remain there. A cleared editor does not establish delivery.
 
 ## 9. Activity
 
-Show an unread badge with All, Replies including mentions, and Restacks. Open the original item and provide a route to restore phone alerts.
+Activity asks separately before the first visit. A retry can check Home first. All, Replies including mentions, and Restacks filter events. New events precede earlier ones. Related likes can be grouped. Open a post, Note or follower profile when the target is clear. The unread indicator is a dot. No exact total is available.
 
-## 10. Writing and publishing
+Each filter can be empty. A failed read offers retry or the site. The alerts banner can open Android settings. Enabling a system permission does not create an alert feed from Substack.
 
-Create notes with photos, video, emoji, links and polls. Respect available reply audiences and support scheduling, drafts and editing. Save locally while typing. Open the site's studio for recording, video, podcasts and live work. Offer publication setup.
+## 10. Create and drafts
 
-Start article drafts with actual text. Support coauthors, title and subtitle, formatted text, headings, lists, links, code, media, quotes, polls, templates, paywalls and subscription or share buttons. Restore versions, show counts and reading time and preview web, phone and email. Edit mail header and footer, description, address, cover, section, tags and comments. Choose audience, delivery and schedule, send a test and confirm recipient count before the irreversible email step. Confirm publication before offering the published link or sharing to Notes.
+The floating Write control starts a Note. Create also offers an article, video, podcast, live session and recording studio. Substack handles recording and publication setup. You opens Drafts, where Notes and Articles can be searched, resumed or deleted after confirmation. Scheduled work belongs to the site.
 
-## 11. People
+The Note editor keeps one working copy and can put others aside. Use the searchable emoji grid, type a link, keep one photo and its description, plan poll choices and duration or record who can reply and when to post. Leaving offers draft choices. Copy and open puts text on the clipboard. Paste it and recreate the other choices on Substack. Keep the local copy until the result is clear.
 
-Show activity, posts and drafts, replies, likes and reading lists subject to privacy. Allow editing, sharing, searching posts, browsing followers, messaging and managing follows, mute and block. Keep following a writer distinct from paying for a publication.
+Each owner can keep five articles with up to 60,000 characters in each body. Edit title, subtitle and body. Use undo and redo, bold, italic, strike, headings, lists, quote, code, link, pictures and dividers. Three hyphens form a preview divider. Formatting beyond the preview limit becomes plain. Review word count and reading time. Keep up to five versions per article, inspect one and confirm before bringing it back. Email header and footer appear in Email preview. Web and Phone show their own layouts.
 
-## 12. Settings
+Keep coauthor names for later invitations. Post settings include a short description, cover, address, section, tags, comment audience and time. The publishing checklist separates copying text from opening the site. Reapply media, formatting, coauthors, polls, buttons, paywalls and delivery settings there. Verify audience, time and recipients before a test or send. A local save schedules nothing. If saving fails, keep the editor open and recover the words. A damaged draft list offers recovery before replacement. Only a confirmed local save can be relied on after restart.
 
-Search account, content, privacy and local preferences. Keep credentials, devices, account deletion, deletion of all notes, cookies, money, publication administration and connected apps on Substack. Never reveal a private podcast feed URL. Offer sign-out, site compatibility checks, app explanation, version, licenses and terms.
+## 11. You and profiles
 
-## Interaction and library details
+You links to the current profile, Saved, Drafts, subscriptions, downloads, Up next, settings, help, account switching and sign-out. A profile can show activity, posts, replies, likes and reads. Search covers loaded rows on the open tab, including quoted work. Counts and relationship labels depend on evidence. A missing profile differs from an empty tab.
 
-Resolve the intended single-account experience against existing browser slots. Keep local drafts and viewing state attached to the correct owner.
+Share a profile or open the site for editing, followers, following, messaging, follow changes, mute, block and report. Returning to a changed name, bio or picture can show a change notice. This is no receipt for the edit. Following a writer and subscribing to a publication remain independent.
 
-Group activity into new and earlier events, aggregate likes and distinguish mentions, replies, restacks and new followers. Offer Undo for reversible feed, inbox, relationship and library changes.
+## 12. Settings and shared controls
 
-Check the audience and delivery options before final publication. Keep a draft if confirmation fails and do not infer payment or publication from a dismissed site page.
+Search settings by subject. Reading and playback covers appearance, type, screen wake, counts, speed and downloads. Moksha, Classic Light and Classic Dark apply across slots. Hiding counts changes the reader's presentation. It leaves website privacy alone. Storage separates saved content, offline posts, downloads, drafts and temporary files. Confirm clearing temporary files. The displayed saving is an estimate.
 
-Allow one searchable private note of up to 1,000 characters per item. Offer six category colors and reject duplicate names regardless of case.
+Moksha Settings opens browser choices and diagnostics. Use About, How this works, licenses, terms and Site check for help. Chat waits for a deliberate visit. Account access, publication administration, email, alerts, quiet hours, interests, content, privacy, muted or blocked lists, connected apps and destructive account changes open the site. Sign-out offers separate removal of local saves, drafts and downloads. Finish sign-out on Substack.
 
-Let people choose uncategorized or a dedicated category for imports and opt into checks at launch. Count new and duplicate items, keep partial results and offer stop and resume without changing the site's list.
+Cards can expand into stories. Page transitions respond to Back and sheets can be dragged down. A canceled gesture returns to the current view. Hold a category for its menu. Drag reorder handles or use their accessible move actions. Pinch a photo or double-tap to toggle zoom. Drag to pan while enlarged or pull vertically at normal size to dismiss. Save a loaded image to Pictures on Android 10 or later or choose a file on Android 8 or 9. Sharing uses Android's chooser. Exported files are outside the reader's private storage.
 
-Export a readable web page, a CSV table or a restorable backup through the system file picker. Let the owner omit notes. Keep notes off the website.
-
-Distinguish removing category membership from removing a saved item. Confirm the scope and irreversible loss before clearing the library.
-
-## Preferences
-
-Set post alerts by publication, replies, mentions, likes, restacks, followers, messages, subscriber chats, quiet hours and independent email controls including digest and opt-out.
-
-Choose interests, explicit content filtering, Home formats and video network policy. Manage read and like visibility, AI training preference and permitted message senders.
-
-Set text size, screen wake, hidden counts, playback speed, captions and automatic Wi-Fi downloads. Separate downloaded audio, offline reading, saves and temporary data. Configure category prompts and defaults.
-
-## Recovery and decisions
-
-Distinguish slow, offline, failed and genuinely empty feeds, search, subscriptions, audio, chat, activity, profiles and saved libraries. Handle inaccessible publications, missing authors, expired sessions and changed pages.
-
-Verify account scope, reply confirmation, posting, payment, scheduling, playback, deletion and limits. Preserve unsent work and check for an existing reply before any retry.
-
-Resolve subscription versus follow buttons, local versus site saves, quote-image feedback, subscriber destinations, older message ownership and populated blocked lists.
-
-Define schedule cancellation, article settings return, consistent draft counts, backup restoration, automatic reply checks and reorder handles.
+Back closes the top editor, sheet or detail before leaving a tab. Unsaved work can prompt first. Returning from a podcast subpage leads back to Podcasts when there is no earlier destination. Back from the Podcasts root can return Home. A restored obsolete podcast route falls back to Home. Motion respects the Android animation setting. The reader tries to restore the previous item and offset, but a changed list can move the item.
