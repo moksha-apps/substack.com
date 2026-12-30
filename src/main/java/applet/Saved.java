@@ -536,12 +536,33 @@ final class Saved {
             LinearLayout box = kit.column();
             box.addView(kit.banner("info", closed ? "Its saved text shows once Substack confirms your account." : gone ? "The original is gone from substack.com. This is the text you saved." : "This is the text saved on your phone. The post on Substack may be longer or have changed.", null, null));
             TextView title = kit.text(label(item), 24, 700, kit.p.heading);
-            title.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), kit.dp(6));
-            box.addView(title);
-            if (!by.isEmpty()) {
-                TextView who = kit.note(by);
-                who.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(10));
-                box.addView(who);
+            LinearLayout words = kit.column(), head = kit.row();
+            words.addView(title);
+            JSONObject look = closed ? new JSONObject() : shelf.look(item);
+            String about = Cards.join(by, published(item) == 0 || closed ? "" : day(published(item)), look.optString("length"));
+            if (!about.isEmpty()) {
+                TextView who = kit.note(about);
+                who.setPadding(0, kit.dp(6), 0, 0);
+                words.addView(who);
+            }
+            head.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), kit.dp(10));
+            head.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!look.optString("src").isEmpty()) {
+                View cover = reader.cards.picture(look.optString("src"), "", 3, kit.dp(84));
+                cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(kit.dp(84), kit.dp(84));
+                at.setMarginStart(kit.dp(12));
+                head.addView(cover, at);
+            }
+            box.addView(head);
+            if (!closed && !item.note.isEmpty()) {
+                TextView remark = kit.text(item.note, 15, 400, kit.p.ink);
+                remark.setContentDescription("Your note: " + item.note);
+                remark.setBackground(kit.shape(kit.p.cream, 3));
+                remark.setPadding(kit.dp(12), kit.dp(10), kit.dp(12), kit.dp(10));
+                LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
+                at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(10));
+                box.addView(remark, at);
             }
             String[] rest = item.text.split("\\n", 2);
             TextView text = kit.text(rest.length > 1 && !closed ? rest[1].trim() : "", 17, 400, kit.p.ink);
