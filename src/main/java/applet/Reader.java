@@ -1494,12 +1494,13 @@ final class Reader {
     private View waiting() {
         LinearLayout box = kit.column();
         box.setBackgroundColor(paper);
-        if (Topics.feed(destination)) {
-            box.addView(kit.covers(3), -1, -2);
+        boolean post = article && !note;
+        if (post || Topics.feed(destination)) {
+            box.addView(kit.covers(post ? 2 : 3), -1, -2);
             return kit.scroll(box);
         }
         if (destination.equals("/explore")) topics.finder(box);
-        box.addView(kit.skeleton(article ? 5 : 7, !article || note, destination.startsWith("/inbox")), -1, -2);
+        box.addView(kit.skeleton(article ? 5 : 7, true, destination.startsWith("/inbox")), -1, -2);
         return kit.scroll(box);
     }
 

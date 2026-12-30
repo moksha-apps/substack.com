@@ -670,21 +670,21 @@ final class Kit {
         return page;
     }
 
-    /** Shapes for a feed: a wide picture, then a face with two lines. */
+    /** Shapes for a feed or a post: a wide picture, then a face with two lines. */
     LinearLayout covers(int rows) {
         LinearLayout page = column();
         page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         for (int i = 0; i < rows; i++) {
             View cover = new View(context);
             cover.setBackgroundColor(p.fog);
-            page.addView(cover, -1, dp(190));
+            page.addView(cover, -1, dp(210));
             LinearLayout line = row();
             line.setGravity(Gravity.TOP);
-            line.setPadding(dp(16), dp(14), dp(40), dp(14));
-            bone(line, dp(36), dp(36), 18, dp(12));
+            line.setPadding(dp(16), dp(12), dp(53), dp(26));
+            bone(line, dp(38), dp(38), 19, dp(12));
             LinearLayout bars = column();
             bone(bars, -1, dp(12), 2, 0);
-            bone(bars, dp(150), dp(12), 2, 0);
+            bone(bars, dp(169), dp(10), 2, 0);
             line.addView(bars, new LinearLayout.LayoutParams(0, -2, 1));
             page.addView(line);
         }
