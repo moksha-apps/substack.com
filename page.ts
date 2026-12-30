@@ -1109,7 +1109,8 @@ function refreshReaders(doc: Document) {
  */
 function onView(item: Element) {
   const off = item.closest('[hidden],[inert],[aria-hidden="true"]'), main = item.closest('main,[role="main"]');
-  return (!off || !!main && off.contains(main)) && [item, ...item.children].some(part => part.getClientRects().length > 0);
+  return (!off || !!main && off.contains(main)) && [item, ...item.children]
+    .some(part => part.getClientRects().length > 0 && getComputedStyle(part).visibility === 'visible');
 }
 
 /** What is chosen in each row of tabs with this name. One that has no single choice says nothing, and then none does. */
