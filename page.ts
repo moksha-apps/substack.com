@@ -268,7 +268,7 @@ function rendered(item: Element) {
 }
 
 /**
- * Substack's list of paid episodes. Only its empty shape has been seen: below the heading "Paid" one container, and in
+ * Substack's list of paid episodes. Only its empty shape has been seen: one list of tabs with Paid chosen, below the heading "Paid" one container, and in
  * it nothing but the sentence. The view that was left can stay in the document too. So whatever else stands there or
  * looks like a post near the chosen tab is unclear, and then the person looks at Substack's own page.
  */
@@ -289,9 +289,15 @@ function paidEpisodes(doc: Document) {
   const below = [...part.querySelectorAll<HTMLElement>('*')].filter(item => heading.compareDocumentPosition(item) & 4 && rendered(item));
   const words = below.filter(item => [...item.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()));
   const posts = [...root.querySelectorAll('a[href*="/post/"],a[href*="/p/"]')].some(link => rendered(link) && !link.closest('aside,nav'));
-  const more = posts || below.some(item => item.matches(shown));
+  // Words that stand right in the part belong to no item below it.
+  const loose = [...part.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim());
+  const more = posts || loose || below.some(item => item.matches(shown));
+  // While the page changes, two tabs can be chosen at once. Then the sentence can belong to either.
+  const lists = root.querySelectorAll('[role="tablist"]');
+  const alone = lists.length === 1 && lists[0].contains(chosen[0]) &&
+    [...root.querySelectorAll<HTMLElement>('[role="tab"][aria-selected="true"]')].filter(rendered).length === 1;
   const line = words.length === 1 && !more ? words[0] : undefined;
-  const empty = heading.tagName === 'H2' && box?.tagName === 'DIV' && line?.tagName === 'DIV' && line !== box && box.contains(line) &&
+  const empty = alone && heading.tagName === 'H2' && box?.tagName === 'DIV' && line?.tagName === 'DIV' && line !== box && box.contains(line) &&
     line.textContent?.trim() === 'No paid episodes';
   return {part, empty, unclear: !empty && (more || words.length > 0)};
 }
