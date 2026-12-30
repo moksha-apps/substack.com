@@ -1588,12 +1588,13 @@ public final class MainActivity extends ComponentActivity {
 
     /**
      * A page without rows that doesn't say why, while rows of it are on screen. Substack may still be drawing it, so it
-     * gets a moment. The time counts from the first such answer, however many follow, and any clear answer ends it.
+     * gets a moment. The time counts from the first such answer, however many follow and however long each of them is
+     * checked. Only a clear answer that belongs to the account ends it. What it says at last shows nothing of any answer.
      */
     private final class Doubt {
-        JSONObject page;
-        /** The answer and the subscription that {@link #page} came with. */
-        long sequence, revision;
+        long revision = feedRevision;
+        /** Whether the last answer of this account left out which topic it is about. */
+        boolean unconfirmed;
         private boolean over;
 
         void start(long ticket, String owner) {
@@ -1607,7 +1608,7 @@ public final class MainActivity extends ComponentActivity {
             handler.postDelayed(() -> {
                 if (!open(ticket, owner)) return;
                 over = true;
-                settle();
+                say();
             }, once ? 6000 : 3000);
         }
 
@@ -1615,8 +1616,13 @@ public final class MainActivity extends ComponentActivity {
             return doubt == this && revision == feedRevision && current(ticket) && owner.equals(observedScope);
         }
 
-        /** Says that nothing could be read. A newer answer that is still being checked decides for itself. */
-        void settle() { if (over && sequence == delivery) reader.show(page); }
+        void say() { if (over) reader.stale(unconfirmed); }
+    }
+
+    private void doubt(long ticket, String owner) {
+        if (doubt != null && doubt.revision == feedRevision) return;
+        doubt = new Doubt();
+        doubt.start(ticket, owner);
     }
 
     private Doubt doubt;
@@ -1659,9 +1665,11 @@ public final class MainActivity extends ComponentActivity {
                 unnamed = sure ? -1 : ticket;
                 boolean blank = page.optJSONArray("rows") != null && page.optJSONArray("rows").length() == 0
                     && page.optString("empty").isEmpty() && !page.optBoolean("unclear");
-                if (!blank) doubt = null;
+                // Rows on screen were proved before. The time for better ones doesn't wait for this answer's own proof.
+                if (blank && reader.hasRows() && !reader.preview && owner.equals(observedScope)) doubt(ticket, owner);
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
                     ownProfile = false;
+                    doubt = null;
                     unsettle();
                     if (page.optBoolean("unsupported")) expire(); // Nothing goes on from a list that isn't shown.
                     reader.artwork.clear();
@@ -1676,6 +1684,7 @@ public final class MainActivity extends ComponentActivity {
                     reader.leaving();
                     playback.astray(observedScope != null || page.optBoolean("moved") || !actual.isEmpty());
                     strayed = true;
+                    doubt = null;
                     expire();
                     disown();
                     reader.artwork.clear();
@@ -1705,13 +1714,13 @@ public final class MainActivity extends ComponentActivity {
                         if (reader.previewing() && page == reader.page) reader.confirm();
                         else if (reader.hasRows() && blank) {
                             // It is read once more before anyone hears of it.
-                            boolean first = doubt == null || doubt.revision != feedRevision;
-                            if (first) doubt = new Doubt();
-                            doubt.page = page;
-                            doubt.sequence = sequence;
-                            doubt.revision = revision;
-                            if (first) doubt.start(ticket, owner); else doubt.settle();
-                        } else reader.show(page);
+                            doubt(ticket, owner);
+                            doubt.unconfirmed = page.optBoolean("unconfirmed");
+                            doubt.say();
+                        } else {
+                            if (!blank) doubt = null;
+                            reader.show(page);
+                        }
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));

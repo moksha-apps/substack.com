@@ -1761,6 +1761,9 @@ final class Reader {
         notice("Couldn't read Substack's list. This is the one from before.", "Try again", app::again);
     }
 
+    /** Says so about the rows on screen, unless they are the copy kept on this phone. */
+    void stale(boolean unnamed) { if (hasRows() && copied() == null) unread(unnamed); }
+
     /** Whether the person has heard that the newer list could not be read. */
     boolean unanswered;
 
