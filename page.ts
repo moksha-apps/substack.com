@@ -43,21 +43,25 @@ function begin(item: HTMLMediaElement, until: number | undefined, failed: () => 
 
 import { definePageModule, feed, startAgent, value } from '@moksha/page';
 
-let sessionName: {script: Element; name: string} | undefined;
+/** The page's own session data as it reads now. More than one of them can disagree, so then there is none. */
+function sessionText(doc: Document) {
+  const scripts = doc.querySelectorAll('script#preloads-json');
+  return scripts.length === 1 && scripts[0].getAttribute('type') === 'application/json' ? scripts[0].textContent ?? '' : '';
+}
+
+let session: {text: string; name: string} | undefined;
 /** The name of the person this document was made for, by the page's own session data. It can be older than what shows. */
 function sessionHandle(doc: Document) {
-  const script = doc.querySelector('script#preloads-json[type="application/json"]');
-  if (!script) return '';
-  if (sessionName?.script === script) return sessionName.name;
+  const text = sessionText(doc);
+  // The page can change its data in place, so only the same words name the same person.
+  if (session?.text === text) return session.name;
   let name = '';
   try {
-    const text = script.textContent ?? '';
     let data = text && text.length <= 6000000 ? JSON.parse(text) : undefined;
     if (typeof data === 'string') data = JSON.parse(data);
     if (typeof data?.user?.handle === 'string') name = data.user.handle;
   } catch { /* Without it nobody is named. */ }
-  // While the document still arrives, its data can be cut short.
-  if (name || doc.readyState === 'complete') sessionName = {script, name};
+  session = {text, name};
   return name;
 }
 
@@ -79,6 +83,7 @@ function owner(doc: Document) {
   const navigation = ['/explore', '/chat', '/activity', '/inbox', '/inbox/podcasts'];
   const selector = navigation.map(path => 'a[href="' + path + '"]').join(',');
   const candidates = new Set<string>();
+  const named = new Set<string>();
   const checked = new Set<Element>();
   let own: string | null | undefined;
   for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
@@ -94,12 +99,15 @@ function owner(doc: Document) {
         if (profile.origin !== 'https://substack.com' || !/^\/@[\w.-]+$/.test(profile.pathname)) return null;
         candidates.add(profile.pathname);
       }
+      // Whichever way its address is written, a labelled profile here names somebody.
+      for (const link of rail.querySelectorAll<HTMLAnchorElement>('a[href][aria-label]'))
+        if (link.origin === 'https://substack.com' && /^\/(?:@|%40)/i.test(link.pathname)) named.add(link.pathname);
       if (own === undefined) own = ownPage(doc, rail);
     }
   }
   // A named profile link beside an item that stands for this page is a disagreement, and proves nobody.
-  if (own !== undefined) return candidates.size ? null : own;
-  return candidates.size === 1 ? [...candidates][0] : null;
+  if (own !== undefined) return named.size ? null : own;
+  return candidates.size === 1 && named.size === 1 ? [...candidates][0] : null;
 }
 
 type Span = [string, number, number, string?];
@@ -1598,7 +1606,7 @@ startAgent(definePageModule({
       if (/^\/(?:sign-in|account)(?:\/|$)/.test(doc.location.pathname) || owner(doc)) return 'unknown';
       if (doc.querySelector('a[href="/activity"],a[href="/chat"],a[href^="/@"][aria-label="Profile"],[contenteditable="true"]')) return 'unknown';
       try {
-        const text = doc.querySelector('script#preloads-json[type="application/json"]')?.textContent;
+        const text = sessionText(doc);
         let data = text ? JSON.parse(text) : undefined;
         if (typeof data === 'string') data = JSON.parse(data);
         const named = [data?.user_id, data?.currentUser].some(value => value !== undefined && value !== null);
@@ -1757,7 +1765,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
+          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
