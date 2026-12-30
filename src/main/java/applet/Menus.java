@@ -3,10 +3,8 @@ package applet;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
-import android.graphics.Bitmap;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Collections;
@@ -170,7 +168,7 @@ final class Menus {
             sheet.item("pin", "Pin to your profile", () -> app.verifiedVisit(target, "Open the note's menu and choose Pin"));
             sheet.item("heart", "See reactions", () -> new Crowd(reader).open(row, false));
         }
-        sheet.item("image", "Save as image", () -> quoteLook(row.optString("text"), author + " · Substack", row.optString("src")));
+        sheet.item("image", "Save as image", () -> Poster.note(reader, row.optString("text"), author + " · Substack", row.optString("src")));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Delete"));
         else {
             sheet.item("spark", "Scan for AI text", () -> app.verifiedVisit(target, "Open the note's menu and choose Scan for AI"));
@@ -226,7 +224,7 @@ final class Menus {
                 () -> app.verifiedVisit(target, "Choose Share, then Send as message"));
         if (note) sheet.item("code", "Copy embed code", "On Substack", null, false,
                 () -> app.verifiedVisit(target, "Choose Share, then Embed"))
-            .item("image", "Save as image", () -> quoteLook(row.optString("text"), row.optString("author") + " · Substack", row.optString("src")));
+            .item("image", "Save as image", () -> Poster.note(reader, row.optString("text"), row.optString("author") + " · Substack", row.optString("src")));
         else sheet.item("mail", "Email it", () -> email(row.optString("headline", row.optString("text").split("\n", 2)[0]), link));
         show(sheet.item("share", "Another app", () -> shareUrl(link)));
     }
@@ -251,91 +249,6 @@ final class Menus {
         sheet.item("edit", "Restack with a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link));
         sheet.item("user", "See who restacked", () -> new Crowd(reader).open(row, true));
         show(sheet);
-    }
-
-    /** The place of the background that is the post's own picture. */
-    private static final int PICTURE = 4;
-
-    /** Words as a picture: pick the background and shape, then save. */
-    void quoteLook(String words, String source, String picture) {
-        if (words.length() > 1200 || words.isBlank()) { reader.notice("Pictures hold up to 1,200 characters. Select a shorter part."); return; }
-        Kit kit = reader.kit;
-        QuoteImage.Look[] looks = {
-            new QuoteImage.Look(0xfff7f1e6, 0xff1e1419, 0xff5e1a14, 1), new QuoteImage.Look(0xff5e1a14, 0xfffbf7ef, 0xffecc6a0, 1),
-            new QuoteImage.Look(0xff231a1d, 0xfffbf7ef, 0xffecc6a0, 1), new QuoteImage.Look(0xffffffff, 0xff1e1419, 0xff65585e, 1),
-            new QuoteImage.Look(0xff231a1d, 0xfffbf7ef, 0xffecc6a0, 1)};
-        String[] names = {"Cream", "Wine", "Night", "Plain", "Picture"}, shapes = {"Square", "Tall", "Wide"};
-        float[] ratios = {1, 1.5f, .5625f};
-        int[] pick = {0, 0};
-        int backs = picture.isEmpty() ? PICTURE : names.length;
-        Bitmap[] made = new Bitmap[1], photo = new Bitmap[1];
-        boolean[] waits = new boolean[2];
-        int[] latest = {0};
-        LinearLayout box = kit.column();
-        ImageView preview = new ImageView(app);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setContentDescription("Picture of the quote");
-        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, kit.dp(290));
-        size.setMargins(kit.dp(20), kit.dp(6), kit.dp(20), kit.dp(10));
-        box.addView(preview, size);
-        TextView small = kit.note("That's too long for this shape. Try Tall.");
-        small.setPadding(kit.dp(20), 0, kit.dp(20), kit.dp(6));
-        small.setVisibility(View.GONE);
-        LinearLayout choices = kit.column();
-        box.addView(small);
-        box.addView(choices);
-        Runnable[] draw = new Runnable[1];
-        Panel sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle("Save as image").setView(box)
-            .setNegativeButton("Share", (d, i) -> { if (made[0] != null) app.shareImage(made[0]); })
-            .setPositiveButton("Save picture", (d, i) -> { if (made[0] != null) app.exportImage(made[0]); }).create();
-        Runnable ready = () -> {
-            for (int side : new int[]{Panel.POSITIVE, Panel.NEGATIVE})
-                if (sheet.getButton(side) != null) Kit.enable(sheet.getButton(side), made[0] != null);
-        };
-        draw[0] = () -> {
-            choices.removeAllViews();
-            View[] colors = new View[backs], forms = new View[shapes.length];
-            for (int i = 0; i < backs; i++) {
-                // It stands second, so that it is in view with large text too.
-                int n = backs < names.length || i == 0 ? i : i == 1 ? PICTURE : i - 1;
-                colors[i] = kit.chip(n == PICTURE && waits[0] ? "Loading…" : names[n], pick[0] == n, false, () -> {
-                    // The picture is fetched once, when it is first asked for. The background changes when it is here.
-                    waits[0] = n == PICTURE && photo[0] == null;
-                    if (!waits[0]) pick[0] = n;
-                    else if (!waits[1]) {
-                        waits[1] = true;
-                        reader.artwork.load(picture, 1600, image -> {
-                            waits[1] = false;
-                            photo[0] = image;
-                            if (!sheet.isShowing() || !waits[0]) return;
-                            waits[0] = false;
-                            if (image == null) reader.notice("The picture couldn't be loaded"); else pick[0] = PICTURE;
-                            draw[0].run();
-                        });
-                    }
-                    draw[0].run();
-                });
-            }
-            for (int i = 0; i < shapes.length; i++) { int n = i; forms[i] = kit.chip(shapes[i], pick[1] == i, false, () -> { pick[1] = n; draw[0].run(); }); }
-            choices.addView(kit.chips(colors));
-            choices.addView(kit.chips(forms));
-            // Until the chosen picture is drawn nothing can leave, or the one before it would be sent.
-            int turn = ++latest[0];
-            made[0] = null;
-            ready.run();
-            QuoteImage.Look base = looks[pick[0]];
-            app.prepareQuote(words, source, new QuoteImage.Look(base.fill(), base.ink(), base.accent(), ratios[pick[1]]), pick[0] == PICTURE ? photo[0] : null, image -> {
-                if (!sheet.isShowing() || turn != latest[0]) return;
-                // While the background still loads, the earlier one is only shown.
-                made[0] = waits[0] ? null : image;
-                preview.setImageBitmap(image);
-                small.setVisibility(image == null ? View.VISIBLE : View.GONE);
-                ready.run();
-            });
-        };
-        reader.contents = sheet;
-        sheet.show();
-        draw[0].run();
     }
 
     /** Asks for an address and hands it back once it is one. */
@@ -544,7 +457,7 @@ final class Menus {
         String name = about == null ? target.substring(2) : about.optString("name", target.substring(2));
         String bio = about == null ? "" : about.optString("bio");
         show(sheet("Share profile").item("copy", "Copy link", () -> copy(link, "Link copied"))
-            .item("image", "Save as a card", () -> quoteLook(bio.isBlank() ? name : name + "\n\n" + bio, "substack.com" + target, ""))
+            .item("image", "Save as a card", () -> Poster.note(reader, bio.isBlank() ? name : name + "\n\n" + bio, "substack.com" + target, ""))
             .item("share", "Another app", () -> shareUrl(link)));
     }
 

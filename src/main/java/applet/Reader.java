@@ -2314,21 +2314,12 @@ final class Reader {
         return "";
     }
 
-    void previewImage(android.graphics.Bitmap image, String title) {
-        if (page == null) return;
-        if (image == null) { notice("Select a shorter quote"); return; }
-        ImageView preview = new ImageView(app);
-        preview.setImageBitmap(image);
-        preview.setAdjustViewBounds(true);
-        preview.setMaxHeight(app.getResources().getDisplayMetrics().heightPixels / 2);
-        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        contents = readerDialog().setTitle(title).setView(preview).setNegativeButton("Close", null)
-            .setPositiveButton("Save picture", (d, i) -> app.exportImage(image)).show();
-    }
-
-    void quote(String value, String source) {
-        if (value.length() > 1200 || value.isBlank()) { notice("Select up to 1,200 characters"); return; }
-        menus.quoteLook(value, source, lead());
+    /** A picture of words from the article, signed with who wrote them and where. */
+    void quote(String words) {
+        Library.Item from = item();
+        String by = java.util.stream.Stream.of(from.author, from.pub).filter(name -> name != null && !name.isBlank())
+            .distinct().collect(java.util.stream.Collectors.joining(", "));
+        Poster.quote(this, words, by.isEmpty() ? "substack.com" + destination : by, lead());
     }
 
     // Likes and restacks

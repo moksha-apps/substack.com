@@ -1,0 +1,164 @@
+package applet;
+
+import android.graphics.Bitmap;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+/** A page that makes a picture of someone's words. Only the picture that is finished and in view can leave it. */
+final class Poster {
+    private static final int CREAM = 0, WINE = 1, NIGHT = 2, PLAIN = 3, PHOTO = 4;
+    private static final QuoteImage.Look[] LOOKS = {
+        new QuoteImage.Look(0xfff7f1e6, 0xff1e1419, 0xff5e1a14, 1), new QuoteImage.Look(0xff5e1a14, 0xfffbf7ef, 0xffecc6a0, 1),
+        new QuoteImage.Look(0xff231a1d, 0xfffbf7ef, 0xffecc6a0, 1), new QuoteImage.Look(0xffffffff, 0xff1e1419, 0xff65585e, 1),
+        new QuoteImage.Look(0xff231a1d, 0xfffbf7ef, 0xffecc6a0, 1)};
+    private static final String[] NAMES = {"Cream", "Wine", "Night", "Plain", "Picture"}, SHAPES = {"Square", "Tall", "Wide"};
+    private static final float[] RATIOS = {1, 1.5f, .5625f};
+
+    private final Reader reader;
+    private final MainActivity app;
+    private final Kit kit;
+    private final String words, source, picture;
+    private final int[] backs;
+    private int back, shape;
+    /** The picture that may leave: the one in view, once it is what was chosen. */
+    private Bitmap made;
+    private Bitmap photo;
+    /** Whether the photo was chosen and isn't here yet, and whether it is being fetched. */
+    private boolean waits, fetching;
+    private int latest;
+    private final ImageView preview;
+    private final TextView small;
+    private final LinearLayout choices;
+    private TextView share, save;
+    private Panel panel;
+
+    /** A quote starts on wine and may stand on its post's own picture. A note starts on cream. */
+    static void quote(Reader reader, String words, String source, String picture) {
+        make(reader, "Quote as image", words, source, picture, picture.isEmpty() ? new int[]{WINE, CREAM, NIGHT} : new int[]{WINE, CREAM, NIGHT, PHOTO});
+    }
+
+    static void note(Reader reader, String words, String source, String picture) {
+        make(reader, "Save as image", words, source, picture, picture.isEmpty() ? new int[]{CREAM, WINE, NIGHT, PLAIN} : new int[]{CREAM, WINE, NIGHT, PLAIN, PHOTO});
+    }
+
+    private static void make(Reader reader, String title, String words, String source, String picture, int[] backs) {
+        if (words.length() > 1200 || words.isBlank()) reader.notice("Pictures hold up to 1,200 characters. Select a shorter part.");
+        else new Poster(reader, title, words, source, picture, backs);
+    }
+
+    private Poster(Reader reader, String title, String words, String source, String picture, int[] backs) {
+        this.reader = reader;
+        this.words = words;
+        this.source = source;
+        this.picture = picture;
+        this.backs = backs;
+        app = reader.app;
+        kit = reader.kit;
+        back = backs[0];
+        // It takes the chosen shape at once, so nothing below it moves when the picture is ready.
+        preview = new ImageView(app) {
+            @Override protected void onMeasure(int width, int height) {
+                int wide = Math.min(MeasureSpec.getSize(width), kit.dp(480));
+                setMeasuredDimension(wide, Math.round(wide * RATIOS[shape]));
+            }
+        };
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("Picture of the quote");
+        preview.setBackground(kit.shape(kit.p.fog, 3));
+        preview.setForeground(kit.outline(0, kit.p.line, 3));
+        preview.setClipToOutline(true);
+        LinearLayout body = kit.column();
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(-1, -2);
+        size.gravity = Gravity.CENTER_HORIZONTAL;
+        size.setMargins(kit.dp(18), kit.dp(22), kit.dp(18), kit.dp(18));
+        body.addView(preview, size);
+        small = kit.note("");
+        small.setVisibility(View.GONE);
+        small.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(12));
+        small.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(small);
+        choices = kit.column();
+        body.addView(choices);
+        ScrollView whole = kit.scroll(body);
+        panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle(title).header(kit.closable(title, () -> panel.cancel()))
+            .setView(whole).footer(foot()).create();
+        reader.contents = panel;
+        panel.show();
+        draw();
+    }
+
+    private View foot() {
+        share = kit.button("Share", "share", Kit.Look.OUTLINED, false, () -> { if (made != null && panel.isShowing()) app.shareImage(made); });
+        save = kit.button("Save", "download", Kit.Look.FILLED, false, () -> { if (made != null && panel.isShowing()) app.exportImage(made); });
+        LinearLayout keys = kit.row();
+        keys.setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12));
+        keys.addView(share, new LinearLayout.LayoutParams(0, -2, 1));
+        LinearLayout.LayoutParams next = new LinearLayout.LayoutParams(0, -2, 1);
+        next.setMarginStart(kit.dp(10));
+        keys.addView(save, next);
+        LinearLayout foot = kit.column();
+        foot.setBackgroundColor(kit.p.card);
+        foot.addView(kit.hairline());
+        foot.addView(keys);
+        return foot;
+    }
+
+    private void choose(int look) {
+        // The photo is fetched once, when it is first asked for. The background changes when it is here.
+        waits = look == PHOTO && photo == null;
+        if (!waits) back = look;
+        else if (!fetching) {
+            fetching = true;
+            reader.artwork.load(picture, 1600, image -> {
+                fetching = false;
+                photo = image;
+                if (!panel.isShowing() || !waits) return;
+                waits = false;
+                if (image == null) reader.notice("The picture couldn't be loaded"); else back = PHOTO;
+                draw();
+            });
+        }
+        draw();
+    }
+
+    private void draw() {
+        int along = choices.getChildCount() == 0 ? 0 : choices.getChildAt(0).getScrollX();
+        choices.removeAllViews();
+        View[] colors = new View[backs.length], forms = new View[SHAPES.length];
+        for (int i = 0; i < backs.length; i++) {
+            int look = backs[i];
+            colors[i] = kit.chip(look == PHOTO && waits ? "Loading…" : NAMES[look], back == look, false, () -> choose(look));
+        }
+        for (int i = 0; i < SHAPES.length; i++) {
+            int form = i;
+            forms[i] = kit.chip(SHAPES[i], shape == i, false, () -> { shape = form; draw(); });
+        }
+        View strip = kit.chips(colors);
+        Kit.scrolled(strip, along, 0);
+        choices.addView(strip);
+        choices.addView(kit.chips(forms));
+        preview.requestLayout();
+        // Until the chosen picture is drawn nothing can leave, or the one before it would be sent.
+        int turn = ++latest;
+        ready(null);
+        QuoteImage.Look look = LOOKS[back];
+        app.prepareQuote(words, source, new QuoteImage.Look(look.fill(), look.ink(), look.accent(), RATIOS[shape]), back == PHOTO ? photo : null, image -> {
+            if (!panel.isShowing() || turn != latest) return;
+            preview.setImageBitmap(image);
+            small.setText(shape == 1 ? "That's too long for a picture. Try a shorter part." : "That's too long for this shape. Try Tall.");
+            small.setVisibility(image == null ? View.VISIBLE : View.GONE);
+            // While the photo still loads, the earlier background is only shown.
+            ready(waits ? null : image);
+        });
+    }
+
+    private void ready(Bitmap image) {
+        made = image;
+        Kit.enable(share, image != null);
+        Kit.enable(save, image != null);
+    }
+}

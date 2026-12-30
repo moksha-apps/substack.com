@@ -11,7 +11,7 @@ import android.text.TextPaint;
 
 /** Draws only the chosen words and their source. Never captures a private screen. */
 final class QuoteImage {
-    private static final int WIDTH = 1080, EDGE = 84;
+    private static final int WIDTH = 1080, EDGE = 84, GAP = 70;
 
     record Look(int fill, int ink, int accent, float shape) { }
 
@@ -23,17 +23,17 @@ final class QuoteImage {
         int height = Math.round(WIDTH * look.shape);
         TextPaint label = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         label.setColor(look.accent);
-        label.setTypeface(Fonts.display(context, 700));
-        label.setTextSize(30);
+        label.setTypeface(Fonts.display(context, 400));
+        label.setTextSize(40);
         StaticLayout byline = layout(source, label, 1.2f);
         TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         body.setColor(look.ink);
-        body.setTypeface(Fonts.display(context, 500));
-        int room = height - byline.getHeight() - EDGE * 2 - 100;
+        body.setTypeface(Fonts.display(context, 700));
+        int room = height - byline.getHeight() - EDGE * 2 - GAP;
         StaticLayout quote = null;
-        for (int size = 66; size >= 26; size -= 4) {
+        for (int size = 72; size >= 26; size -= 4) {
             body.setTextSize(size);
-            quote = layout(words, body, 1.35f);
+            quote = layout(words, body, 1.05f);
             if (quote.getHeight() <= room) break;
             if (size - 4 < 26) return null;
         }
@@ -46,12 +46,10 @@ final class QuoteImage {
             canvas.drawBitmap(photo, null, new RectF(left, top, left + wide, top + tall), new Paint(Paint.FILTER_BITMAP_FLAG));
             canvas.drawColor(SHADE);
         }
-        canvas.drawRect(EDGE, EDGE, EDGE + 110, EDGE + 7, label);
-        canvas.save();
-        canvas.translate(EDGE, EDGE + 50 + Math.max(0, (room - quote.getHeight()) / 3f));
+        // The words and their source stand together in the middle of the shape.
+        canvas.translate(EDGE, EDGE + (room - quote.getHeight()) / 2f);
         quote.draw(canvas);
-        canvas.restore();
-        canvas.translate(EDGE, height - EDGE - byline.getHeight());
+        canvas.translate(0, quote.getHeight() + GAP);
         byline.draw(canvas);
         return result;
     }

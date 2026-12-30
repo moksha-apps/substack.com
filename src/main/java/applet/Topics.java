@@ -229,15 +229,7 @@ final class Topics {
         Kit kit = reader.kit;
         LinearLayout rows = kit.column();
         ScrollView scroll = kit.scroll(rows);
-        if (again) {
-            int place = visited.scroll;
-            scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
-                @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                    v.removeOnLayoutChangeListener(this);
-                    v.scrollTo(0, place);
-                }
-            });
-        }
+        if (again) Kit.scrolled(scroll, 0, visited.scroll);
         Panel[] shown = new Panel[1];
         for (Topic topic : ALL) rows.addView(kit.line((View) null, topic.name, null, kit.chevron(), kit.p.ink, () -> {
             if (shown[0] == null || !shown[0].isShowing()) return;

@@ -640,7 +640,7 @@ final class Story {
                 String link = "https://substack.com" + reader.destination;
                 mode.finish();
                 if (id == 1001) app.writeNote("“" + quote + "”\n\n" + link);
-                else if (id == 1002) reader.quote(quote, "substack.com" + reader.destination);
+                else if (id == 1002) reader.quote(quote);
                 else reader.shareUrl("“" + quote + "”\n" + link);
                 return true;
             }

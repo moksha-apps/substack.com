@@ -562,12 +562,17 @@ final class Kit {
     }
 
     /** Page header: back or avatar, title, then actions. */
-    LinearLayout header(CharSequence title, Runnable back, View... actions) {
+    LinearLayout header(CharSequence title, Runnable back, View... actions) { return header("left", "Back", title, back, actions); }
+
+    /** The header of a page that is closed rather than left. */
+    LinearLayout closable(CharSequence title, Runnable close) { return header("x", "Close", title, close); }
+
+    private LinearLayout header(String icon, String says, CharSequence title, Runnable back, View... actions) {
         LinearLayout bar = row();
         bar.setMinimumHeight(dp(56));
         bar.setPadding(dp(back == null ? 16 : 5), dp(4), dp(6), dp(4));
         bar.setBackground(ruled(p.paper));
-        if (back != null) bar.addView(icon("left", "Back", p.ink, back));
+        if (back != null) bar.addView(icon(icon, says, p.ink, back));
         TextView label = text(title, back == null ? 22 : 17, 700, p.heading);
         label.setLetterSpacing(-.015f);
         ViewCompat.setAccessibilityHeading(label, true);
@@ -779,6 +784,16 @@ final class Kit {
     }
 
     Tabs tabs(boolean equal, int current, IntConsumer choose, String... names) { return new Tabs(equal, current, choose, names); }
+
+    /** Opens something that scrolls where an earlier one stood. */
+    static void scrolled(View scroll, int x, int y) {
+        scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                v.removeOnLayoutChangeListener(this);
+                v.scrollTo(x, y);
+            }
+        });
+    }
 
     ScrollView scroll(View content) {
         ScrollView scroll = new ScrollView(context);
