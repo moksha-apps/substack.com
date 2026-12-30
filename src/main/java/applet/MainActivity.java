@@ -1603,7 +1603,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private Doubt doubt;
-    /** The visit whose page doesn't name the topic that was asked for. */
+    /** The visit whose page doesn't name the topic or ranking that was asked for. */
     private long unnamed = -1;
 
     private void observe(long ticket, String owner) {
@@ -1632,7 +1632,7 @@ public final class MainActivity extends ComponentActivity {
                 String actual = page.optString("path");
                 boolean sure = !samePage(path, actual) || Topics.confirms(path, page);
                 if (!sure) try {
-                    // Nothing of another topic is shown, not even for a moment. The page may still name the right one.
+                    // Nothing of another list is shown, not even for a moment. The page may still name the right one.
                     page.put("rows", new org.json.JSONArray()).put("empty", "").put("unconfirmed", true).remove("people");
                 } catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
                 unnamed = sure ? -1 : ticket;

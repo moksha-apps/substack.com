@@ -988,7 +988,7 @@ function onRoute(key: string, sent: number) {
 // Substack's own code goes on in these by the query name cursor, with the cursor the answer before gave.
 const cursorLists = /^\/api\/v1\/(?:reader\/feed(?:\/user-suggestions|\/profile\/\d+)?|users\/\d+\/reads)$/;
 // These count their pages from 0, and each answer says whether there is another.
-const pageLists = /^\/api\/v1\/category\/leaderboard\/\d+\/[a-z-]+$/;
+const pageLists = /^\/api\/v1\/category\/leaderboard\/(\d+\/[a-z-]+)$/;
 // This one answers with everything it has.
 const wholeLists = /^\/api\/v1\/reader\/publications\/recommended$/;
 const placeName = /cursor|offset|after|before|page|start|skip|token/i, sizeName = /^(?:page_?size|per_?page)$/i;
@@ -1067,12 +1067,14 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
 const partsOf = (path: string) => listing?.visit === route && listing.path === path ? [...listing.parts.values()] : [];
 /**
  * The one list a page shows, with its own word on whether it goes on. Substack can ask for others beside it, such as a
- * short recommendation, and those neither add rows nor continue it.
+ * short recommendation, and those neither add rows nor continue it. A ranking of the kind the address names comes first.
  */
 function listOf(path: string) {
+  const kind = boardPath.test(path) ? path.split('/')[3] : undefined;
+  const other = (part: Part) => Number(!!kind && !part.list.endsWith('/' + kind));
   const fits = (part: Part) => path === suggestionsPath ? /\/user-suggestions$/.test(part.list) :
     boardPath.test(path) ? part.board : /\/reads$/.test(part.list);
-  return partsOf(path).filter(fits).sort((a, b) => Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
+  return partsOf(path).filter(fits).sort((a, b) => other(a) - other(b) || Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
 }
 const goesOn = (path: string) => listOf(path)?.more === true;
 const ranked = (path: string) => listOf(path)?.ranked ?? [];
@@ -1365,6 +1367,8 @@ function extract(doc: Document, profile: string, visible: number) {
   } else if (boardPath.test(path) || path === suggestionsPath) {
     data.rows = (path === suggestionsPath ? suggested(path) : ranked(path)).slice(0, limit);
     data.overflow = data.rows.length > 0 && goesOn(path);
+    // The number of the topic and the kind of ranking, as Substack's own request for these rows named them.
+    if (boardPath.test(path)) Object.assign(data, {ranking: listOf(path)?.list.match(pageLists)?.[1] ?? ''});
     // Said outright, so the last copy of a list that has since emptied isn't shown again.
     if (!data.rows.length && listOf(path)?.empty)
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';

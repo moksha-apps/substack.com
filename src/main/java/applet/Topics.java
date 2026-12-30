@@ -76,14 +76,23 @@ final class Topics {
         return null;
     }
 
-    /** Whether the page names the topic that was asked for, where it has to name one. Punctuation and "and" may differ. */
+    /** Whether the page names the topic and the ranking that were asked for, where it has to name them. */
     static boolean confirms(String route, JSONObject page) {
         if (page.optBoolean("unconfirmed")) return false;
+        if (board(route) && !route.startsWith(EVERY)) {
+            JSONArray rows = page.optJSONArray("rows");
+            if ((rows == null || rows.length() == 0) && page.optString("empty").isEmpty()) return true; // It claims nothing yet.
+            Topic topic = of(route);
+            String[] part = route.split("/");
+            String said = page.optString("ranking"), asked = topic == null ? "" : topic.id + "/" + (part.length > 3 ? part[3] : "");
+            return topic != null && (part.length > 3 ? said.equals(asked) : said.startsWith(asked));
+        }
         if (!page.has("topic")) return true;
         Topic topic = of(route);
         return topic != null && bare(topic.name).equals(bare(page.optString("topic")));
     }
 
+    /** A name without its punctuation and its "and", which may be written either way. */
     private static String bare(String name) {
         return name.toLowerCase(java.util.Locale.ROOT).replaceAll("\\band\\b|[^\\p{L}\\p{N}]", "");
     }

@@ -1312,8 +1312,8 @@ final class Reader {
 
     /** Substack shows something in the list of paid episodes, and nobody knows yet how to read it. */
     private static final String UNCLEAR = "Open this list on Substack";
-    /** Substack's page didn't name the topic that was asked for, so its list may belong to another one. */
-    static final String UNNAMED = "This topic couldn't be confirmed";
+    /** Substack's page didn't name the topic or ranking that was asked for, so its list may be another one. */
+    static final String UNNAMED = "This list couldn't be confirmed";
     private static final String HELD = "This copy can't open offline yet", WITHHELD = "This copy shows once Substack confirms your account";
 
     private static boolean held(String status) { return status.equals(HELD) || status.equals(WITHHELD); }
@@ -1478,7 +1478,7 @@ final class Reader {
         if (Topics.feed(destination) && app.hasKept())
             return new String[]{"Substack didn't answer", "Your saved posts and downloaded episodes still open.", ""};
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
-        if (status.equals(UNNAMED)) return new String[]{UNNAMED, "Substack's page didn't say that this list belongs to " + sectionName() + ", so none of it is shown.", ""};
+        if (status.equals(UNNAMED)) return new String[]{UNNAMED, "Substack's page didn't say for certain that this is the list you asked for, so none of it is shown.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
         if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
         if (status.equals(UNCLEAR)) return new String[]{UNCLEAR, "The applet can't read it for certain, so it shows none of it here.", ""};
