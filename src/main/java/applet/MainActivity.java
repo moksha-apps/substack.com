@@ -122,18 +122,21 @@ public final class MainActivity extends ComponentActivity {
             about.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
             android.net.Uri file = files.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about);
             if (file == null) return false;
-            boolean whole = false;
-            try (var out = files.openOutputStream(file)) {
-                whole = out != null && image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
-            } catch (java.io.IOException | RuntimeException unwritten) { whole = false; }
-            if (whole) {
+            boolean there = false;
+            try {
+                boolean whole;
+                try (var out = files.openOutputStream(file)) {
+                    whole = out != null && image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+                }
                 about.clear();
                 about.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
-                whole = files.update(file, about, null, null) == 1;
+                there = whole && files.update(file, about, null, null) == 1;
+            } catch (java.io.IOException | RuntimeException unwritten) { /* The answer says so. */ }
+            finally {
+                // Nobody else sees it until it is whole, so whatever went wrong, half a picture goes again.
+                if (!there) try { files.delete(file, null, null); } catch (RuntimeException unreachable) { /* The phone drops it later. */ }
             }
-            // Nobody else sees it until it is whole, so half a picture goes again.
-            if (!whole) files.delete(file, null, null);
-            return whole;
+            return there;
         }, worker).whenCompleteAsync((saved, error) -> {
             boolean kept = error == null && saved;
             done.accept(kept);
