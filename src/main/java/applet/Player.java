@@ -275,7 +275,8 @@ final class Player extends LinearLayout {
         for (View key : new View[]{rewind, toggle, end}) key.setVisibility(preparing ? GONE : VISIBLE);
     }
 
-    void options() { if (local) reader.rowMenu(story); else reader.storyMenu(); }
+    /** The menu of the episode that plays, also while another post is open. */
+    void options() { if (!local && Shelf.link(story).equals(reader.currentLink())) reader.storyMenu(); else reader.rowMenu(story); }
 
     void face(ImageButton button, boolean paused, int color, int size) {
         String name = paused ? "play" : "pause";

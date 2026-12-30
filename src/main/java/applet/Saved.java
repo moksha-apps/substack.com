@@ -1244,10 +1244,13 @@ final class Saved {
     private final class Now extends LinearLayout {
         private final Page page;
         private final Player player = app.playback.player;
+        /** The episode this was drawn for. The same player can go on to the next one at any moment. */
+        private final String episode = Shelf.link(player.story());
         private final String name = player.headline(), from = player.about().optString("pub");
         private final TextView detail = kit().note("");
         private final android.widget.ProgressBar line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
         private final android.widget.ImageButton toggle = app.playback.toggles(kit().icon("pause", "Pause", kit().p.accent, () -> { }), () -> !paused(), () -> { });
+        private final View dots;
         private final Runnable follow = this::draw;
 
         Now(Page page) {
@@ -1261,7 +1264,7 @@ final class Saved {
             if (art != null) art.setLayoutParams(new LayoutParams(kit.dp(56), kit.dp(56)));
             LinearLayout keys = kit.row();
             keys.addView(toggle);
-            keys.addView(kit.icon("dots", "Options for " + name, kit.p.muted, player::options));
+            keys.addView(dots = kit.icon("dots", "Options for " + name, kit.p.muted, () -> { if (current()) player.options(); }));
             LinearLayout whole = kit.offer(art, name, null, keys, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); });
             whole.setPadding(kit.dp(16), kit.dp(12), kit.dp(4), kit.dp(12));
             LinearLayout words = (LinearLayout) whole.getChildAt(art == null ? 0 : 1);
@@ -1280,14 +1283,21 @@ final class Saved {
         }
 
         private boolean paused() { return player.state().optBoolean("paused", true); }
-        private boolean over() { return app.playback.player != player || !name.equals(player.headline()); }
+        private boolean current() { return app.playback.player == player && episode.equals(Shelf.link(player.story())); }
+        private boolean over() { return !current() || !name.equals(player.headline()); }
 
         @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); app.playback.watch(follow, true); draw(); }
         @Override protected void onDetachedFromWindow() { app.playback.watch(follow, false); super.onDetachedFromWindow(); }
 
         private void draw() {
             // Another episode, or none, changes the whole page. A press that is still going on ends first.
-            if (over()) { postDelayed(() -> { if (isAttachedToWindow() && over() && page.panel.isShowing()) page.draw.run(); }, 250); return; }
+            if (over()) {
+                Kit.enable(toggle, false);
+                Kit.enable(dots, false);
+                postDelayed(() -> { if (isAttachedToWindow() && over() && page.panel.isShowing()) page.draw.run(); }, 250);
+                return;
+            }
+            Kit.enable(dots, true);
             JSONObject state = player.state();
             int whole = state.optInt("duration"), left = whole - state.optInt("elapsed");
             String words = Cards.join(from, left > 0 ? Cards.minutes((left + 59) / 60) + " left" : "");
