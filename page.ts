@@ -109,7 +109,7 @@ function owner(doc: Document) {
   const candidates = new Set<string>();
   const named = new Set<string>();
   const checked = new Set<Element>();
-  let own: string | null | undefined;
+  const groups: Element[] = [];
   for (const anchor of doc.querySelectorAll<HTMLAnchorElement>(selector)) {
     if (anchor.origin !== 'https://substack.com') continue;
     let rail = anchor.parentElement;
@@ -129,19 +129,26 @@ function owner(doc: Document) {
         const person = linkedPerson(link);
         if (person && (link.hasAttribute('aria-label') || inMenu(rail, link))) named.add(person);
       }
-      // The limits above say which group can name somebody. What contradicts it can stand anywhere in the menu.
-      const whole = wholeMenu(doc, rail);
-      const here = ownPage(doc, rail);
-      if (here !== undefined && own !== null) own = whole ? here && ownPage(doc, whole.menu) : null;
-      // One that stands outside this group contradicts it too.
-      if (here === undefined && whole?.marked && ownPage(doc, whole.menu) !== undefined) own = null;
-      // Without a landmark the menu's end is a guess. It can refuse this page's item, but not a link that names you.
-      if (whole && (whole.marked || here !== undefined))
-        for (const link of whole.menu.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-          const person = linkedPerson(link);
-          if (person && inMenu(whole.menu, link)) named.add(person);
-        }
+      groups.push(rail);
     }
+  }
+  // The limits above say which group can name somebody. What contradicts it can stand anywhere in the menu, so the menu is
+  // judged once and whole. A group without this page's item says nothing about it.
+  let own: string | null | undefined;
+  const menus = new Map<Element, boolean>();
+  for (const rail of groups) {
+    const here = ownPage(doc, rail), whole = wholeMenu(doc, rail);
+    if (here === null || here && !whole) own = null;
+    // Without a landmark the menu's end is a guess. It can refuse this page's item, but not a link that names you.
+    if (whole && (whole.marked || here !== undefined)) menus.set(whole.menu, menus.get(whole.menu) || here !== undefined);
+  }
+  for (const [menu, held] of menus) {
+    for (const link of menu.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      const person = linkedPerson(link);
+      if (person && inMenu(menu, link)) named.add(person);
+    }
+    const here = ownPage(doc, menu);
+    if (here !== undefined && own !== null) own = held ? here : null;
   }
   // A profile link beside an item that stands for this page is a disagreement, and proves nobody.
   if (own !== undefined) return named.size ? null : own;
