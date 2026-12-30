@@ -65,6 +65,11 @@ function sessionHandle(doc: Document) {
   return name;
 }
 
+/** The profile a link leads to, whichever way its address is written. */
+function linkedPerson(link: HTMLAnchorElement) {
+  return link.origin === 'https://substack.com' ? link.pathname.match(/^\/(?:@|%40|profile\/)[^/]*/i)?.[0] : undefined;
+}
+
 /** Whether an item belongs to the menu, not to the page's own content where a container holds both. */
 function inMenu(rail: Element, item: Element) {
   const content = item.closest('main,[role="main"],article');
@@ -83,6 +88,19 @@ function ownPage(doc: Document, rail: Element) {
   const path = doc.location.pathname;
   return [...rail.querySelectorAll('[aria-current="page"]')].filter(item => inMenu(rail, item)).length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
     /^\/@[\w.-]+$/.test(path) && path === '/@' + sessionHandle(doc) ? path : null;
+}
+
+/**
+ * The whole menu around a group of its links, however large or deeply wrapped. Without a landmark it is everything up to
+ * the part that also holds the page's own content. Undefined when neither tells where the menu ends.
+ */
+function wholeMenu(doc: Document, rail: Element) {
+  const marked = [...doc.querySelectorAll('nav,[role="navigation"]')].find(part => part.contains(rail));
+  if (marked) return { menu: marked, marked: true };
+  if (!doc.querySelector('main,[role="main"]')) return undefined;
+  let menu = rail;
+  while (menu.parentElement && !menu.parentElement.querySelector('main,[role="main"]')) menu = menu.parentElement;
+  return { menu, marked: false };
 }
 
 function owner(doc: Document) {
@@ -108,12 +126,21 @@ function owner(doc: Document) {
       }
       // Whichever way its address is written, a profile here names somebody. Only in the page's own content it needs a label for that.
       for (const link of rail.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-        const person = link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:@|%40|profile\/)[^/]*/i)?.[0];
+        const person = linkedPerson(link);
         if (person && (link.hasAttribute('aria-label') || inMenu(rail, link))) named.add(person);
       }
-      // A wider part of the menu can hold a second current item, so every part has to agree.
+      // The limits above say which group can name somebody. What contradicts it can stand anywhere in the menu.
+      const whole = wholeMenu(doc, rail);
       const here = ownPage(doc, rail);
-      if (here !== undefined && own !== null) own = here;
+      if (here !== undefined && own !== null) own = whole ? here && ownPage(doc, whole.menu) : null;
+      // One that stands outside this group contradicts it too.
+      if (here === undefined && whole?.marked && ownPage(doc, whole.menu) !== undefined) own = null;
+      // Without a landmark the menu's end is a guess. It can refuse this page's item, but not a link that names you.
+      if (whole && (whole.marked || here !== undefined))
+        for (const link of whole.menu.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+          const person = linkedPerson(link);
+          if (person && inMenu(whole.menu, link)) named.add(person);
+        }
     }
   }
   // A profile link beside an item that stands for this page is a disagreement, and proves nobody.
