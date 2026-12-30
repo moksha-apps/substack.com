@@ -1151,10 +1151,19 @@ function refreshReaders(doc: Document) {
   doc.documentElement.setAttribute('data-facts', String((Number(doc.documentElement.getAttribute('data-facts')) || 0) + 1));
 }
 
+/**
+ * Whether the page shows this item. A part of the page that is put away counts as hidden. A dialog can put away the whole
+ * page behind it, and that says nothing about its parts.
+ */
+function onView(item: Element) {
+  const off = item.closest('[hidden],[inert],[aria-hidden="true"]'), main = item.closest('main,[role="main"]');
+  return (!off || !!main && off.contains(main)) && [item, ...item.children].some(part => part.getClientRects().length > 0);
+}
+
 /** What is chosen in each row of tabs with this name. One that has no single choice says nothing, and then none does. */
 function chosen(main: Element | null, label: string): string[] {
   const names = [...main?.querySelectorAll<HTMLElement>(`[role="tablist"][aria-label="${label}"]`) ?? []]
-    .filter(list => list.getClientRects().length && !list.closest('[hidden],[inert],[aria-hidden="true"]'))
+    .filter(onView)
     .map(list => [...list.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab => tab.textContent?.trim().slice(0, 80) ?? ''));
   return names.every(name => name.length === 1 && name[0]) ? names.flat() : [];
 }
@@ -1269,8 +1278,8 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
     ...(self.home === undefined ? {} : {pub: self.pub, logo: self.logo, home: self.home, subscribers: self.subscribers})}});
   if (pathname !== path && topicPath.test(pathname)) {
     // The new address can stay for a moment while another topic is drawn, so the page has to name its topic itself.
-    const [topic] = chosen(main, 'Categories');
-    if (!topic) return JSON.stringify({...data, unconfirmed: true});
+    const [topic, ...others] = new Set(chosen(main, 'Categories'));
+    if (!topic || others.length) return JSON.stringify({...data, unconfirmed: true});
     Object.assign(data, {topic});
   }
   const body = doc.querySelector('article .available-content .body.markup');
@@ -1400,9 +1409,11 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
         if (data.rows.length >= limit) break;
       }
     }
-    for (const item of (person && main ? main : doc).querySelectorAll<HTMLElement>('[data-entity-key]')) {
+    // The topic was named inside the page's own part, so its cards come from there too.
+    for (const item of ((person || pathname !== path) && main ? main : doc).querySelectorAll<HTMLElement>('[data-entity-key]')) {
       const key = item.dataset.entityKey || '';
-      if (!/^[cp]-\d+$/.test(key) || seen.has(key)) continue;
+      // One that isn't shown can belong to the list before, and mustn't stand in for the same card further down.
+      if (!/^[cp]-\d+$/.test(key) || seen.has(key) || !onView(item)) continue;
       seen.add(key);
       const post = key.startsWith('p-');
       const link = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].find(a =>
@@ -1842,7 +1853,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'id', 'type', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
+          attributes: true, attributeFilter: ['href', 'id', 'type', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed', 'hidden', 'inert', 'aria-hidden'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
