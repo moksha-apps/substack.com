@@ -1055,6 +1055,7 @@ public final class MainActivity extends ComponentActivity {
      */
     void reload() {
         reader.hush();
+        reader.topics.renew(path);
         proofAttempts = 0;
         if (recoveryAttempts < 2) recoveryAttempts = 0;
         read(true);
@@ -1646,6 +1647,9 @@ public final class MainActivity extends ComponentActivity {
                 if (page == null || page == SAME || before != noticed) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
+                reader.topics.complete(path, page, ticket, () -> {
+                    if (sequence == delivery && revision == feedRevision && current(ticket)) observe(ticket, owner);
+                });
                 boolean sure = !samePage(path, actual) || Topics.confirms(path, page);
                 if (!sure) try {
                     // Nothing of another list is shown, not even for a moment. The page may still name the right one.

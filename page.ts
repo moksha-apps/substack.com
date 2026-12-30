@@ -926,6 +926,8 @@ const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
 const topicPath = /^\/(?:home|explore)\/category\/(\d{1,9})$/;
 /** One name for both addresses of a topic. Every other path is itself. */
 const plain = (path: string) => path.replace(topicPath, '/home/category/$1');
+/** The addresses of Substack's rankings, and the words its lists have for the same two kinds. */
+const boardKinds: Record<string, string> = {paid: 'paid', rising: 'trending'};
 const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
 const suggestionsPath = '/home/suggestions';
 /**
@@ -1079,14 +1081,13 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
 const partsOf = (path: string) => listing?.visit === route && listing.path === path ? [...listing.parts.values()] : [];
 /**
  * The one list a page shows, with its own word on whether it goes on. Substack can ask for others beside it, such as a
- * short recommendation, and those neither add rows nor continue it. A ranking of the kind the address names comes first.
+ * short recommendation, and those neither add rows nor continue it. A page of one kind shows only a ranking of that kind.
  */
 function listOf(path: string) {
-  const kind = boardPath.test(path) ? path.split('/')[3] : undefined;
-  const other = (part: Part) => Number(!!kind && !part.list.endsWith('/' + kind));
+  const kind = boardPath.test(path) ? boardKinds[path.split('/')[3] ?? ''] : undefined;
   const fits = (part: Part) => path === suggestionsPath ? /\/user-suggestions$/.test(part.list) :
-    boardPath.test(path) ? part.board : /\/reads$/.test(part.list);
-  return partsOf(path).filter(fits).sort((a, b) => other(a) - other(b) || Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
+    boardPath.test(path) ? part.board && (!kind || part.list.match(pageLists)?.[1].split('/')[1] === kind) : /\/reads$/.test(part.list);
+  return partsOf(path).filter(fits).sort((a, b) => Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
 }
 const goesOn = (path: string) => listOf(path)?.more === true;
 const ranked = (path: string) => listOf(path)?.ranked ?? [];

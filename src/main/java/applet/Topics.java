@@ -34,22 +34,22 @@ final class Topics {
 
     private final Reader reader;
     private final MainActivity app;
-    /** A ranking of the topic Explore shows, as Substack lists it for everyone, and the place it is drawn in. */
-    private static final class Ranking {
-        final String title, kind;
-        JSONArray items;
-        boolean asked;
+    private final java.util.Map<String, Ranking> rankings = new java.util.HashMap<>();
+
+    /** The beginning of a ranking on Explore, and the place it is drawn in. */
+    private final class Strip {
+        final String title, route;
+        final Ranking list;
         LinearLayout box;
 
-        Ranking(String title, String kind) {
+        Strip(String title, String route) {
             this.title = title;
-            this.kind = kind;
+            this.route = route;
+            list = ranking(route);
         }
-
-        String route() { return "/leaderboard/" + ALL[0].slug + "/" + kind; }
     }
 
-    private final Ranking best = new Ranking("Bestsellers", "paid"), rising = new Ranking("Rising", "rising");
+    private final Strip best = new Strip("Bestsellers", tabs(ALL[0])[1]), rising = new Strip("Rising", tabs(ALL[0])[2]);
     /** Which bestsellers were marked as subscribed when they were drawn. */
     private String marked = "";
 
@@ -88,16 +88,38 @@ final class Topics {
         return null;
     }
 
+    /** What Substack calls the ranking of this page: the number of the topic and the kind. Empty where there is no such ranking. */
+    static String ranked(String route) {
+        Topic topic = board(route) ? of(route) : null;
+        return topic == null ? "" : topic.id + "/" + Ranking.kind(route);
+    }
+
+    private Ranking ranking(String route) { return rankings.computeIfAbsent(ranked(route), Ranking::new); }
+
+    /**
+     * Substack sends most rankings inside the page, where nothing names them. Such a page gets the public list of the
+     * same topic and kind. If that isn't here yet it is asked for, and "again" runs once it has come.
+     */
+    void complete(String route, JSONObject page, long visit, Runnable again) {
+        String name = ranked(route);
+        if (name.isEmpty() || !route.equals(page.optString("path")) || page.optBoolean("unsupported")) return;
+        JSONArray rows = page.optJSONArray("rows");
+        boolean own = rows != null && rows.length() > 0 || !page.optString("empty").isEmpty();
+        if (own && name.equals(page.optString("ranking"))) return;
+        Ranking list = ranking(route);
+        if (list.stands(visit, () -> { if (list.entries != null) again.run(); })) list.fill(page);
+    }
+
+    /** The person asked for this page anew. */
+    void renew(String route) { if (!ranked(route).isEmpty()) ranking(route).renew(); }
+
     /** Whether the page names the topic and the ranking that were asked for, where it has to name them. */
     static boolean confirms(String route, JSONObject page) {
         if (page.optBoolean("unconfirmed")) return false;
         if (board(route) && !route.startsWith(EVERY)) {
             JSONArray rows = page.optJSONArray("rows");
             if ((rows == null || rows.length() == 0) && page.optString("empty").isEmpty()) return true; // It claims nothing yet.
-            Topic topic = of(route);
-            String[] part = route.split("/");
-            String said = page.optString("ranking"), asked = topic == null ? "" : topic.id + "/" + (part.length > 3 ? part[3] : "");
-            return topic != null && (part.length > 3 ? said.equals(asked) : said.startsWith(asked));
+            return !ranked(route).isEmpty() && ranked(route).equals(page.optString("ranking"));
         }
         if (!page.has("topic")) return true;
         Topic topic = of(route);
@@ -121,7 +143,7 @@ final class Topics {
         Kit kit = reader.kit;
         if (route.equals("/explore")) {
             finder(box);
-            for (Ranking list : new Ranking[]{best, rising}) {
+            for (Strip list : new Strip[]{best, rising}) {
                 box.addView(room(list));
                 fill(list);
             }
@@ -174,18 +196,15 @@ final class Topics {
 
     private String marks() {
         StringBuilder now = new StringBuilder();
-        for (int i = 0; i < best.items.length(); i++) {
-            JSONObject about = publication(best, i);
-            now.append(about != null && reader.places.yours(Place.home(about)) != null ? 1 : 0);
-        }
+        for (Ranking.Entry one : best.list.entries) now.append(reader.places.yours(one.pub()) != null ? 1 : 0);
         return now.toString();
     }
 
     /** Explore is back on screen. Its bestsellers change only if a subscription did. */
-    void again() { if (best.items != null && best.box != null && !marks().equals(marked)) fill(best); }
+    void again() { if (best.list.entries != null && best.box != null && !marks().equals(marked)) fill(best); }
 
     /** A ranking comes after the page. Its place is as tall as it will be, so what stands below doesn't move. */
-    private View room(Ranking list) {
+    private View room(Strip list) {
         Kit kit = reader.kit;
         list.box = kit.column();
         LinearLayout sample = kit.column();
@@ -227,59 +246,46 @@ final class Topics {
         return card;
     }
 
-    private static JSONObject publication(Ranking list, int at) {
-        JSONObject item = list.items.optJSONObject(at);
-        return item == null ? null : item.optJSONObject("publication");
-    }
-
     /** Both come from one topic, since only a topic's list can be read without the account. */
-    private void fill(Ranking list) {
+    private void fill(Strip strip) {
         Kit kit = reader.kit;
-        if (list.items == null) {
-            say(list, "Loading…");
-            if (list.asked) return;
-            list.asked = true;
-            Wire.read("https://substack.com/api/v1/category/leaderboard/" + ALL[0].id + "/" + list.kind + "?page=0", reply -> {
-                list.asked = false;
-                list.items = reply.data() == null ? null : reply.data().optJSONArray("items");
-                if (list.box == null) return;
-                if (list.items != null) fill(list); else say(list, "This list didn't load. See all opens it.");
+        List<Ranking.Entry> all = strip.list.entries;
+        if (all == null) {
+            say(strip, "Loading…");
+            strip.list.ask("strip", () -> {
+                if (strip.box == null) return;
+                if (strip.list.entries != null) fill(strip); else say(strip, "This list didn't load. See all opens it.");
             });
             return;
         }
-        if (list == best) marked = marks();
-        begin(list);
+        if (strip == best) marked = marks();
+        begin(strip);
         List<View> covers = new ArrayList<>();
-        for (int i = 0, shown = 0; i < list.items.length() && shown < (list == best ? 3 : 8); i++) {
-            JSONObject about = publication(list, i);
-            Publication pub = about == null ? null : Place.home(about);
-            String name = Place.text(about, "name"), logo = Place.picture(Place.text(about, "logo_url"), list == best ? 128 : 424);
-            if (pub == null || name.isEmpty()) continue;
-            shown++;
-            String says = Place.text(about, "hero_text");
-            Runnable open = () -> reader.places.open(pub, name, logo);
-            if (list == rising) { covers.add(cover(logo, name, says, open)); continue; }
-            list.box.addView(leader(reader.cards.face(logo, name, 44, false), name, says,
-                reader.places.yours(pub) != null ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, open)
-                    : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(pub.home + "subscribe")), open));
-            list.box.addView(kit.hairline());
+        for (Ranking.Entry one : all.subList(0, Math.min(all.size(), strip == best ? 3 : 8))) {
+            String name = one.name(), says = one.about(), logo = Place.picture(one.logo(), strip == best ? 128 : 424);
+            Runnable open = () -> reader.places.open(one.pub(), name, logo);
+            if (strip == rising) { covers.add(cover(logo, name, says, open)); continue; }
+            strip.box.addView(leader(reader.cards.face(logo, name, 44, false), name, says,
+                reader.places.yours(one.pub()) != null ? kit.button("Subscribed", null, Kit.Look.OUTLINED, true, open)
+                    : kit.button("Subscribe", null, Kit.Look.OUTLINED, true, () -> app.outside(one.pub().home + "subscribe")), open));
+            strip.box.addView(kit.hairline());
         }
-        if (!covers.isEmpty()) list.box.addView(kit.chips(covers.toArray(new View[0])));
-        if (list.box.getChildCount() == 1) say(list, "Nothing is ranked here now.");
+        if (!covers.isEmpty()) strip.box.addView(kit.chips(covers.toArray(new View[0])));
+        if (strip.box.getChildCount() == 1) say(strip, "Nothing is ranked here now.");
     }
 
-    private void begin(Ranking list) {
+    private void begin(Strip list) {
         list.box.removeAllViews();
         list.box.addView(section(list));
     }
 
-    private View section(Ranking list) {
+    private View section(Strip list) {
         return reader.kit.section(list.title + " in " + ALL[0].name,
-            reader.kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate(list.route())));
+            reader.kit.button("See all", null, Kit.Look.PLAIN, true, () -> app.navigate(list.route)));
     }
 
     /** What stands in the place of a ranking while there is none. */
-    private void say(Ranking list, String words) {
+    private void say(Strip list, String words) {
         begin(list);
         TextView label = reader.kit.note(words);
         label.setPadding(reader.kit.dp(16), reader.kit.dp(12), reader.kit.dp(16), 0);
