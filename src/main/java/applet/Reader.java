@@ -2540,8 +2540,8 @@ final class Reader {
         JSONObject about = page.optJSONObject("about");
         if (article && !note && about != null) Shelf.name(item, about);
         if (about != null) try {
-            JSONObject look = new JSONObject().put("minutes", about.optInt("minutes")).put("stamp", about.optLong("stamp")).put("paid", about.optBoolean("paid"));
-            if (!lead().isEmpty()) look.put("src", lead());
+            JSONObject look = new JSONObject().put("minutes", about.optInt("minutes")).put("stamp", about.optLong("date")).put("paid", about.optBoolean("paid"));
+            look.put("src", lead().isEmpty() ? about.optString("cover") : lead());
             item.look = Shelf.look(look);
         } catch (org.json.JSONException impossible) { /* It is saved without its looks. */ }
         return item;
