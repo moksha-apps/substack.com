@@ -822,7 +822,7 @@ final class Reader {
         JSONArray rows = new JSONArray();
         for (int i = 0; i < rows().length(); i++) rows.put(rows().opt(i));
         if (!order.release(rows)) return;
-        page = with(page, rows);
+        turn(with(page, rows));
         keep(page);
         filterRows();
         adapter.notifyDataSetChanged();
@@ -956,6 +956,25 @@ final class Reader {
         } else if (move == Stage.Move.POP) from = origins.remove(leaving);
         card = null;
         stage.prepare(move, from);
+    }
+
+    /** When Substack first gave a page that is still held. One that comes again unchanged was there then too. */
+    private final java.util.Map<JSONObject, Long> loaded = new java.util.WeakHashMap<>();
+
+    /** Puts new content on the page that is open. Rows that stay from before make it as old as they are. */
+    private void turn(JSONObject next) {
+        Long since = loaded.get(page);
+        if (since != null) loaded.putIfAbsent(next, since);
+        page = next;
+    }
+
+    private String lastLoaded() {
+        Long at = loaded.get(page);
+        if (at == null) return "You're offline. This is what was loaded last.";
+        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+        boolean today = java.time.Instant.ofEpochMilli(at).atZone(zone).toLocalDate().equals(java.time.LocalDate.now(zone));
+        return "You're offline. Showing what was here " + (today ? "at " : "on ") + android.text.format.DateUtils.formatDateTime(app, at,
+            android.text.format.DateUtils.FORMAT_SHOW_TIME | (today ? 0 : android.text.format.DateUtils.FORMAT_SHOW_DATE | android.text.format.DateUtils.FORMAT_ABBREV_MONTH)) + ".";
     }
 
     /** An earlier copy of the page, shown while the live one loads. The caller proves the account first. */
@@ -1641,6 +1660,7 @@ final class Reader {
             if (path.equals("/inbox/history") && (!same || preview)) orders.remove(path);
             orders.computeIfAbsent(path, any -> new Sequence()).hold(rows);
         }
+        if (!earlier && !app.offline()) loaded.putIfAbsent(data, System.currentTimeMillis());
         if (!data.has("copied")) learn(data, rows);
         if (preview) refreshing(false);
         preview = earlier;
@@ -1766,7 +1786,7 @@ final class Reader {
         if (story.matchRow >= 0) story.relocate(page.optJSONArray("rows"), rows);
         boolean restore = !scrolling && list.getChildCount() > 0;
         if (restore) rememberAnchor();
-        page = data;
+        turn(data);
         boolean none = visibleRows == null || visibleRows.length() == 0;
         filterRows();
         if (none && picks != null) picksStay = begun > 0;
@@ -2066,7 +2086,7 @@ final class Reader {
             String day = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(new java.util.Date(page.optLong("copied")));
             box.addView(kit.banner(lost ? "info" : "offline", lost ? "The original is gone from substack.com. This is the text you saved."
                 : "Saved copy from " + day + "." + (app.offline() ? " You're offline." : ""), lost ? null : "Retry", app::reload));
-        } else if (app.offline()) box.addView(kit.banner("offline", "You're offline. This is what was loaded last.", "Retry", app::reload));
+        } else if (app.offline()) box.addView(kit.banner("offline", lastLoaded(), "Retry", app::reload));
         if (path.equals("/activity") && proven() && !prefs.getBoolean("toldAlerts", false))
             box.addView(kit.banner("belloff", "The applet can't send alerts to this phone.", "Choose", you::told));
         if (path.equals("/inbox/saved") || path.equals("/inbox/podcasts/saved"))
