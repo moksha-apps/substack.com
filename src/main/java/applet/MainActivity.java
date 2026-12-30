@@ -1119,9 +1119,10 @@ public final class MainActivity extends ComponentActivity {
             Move before = move;
             if (loads) {
                 // The page that is there now names itself first, so it is known when it answers once more after the load began.
-                boolean leaves = before.routes.isEmpty();
+                // Only what an earlier press asked for can be there already, and not the page that this one asks for.
+                java.util.Set<String> earlier = java.util.Set.copyOf(before.routes);
                 session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
-                    if (none == null) left(before, site, leaves);
+                    if (none == null) left(before, site, earlier);
                 }, main);
                 before.routes.add(route(path));
             }
@@ -1140,7 +1141,9 @@ public final class MainActivity extends ComponentActivity {
         static Site of(String json) {
             try {
                 JSONObject answer = new JSONObject(json);
-                return new Site(answer.getString("id"), answer.getBoolean("ready"), answer.getString("route"));
+                String id = answer.getString("id");
+                if (id.isEmpty()) throw new IllegalArgumentException("unnamed"); // It could be any document.
+                return new Site(id, answer.getBoolean("ready"), answer.getString("route"));
             } catch (org.json.JSONException wrong) { throw new IllegalArgumentException(wrong); }
         }
     }
@@ -1179,14 +1182,16 @@ public final class MainActivity extends ComponentActivity {
             if (!left.id.isEmpty()) gone.put(left.id, left.route);
         }
 
-        /** Whether this can still be the page that was left, going by its address. Only its own name says so for sure. */
-        boolean resembles(Site site) { return !moved && left != null && !signs(site.route) && samePage(left.route, site.route); }
+        /** Whether the page that was left never gave its name, and this one shows its address. It may be that one or a new one. */
+        boolean unsure(Site site) { return !moved && left != null && left.id.isEmpty() && !signs(site.route) && samePage(left.route, site.route); }
 
         boolean knows(Site site) {
             return gone.containsKey(site.id) && samePage(gone.get(site.id), site.route);
         }
 
-        boolean asked(Site site) { return !signs(site.route) && routes.stream().anyMatch(route -> samePage(route, site.route)); }
+        boolean asked(Site site) { return asked(site, routes); }
+
+        static boolean asked(Site site, java.util.Set<String> routes) { return !signs(site.route) && routes.stream().anyMatch(route -> samePage(route, site.route)); }
     }
 
     /** The move that is under way, or null. It ends when a page arrives, right or wrong, and when the proof is lost. */
@@ -1196,15 +1201,14 @@ public final class MainActivity extends ComponentActivity {
     private Site here;
 
     /**
-     * What was there when a load began. When it is the first load of a move, something else than a page move may have
-     * replaced the document since it arrived, so there its address tells whether it is the page that is left. That ends
-     * as soon as another page has been seen, also when this answer comes late.
+     * What was there when a load began. It is the page that was left only if it has that page's name. The address says
+     * nothing, because a new document can show the same one. A page that an earlier press asked for is fine too.
      */
-    private void left(Move before, Site site, boolean leaves) {
+    private void left(Move before, Site site, java.util.Set<String> earlier) {
         if (before != move || before.knows(site)) return;
-        boolean same = leaves && before.resembles(site);
-        if (!same) before.moved = true;
-        if (same || before.asked(site)) before.gone.put(site.id, site.route); else overtaken(before, site);
+        if (!Move.asked(site, earlier)) { overtaken(before, site); return; }
+        before.moved = true;
+        before.gone.put(site.id, site.route);
     }
 
     /** Nobody asked for this page, and another one is already loading. What sounds ends here, and that load goes on. */
@@ -1240,8 +1244,7 @@ public final class MainActivity extends ComponentActivity {
             }
             long now = SystemClock.elapsedRealtime();
             // Home that never gave its name can't be told from a new one. What sounds ends, and the load goes on.
-            if (failure == null && !before.knows(site) && !before.asked(site) && before.left != null && before.left.id.isEmpty()
-                && before.resembles(site)) overtaken(before, site);
+            if (failure == null && !before.knows(site) && !before.asked(site) && before.unsure(site)) overtaken(before, site);
             if (failure == null && !before.knows(site) && (asked(site) || !before.asked(site))) {
                 if (asked(site)) arrived(site); else wrongPage(site);
             }
@@ -1258,15 +1261,19 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
+    /** Home that came with the browser hasn't given its name yet. */
+    private boolean unnamed() { return here != null && here.id.isEmpty() && move == null; }
+
     /**
-     * Home that came with the browser has just proved the account. It gives its name now, while it is surely the page
-     * that is there, so a later Home isn't taken for it.
+     * Home that came with the browser has just proved the account. It gives its name before and after that answer. Only
+     * when both are the same was it this document that proved it. Without a name, the next page move ends what sounds.
      */
-    private void name(long ticket) {
+    private void name(long ticket, CompletableFuture<Site> first) {
+        if (first == null || !unnamed()) return;
         Site home = here;
-        if (home == null || !home.id.isEmpty() || move != null) return;
-        session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
-            if (none == null && current(ticket) && here == home && move == null && samePage(home.route, site.route)) here = site;
+        first.thenCombine(session.control("main", "document", "{}", JSON, Site::of), (before, after) ->
+            before.id.equals(after.id) && samePage(before.route, after.route) ? after : null).whenCompleteAsync((site, none) -> {
+            if (none == null && site != null && current(ticket) && here == home && move == null && samePage(home.route, site.route)) here = site;
         }, main);
     }
 
@@ -1320,6 +1327,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void prove(long ticket, long deadline) {
         if (!current(ticket)) return;
+        CompletableFuture<Site> first = unnamed() ? session.control("main", "document", "{}", JSON, Site::of) : null;
         session.accountScope("main").whenCompleteAsync((scope, error) -> {
             if (!current(ticket)) return;
             if (error != null || scope.isEmpty()) {
@@ -1358,7 +1366,7 @@ public final class MainActivity extends ComponentActivity {
                 return;
             }
             lastOwner = carried = scope.get();
-            name(ticket);
+            name(ticket, first);
             if (resume(lastOwner)) return;
             if (!reader.hasRows() && !reader.waitingForFirstPage()) reader.message("Opening Substack…",false);
             // The last copy of this page shows now that the same account has answered. The live page then replaces it.

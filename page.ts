@@ -1596,7 +1596,9 @@ startAgent(definePageModule({
     },
     // Tells one document from the next, whether it has finished loading and where it is. It says nothing about who is signed in.
     document(_args: Record<string, never>, doc: Document) {
-      return {id: String(doc.defaultView?.performance.timeOrigin ?? ''), ready: doc.readyState === 'complete',
+      const born = doc.defaultView?.performance.timeOrigin;
+      if (!born) return null; // Without a name it could be any document.
+      return {id: String(born), ready: doc.readyState === 'complete',
         route: doc.location.origin === 'https://substack.com' ? doc.location.pathname : ''};
     },
     // Says that nobody is signed in only when Substack's own session data says so outright.
