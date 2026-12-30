@@ -885,6 +885,8 @@ final class Reader {
             JSONObject about = page == null ? null : page.optJSONObject("about");
             JSONObject row = about == null ? new JSONObject() : new JSONObject(about.toString());
             row.put("target", destination).put("kind", note ? "note" : "post");
+            // What Substack knows of the page itself names its time otherwise than a row in a list.
+            if (!row.has("stamp") && row.has("date")) row.put("stamp", row.optLong("date"));
             String text = "", author = row.optString("author", row.optString("by"));
             for (int i = 0; rows() != null && i < rows().length(); i++) {
                 JSONObject block = rows().optJSONObject(i);
