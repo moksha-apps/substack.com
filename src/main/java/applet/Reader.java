@@ -313,6 +313,7 @@ final class Reader {
         card = null;
         position = offset = articlePosition = articleOffset = 0;
         listPath = gone = asked = unreadable = "";
+        origin = null;
         myFace = myName = myPath = "";
         myPublication = null;
         bars.forget();
@@ -1294,6 +1295,16 @@ final class Reader {
 
     /** The address Substack says holds nothing, and the last one asked about. */
     private String gone = "", asked = "";
+    private record Origin(String target, Publication pub, String name, String logo) { }
+    /** Whose post was opened last, as its row said. A post that was removed can no longer say it. */
+    private Origin origin;
+
+    void leftFor(String target, JSONObject row) {
+        Publication pub = Publication.from(row.optString("home", row.optString("source")));
+        String name = row.optString("pub");
+        origin = pub == null || name.isBlank() ? null : new Origin(target, pub, name, row.optString("logo"));
+    }
+
     /** The saved copy that could not be read, so it is not tried again on its own. */
     private String unreadable = "";
 
@@ -1351,12 +1362,15 @@ final class Reader {
 
     private View missing() {
         String link = currentLink();
+        Origin whose = origin;
         TextView saved = app.shelf != null && (app.shelf.mine() && app.shelf.has(link) || app.shelf.copies.has(link))
             ? kit.button("Read your saved copy", "bookmark", Kit.Look.OUTLINED, false, () -> { if (app.shelf != null && !openCopy()) app.shelf.copy(link); }) : null;
         if (MainActivity.isProfile(destination)) return kit.empty(true, "Nobody here", "The profile was removed, or the handle changed.");
         if (note) return kit.empty(true, "This note isn't here", "The writer removed it, or it was never public.",
             kit.button("Back to Home", null, Kit.Look.FILLED, false, () -> app.navigate("/")), saved);
-        return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.", saved);
+        return kit.empty(true, "This post isn't here any more", "Substack has nothing at this address now.",
+            proven() && whose != null && whose.target.equals(destination)
+                ? kit.button("Go to " + whose.name, null, Kit.Look.FILLED, false, () -> places.open(whose.pub, whose.name, whose.logo)) : null, saved);
     }
 
     void message(String status, boolean retry, boolean verified) { message(status, retry, verified, false); }
