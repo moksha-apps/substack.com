@@ -195,6 +195,8 @@ function artwork(container: Element) {
     const src = image.currentSrc || image.src;
     if (!src.startsWith('https://substackcdn.com/image/fetch/') || src.includes('?') || src.length > 1800) continue;
     if ((image.width && image.width < 90) || image.closest('a[href^="/@"]')) continue;
+    // A picture in a note inside this one belongs to that note.
+    if (container.matches('[data-entity-key]') && image.closest('[data-entity-key]') !== container) continue;
     return { src, alt: image.alt.slice(0, 200), ratio: image.naturalWidth ? image.naturalHeight / image.naturalWidth : 0.58 };
   }
   return {};
@@ -202,14 +204,14 @@ function artwork(container: Element) {
 
 /**
  * The links of the one post a note shows below its words. A link in the words is something the writer mentions, so it is
- * never that post. Two posts can't be told apart, and then there is none.
+ * never that post, and neither is what a note inside this one shows. Only links that lead to a post itself count. Two
+ * posts can't be told apart, and then there is none.
  */
 function attachedPost(item: Element) {
-  const links = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]')].filter(link => !link.closest('.FeedProseMirror'));
-  const posts = new Set(links.map(link => link.protocol === 'https:' && !link.username && !link.password && link.href.length <= 2048
-    ? link.origin + (link.pathname.match(/^\/p\/[^/]+/)?.[0] ?? '?') : ''));
-  const [address] = posts;
-  return {links, address: posts.size === 1 && address && !address.endsWith('?') ? address : ''};
+  const links = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]')].filter(link =>
+    link.closest('[data-entity-key]') === item && !link.closest('.FeedProseMirror') && publicationPost(link));
+  const posts = new Set(links.map(publicationPost));
+  return {links, address: posts.size === 1 ? [...posts][0] : ''};
 }
 
 function publicationPost(link?: HTMLAnchorElement | null) {
