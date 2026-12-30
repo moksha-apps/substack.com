@@ -2380,6 +2380,7 @@ final class Reader {
             // The person may have moved on, or left the account, before the pictures arrived.
             if (app.isDestroyed() || app.shelf == null || !app.shelf.owner.equals(shelf.owner)) return;
             if (kept && link.equals(unreadable)) unreadable = "";
+            app.shelf.copied();
             notice(kept ? earlier ? "Fresh copy kept on this phone" : "Kept on this phone"
                 : earlier && shelf.copies.has(link) ? "The fresh copy couldn't be kept. Your earlier copy is still here."
                 : "That couldn't be kept. Your phone may be full.");
