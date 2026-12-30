@@ -256,14 +256,14 @@ final class Saved {
         shelf.copies.here(names -> {
             view.asking = false;
             if (!view.kept || app.shelf != shelf || !shelf.opened() || unproven() || !page.panel.isShowing()) return;
+            // Something changed while this look ran, so only the next one counts.
+            if (view.askAgain) { ask(view, page); return; }
             view.copies = names;
             view.unread = names == null;
-            boolean again = view.askAgain;
             // Drawing asks for a look, but not when it only shows the answer to one.
             view.asking = true;
             page.draw.run();
             view.asking = false;
-            if (again) ask(view, page);
         });
     }
 
