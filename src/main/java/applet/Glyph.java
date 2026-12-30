@@ -68,6 +68,7 @@ final class Glyph extends Drawable {
             case "flag" -> "M6 21V4.5h11l-2 4 2 4H6";
             case "list" -> "M8.5 6H20M8.5 12H20M8.5 18H20M4 6h.010M4 12h.010M4 18h.010";
             case "back15" -> "M5 9a8 8 0 1 1-1 5M5 4.5V9h4.5M10 10.5V15M13 15h2.3a1.3 1.3 0 0 0 0-2.6H13v-1.9h3";
+            case "before" -> "M6.5 6v12M18 6.5v11L10 12z";
             case "fwd15" -> "M19 9a8 8 0 1 0 1 5M19 4.5V9h-4.5M9 10.5V15M12 15h2.3a1.3 1.3 0 0 0 0-2.6H12v-1.9h3";
             case "play" -> "M8 5.5v13l11-6.5z";
             case "pause" -> "M8.5 5.5v13M15.5 5.5v13";

@@ -74,7 +74,7 @@ final class Voice implements Sound.Holder, Sound.Output {
         detail = kit.text("Starting the phone's voice…", 12.5f, 400, kit.p.nightMuted);
         words.addView(detail);
         top.addView(words, new LinearLayout.LayoutParams(0, -2, 1));
-        back = kit.icon("back15", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); if (speaking) speak(); else face(); });
+        back = kit.icon("before", "Back one paragraph", kit.p.onNight, () -> { at = Math.max(0, at - 1); if (speaking) speak(); else face(); });
         back.setVisibility(View.INVISIBLE);
         top.addView(back);
         toggle = Press.on(kit.icon("pause", "Pause", kit.p.onNight, () -> { }), () -> speaking, () -> String.valueOf(presses), pause -> {
