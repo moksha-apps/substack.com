@@ -12,6 +12,8 @@ import static applet.DraftText.Mode;
 
 /** A preview draws only this draft. Link labels have no click handlers or URL spans. */
 final class ArticlePreview {
+    /** How many dividers get a view of their own. Each also parts the words in two. */
+    private static final int DIVIDERS = 100;
     private final Reader reader;
     private final DraftText.Article article;
     private final MainActivity app;
@@ -19,6 +21,7 @@ final class ArticlePreview {
     private final Kit kit;
     private final ScrollView scroll;
     private Mode mode;
+    private int dividers;
 
     ArticlePreview(MainActivity app, Reader reader, DraftText.Article article) {
         this.reader = reader;
@@ -51,6 +54,7 @@ final class ArticlePreview {
         if (mode == next) return;
         mode = next;
         copy.removeAllViews();
+        dividers = 0;
         int inset = reader.dp(next == Mode.WEB ? 28 : 18);
         copy.setPadding(inset, reader.dp(12), inset, reader.dp(28));
         if (next == Mode.EMAIL) {
@@ -78,18 +82,53 @@ final class ArticlePreview {
     }
 
     private void divided(String part) {
-        boolean first = true;
-        for (String words : DraftText.parts(part)) {
-            if (!first) divider();
-            first = false;
-            words(words);
+        java.util.List<String> parts = DraftText.parts(part);
+        words(parts.get(0));
+        for (int i = 1; i < parts.size(); i++) {
+            if (dividers++ >= DIVIDERS) {
+                rest(parts.subList(i, parts.size()));
+                return;
+            }
+            divider();
+            words(parts.get(i));
         }
     }
 
+    /** The picture stands on its own line, so the breaks around it are not blank lines. */
+    private static String trimmed(String part) { return part.replaceAll("\\A\\n+|\\n+\\z", ""); }
+
     private void words(String part) {
-        // The picture stands on its own line, so the breaks around it are not blank lines.
-        String text = part.replaceAll("\\A\\n+|\\n+\\z", "");
-        if (!text.isBlank()) add(styled(DraftText.render(text)), 17, 400, kit.p.ink, 20).setLineSpacing(0, 1.45f);
+        String text = trimmed(part);
+        if (!text.isBlank()) body(styled(DraftText.render(text)));
+    }
+
+    private void body(CharSequence text) { add(text, 17, 400, kit.p.ink, 20).setLineSpacing(0, 1.45f); }
+
+    /** Words that each follow a divider, in one text. The dividers are drawn on empty lines of it. */
+    private void rest(java.util.List<String> parts) {
+        StringBuilder text = new StringBuilder();
+        java.util.List<DraftText.Range> ranges = new java.util.ArrayList<>();
+        java.util.Set<Integer> lines = new java.util.HashSet<>();
+        for (String part : parts) {
+            if (text.length() > 0) text.append('\n');
+            lines.add(text.length());
+            text.append('\u00a0');
+            String words = trimmed(part);
+            if (words.isBlank()) continue;
+            int from = text.append('\n').length();
+            DraftText.Preview made = DraftText.render(words);
+            text.append(made.text());
+            for (DraftText.Range range : made.ranges()) if (ranges.size() < DraftText.RANGES)
+                ranges.add(new DraftText.Range(range.style(), from + range.start(), from + range.end()));
+        }
+        SpannableStringBuilder drawn = styled(new DraftText.Preview(text.toString(), ranges));
+        android.graphics.Paint paint = new android.graphics.Paint();
+        paint.setColor(kit.p.line);
+        drawn.setSpan((LineBackgroundSpan) (canvas, own, left, right, top, baseline, bottom, all, start, end, line) -> {
+            int middle = (top + bottom) / 2;
+            if (lines.contains(start)) canvas.drawRect(left, middle, right, middle + kit.dp(1), paint);
+        }, 0, drawn.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        body(drawn);
     }
 
     private void picture(String id, String under) {
@@ -112,7 +151,7 @@ final class ArticlePreview {
         return label;
     }
 
-    private CharSequence styled(DraftText.Preview preview) {
+    private SpannableStringBuilder styled(DraftText.Preview preview) {
         SpannableStringBuilder text = new SpannableStringBuilder(preview.text());
         for (DraftText.Range range : preview.ranges()) {
             int start = range.start(), end = range.end(), flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;

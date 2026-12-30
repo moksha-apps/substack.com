@@ -12,6 +12,8 @@ import java.util.regex.Pattern;
 /** Portable source for editing, inert text and ranges for Android to draw. */
 final class DraftText {
     static final int LIMIT = 60000;
+    /** One text has no more styles than this. It limits Android's span work for pasted, densely marked-up text. */
+    static final int RANGES = 1200;
     private static final Pattern TOKEN = Pattern.compile("\\S+", Pattern.UNICODE_CHARACTER_CLASS);
     private static final Pattern INLINE = Pattern.compile(
         "\\[([^\\[\\]\\n]{1,240})\\]\\((https?://[^\\s()]{1,2048})\\)"
@@ -206,8 +208,7 @@ final class DraftText {
     private final List<Range> ranges = new ArrayList<>();
 
     private void mark(Style style, int start) {
-        // Limit Android span work even for pasted, densely marked-up text.
-        if (out.length() > start && ranges.size() < 1200) ranges.add(new Range(style, start, out.length()));
+        if (out.length() > start && ranges.size() < RANGES) ranges.add(new Range(style, start, out.length()));
     }
 
     static Preview render(String source) {
