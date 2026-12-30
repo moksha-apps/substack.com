@@ -1757,7 +1757,7 @@ final class Reader {
     }
 
     /** Whether the person has heard that the newer list could not be read. */
-    private boolean unanswered;
+    boolean unanswered;
 
     /** A page that still slides in keeps its rows until it has arrived. Only the last answer is drawn then. */
     private void replace(JSONObject data) {

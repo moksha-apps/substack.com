@@ -1519,6 +1519,9 @@ public final class MainActivity extends ComponentActivity {
         }
     }
 
+    /** The visit whose page was read a second time, because its first answer had no rows. */
+    private long readAgain = -1;
+
     private void observe(long ticket, String owner) {
         Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
         long revision = ++feedRevision;
@@ -1588,11 +1591,13 @@ public final class MainActivity extends ComponentActivity {
                         if (reader.previewing() && page == reader.page) reader.confirm();
                         else if (reader.hasRows() && page.optJSONArray("rows") != null &&
                                 page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
-                            // Ignore a brief empty DOM while this same signed-in route is rendering.
+                            // A page has no rows until Substack has drawn them. It is read once more before anyone hears of it.
                             handler.postDelayed(() -> {
-                                if (revision == feedRevision && current(ticket) && sequence == delivery && owner.equals(observedScope))
-                                    reader.show(page);
-                            }, 450);
+                                if (revision != feedRevision || !current(ticket) || sequence != delivery || !owner.equals(observedScope)) return;
+                                if (readAgain == ticket) { reader.show(page); return; }
+                                readAgain = ticket;
+                                observe(ticket, owner);
+                            }, 3000);
                         } else reader.show(page);
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
@@ -1649,6 +1654,7 @@ public final class MainActivity extends ComponentActivity {
     private void overdue(long ticket, long revision) {
         handler.postDelayed(() -> {
             if (revision == feedRevision && current(ticket) && reader.preview) {
+                if (reader.unanswered) return; // That was said already.
                 reader.refreshing(false);
                 reader.notice("Substack hasn't answered. This is the last copy.", "Retry", this::reload);
             } else if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
