@@ -1325,20 +1325,18 @@ final class Saved {
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
             View playing = app.playback.player == null ? null : new Now(page);
-            if (closed) {
-                if (playing != null) page.body.addView(playing);
-                page.body.addView(kit.scroll(kit.empty(false, "Not shown yet", "Up next shows once Substack confirms your account.")), -1, -1);
-                return;
-            }
-            if (book().queue.isEmpty()) {
-                if (playing != null) page.body.addView(playing);
-                page.body.addView(kit.scroll(kit.empty(false, "Nothing up next", "Add an episode from its menu. They play in the order you choose.",
-                    kit.button("Find an episode", Kit.Look.FILLED, () -> { Panel.closeAll(); app.navigate("/podcasts"); }))), -1, -1);
-                return;
-            }
             LinearLayout box = kit.column();
+            page.body.addView(box, -1, -1);
             if (playing != null) box.addView(playing);
-            else {
+            if (closed || book().queue.isEmpty()) {
+                View words = closed ? kit.empty(false, "Not shown yet", "Up next shows once Substack confirms your account.")
+                    : kit.empty(false, "Nothing up next", "Add an episode from its menu. They play in the order you choose.",
+                        kit.button("Find an episode", Kit.Look.FILLED, () -> { Panel.closeAll(); app.navigate("/podcasts"); }));
+                // Below the episode, never over it: a scrolling view takes every press on what it covers.
+                box.addView(kit.scroll(words), new LinearLayout.LayoutParams(-1, 0, 1));
+                return;
+            }
+            if (playing == null) {
                 TextView all = kit.button("Play all", "play", Kit.Look.FILLED, false, () -> { Panel.closeAll(); app.playback.playAll(List.of()); });
                 LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
                 at.setMargins(kit.dp(16), kit.dp(14), kit.dp(16), kit.dp(4));
@@ -1372,7 +1370,6 @@ final class Saved {
                 book().queue.add(to, book().queue.remove(from));
                 shelf.changed();
             }), new LinearLayout.LayoutParams(-1, 0, 1));
-            page.body.addView(box, -1, -1);
         }, null);
     }
 }
