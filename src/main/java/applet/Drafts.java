@@ -55,6 +55,13 @@ final class Drafts {
         return all;
     }
 
+    /** What they take, with their pictures. */
+    static long bytes(MainActivity app, String owner) throws java.io.IOException {
+        long all = Copies.size(Pictures.folder(app, owner));
+        for (String name : new String[]{"note-", "article-", "replies-"}) all += Prefs.bytes(app, name + owner);
+        return all;
+    }
+
     Panel open(int start) {
         tab = start;
         panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Drafts").header(top).setView(body)

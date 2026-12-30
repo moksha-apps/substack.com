@@ -2270,12 +2270,22 @@ public final class MainActivity extends ComponentActivity {
     boolean shut(String owner) { return Erasure.closed(owner); }
 
     /** How much the list of saved posts and the kept posts take. Looks at the files behind the page, and answers only while the same account's files are open. */
-    void savedBytes(java.util.function.BiConsumer<Long, Long> done) {
+    /** What this account's own things take on this phone. */
+    record Space(long episodes, long saved, long posts, long drafts) {
+        long all() { return episodes + saved + posts + drafts; }
+    }
+
+    /** Null when nobody can say: the account isn't confirmed, or the phone couldn't read a size. */
+    void space(java.util.function.Consumer<Space> done) {
         Shelf open = shelf;
-        if (open == null) { done.accept(0L, 0L); return; }
-        java.io.File list = new java.io.File(getNoBackupFilesDir(), "shelf-" + open.owner);
-        CompletableFuture.supplyAsync(() -> new long[]{list.length(), open.copies.bytes()}, worker)
-            .whenCompleteAsync((size, failure) -> { if (shelf == open) done.accept(failure == null ? size[0] : 0L, failure == null ? size[1] : 0L); }, main);
+        if (open == null) { done.accept(null); return; }
+        long episodes = open.downloads.bytes();
+        CompletableFuture.supplyAsync(() -> {
+            try {
+                return new Space(episodes, Copies.size(new java.io.File(getNoBackupFilesDir(), "shelf-" + open.owner)),
+                    open.copies.bytes(), Drafts.bytes(this, open.owner));
+            } catch (java.io.IOException | SecurityException unreadable) { return null; }
+        }, worker).whenCompleteAsync((size, failure) -> done.accept(failure == null && shelf == open ? size : null), main);
     }
 
     void manageSubscriptions() {

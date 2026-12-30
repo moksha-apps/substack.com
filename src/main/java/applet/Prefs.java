@@ -52,6 +52,13 @@ final class Prefs implements SharedPreferences {
         catch (IOException error) { return true; }
     }
 
+    /** What this file and its unreadable copies take. */
+    static long bytes(Context app, String name) throws IOException {
+        long all = Copies.size(place(app, name));
+        for (File aside : asides(app, name)) all += Copies.size(aside);
+        return all;
+    }
+
     /** The unreadable files of this name that were copied apart, oldest first. */
     static List<File> asides(Context app, String name) {
         File[] found = app.getNoBackupFilesDir().listFiles((folder, one) -> one.startsWith("unreadable-" + name + "-")

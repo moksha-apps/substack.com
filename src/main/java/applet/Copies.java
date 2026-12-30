@@ -392,14 +392,19 @@ final class Copies {
     }
 
     /** Counts files, so it runs on a worker. */
-    long bytes() { return size(folder); }
+    long bytes() throws IOException { return size(folder); }
 
-    private static long size(File at) {
-        File[] inside = at.listFiles();
-        if (inside == null) return at.length();
-        long total = 0;
-        for (File file : inside) total += size(file);
-        return total;
+    /** What a file or a folder takes. One that isn't there takes nothing, but one that can't be read is an error, not a zero. */
+    static long size(File at) throws IOException {
+        if (at.isDirectory()) {
+            File[] inside = at.listFiles();
+            if (inside == null) throw new IOException("Unreadable folder");
+            long total = 0;
+            for (File file : inside) total += size(file);
+            return total;
+        }
+        try { return java.nio.file.Files.size(at.toPath()); }
+        catch (java.nio.file.NoSuchFileException gone) { return 0; }
     }
 
     static void delete(File at) {

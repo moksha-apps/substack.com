@@ -407,9 +407,12 @@ final class Kit {
     View count(int value) { return count(Integer.toString(value)); }
 
     /** A value and a chevron, as on lines that open another page. */
-    View count(String value) {
+    View count(String value) { return count(mono(value, p.muted)); }
+
+    /** The same with a value that may still change. */
+    View count(TextView value) {
         LinearLayout end = row();
-        end.addView(mono(value, p.muted));
+        end.addView(value);
         end.addView(gap(1), dp(6), 1);
         end.addView(chevron());
         return end;

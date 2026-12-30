@@ -81,6 +81,7 @@ final class Panel {
     private final LinearLayout body;
     private final TextView[] buttons = new TextView[3];
     private TextView message, heading;
+    private Runnable uncovered;
     private boolean showing, leaving, cancelled, fixed;
     /** Whether anyone could have read this panel yet. Until its first visible frame it takes no answer of any kind. */
     private boolean seen;
@@ -371,6 +372,8 @@ final class Panel {
     /** From here on nobody redraws it, so it goes with the proof. */
     void settled() { spec.plain = false; }
     void setOnDismissListener(Runnable action) { dismissed = action; }
+    /** Runs each time the panel right above this one has gone. */
+    void whenUncovered(Runnable action) { uncovered = action; }
     void setOnCancelListener(Runnable action) { spec.cancelled = action; }
     /** A write in progress must not lose its own window. */
     void setCancelable(boolean value) { fixed = !value; }
@@ -587,6 +590,7 @@ final class Panel {
         showing = false;
         leaving = true;
         back.remove();
+        boolean last = open.indexOf(this) == open.size() - 1;
         open.remove(this);
         if (bared == this) { bared = null; taken = 0; }
         host.removeView(layer);
@@ -595,7 +599,11 @@ final class Panel {
         Halt.settle(host);
         if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
-        if (!open.isEmpty()) return;
+        if (!open.isEmpty()) {
+            Runnable next = last ? open.get(open.size() - 1).uncovered : null;
+            if (next != null) next.run();
+            return;
+        }
         List<Runnable> now = new ArrayList<>(waiting);
         waiting.clear();
         now.forEach(Runnable::run);

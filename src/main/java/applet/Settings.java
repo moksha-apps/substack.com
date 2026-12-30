@@ -100,8 +100,20 @@ final class Settings {
 
     /** The number or the size a page is about, when it is known. */
     private View end(Entry entry) {
+        if (entry.title().equals("Storage")) return kit.count(used = kit.mono(space, kit.p.muted));
         int publications = entry.title().equals("Subscriptions") ? reader.places.count() : -1;
         return publications < 0 ? kit.chevron() : kit.count(publications);
+    }
+
+    /** The size beside Storage. It comes a moment after the page, and it goes into the line that is there. */
+    private String space = "";
+    private TextView used;
+
+    private void measure() {
+        app.space(now -> {
+            space = now == null ? "" : size(now.all());
+            if (used != null) used.setText(space);
+        });
     }
 
     private static String terms(ReaderSetting setting) { return setting.terms(); }
@@ -139,7 +151,8 @@ final class Settings {
             public void onTextChanged(CharSequence s, int a, int b, int c) { }
             public void afterTextChanged(android.text.Editable s) { fill.run(); }
         });
-        page("Settings", fades, box);
+        page("Settings", fades, box).whenUncovered(this::measure);
+        measure();
     }
 
     // Kept by Substack
@@ -252,24 +265,39 @@ final class Settings {
     void storage() {
         LinearLayout box = kit.column();
         Runnable[] draw = new Runnable[1];
-        draw[0] = () -> app.savedBytes((saved, posts) -> {
+        Object[] drawn = new Object[1];
+        draw[0] = () -> app.space(space -> {
+            long pictures = reader.artwork.cachedBytes();
+            boolean mine = app.shelf != null;
+            // The same sizes leave the lines alone, so a finger that is on one keeps it.
+            Object now = java.util.Arrays.asList(space, pictures, mine, app.owner() == null && !app.expected());
+            if (now.equals(drawn[0])) return;
+            drawn[0] = now;
             box.removeAllViews();
-            long episodes = app.shelf == null ? 0 : app.shelf.downloads.bytes(), pictures = reader.artwork.cachedBytes();
-            TextView total = kit.title(size(episodes + saved + posts));
-            total.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), 0);
-            box.addView(total);
-            TextView under = kit.note("used by saved posts and downloads on this phone");
-            under.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(16));
-            box.addView(under);
-            box.addView(kit.line((String) null, "Downloads", null, kit.count(size(episodes)), reader::downloads));
-            box.addView(kit.line((String) null, "Kept posts", "Copies that open without a connection", kit.count(size(posts)), null));
-            box.addView(kit.line((String) null, "Saved and categories", null, kit.count(size(saved)), () -> { if (app.shelf != null) app.shelf.browse(); }));
+            if (space != null) {
+                TextView total = kit.title(size(space.all()));
+                total.setPadding(kit.dp(16), kit.dp(20), kit.dp(16), 0);
+                box.addView(total);
+                TextView under = kit.note("used by saved posts, drafts and downloads on this phone");
+                under.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(16));
+                box.addView(under);
+                box.addView(kit.line((String) null, "Downloads", null, kit.count(size(space.episodes())), reader::downloads));
+                box.addView(kit.line((String) null, "Kept posts", "Copies that open without a connection", kit.mono(size(space.posts()), kit.p.muted), null));
+                box.addView(kit.line((String) null, "Saved and categories", null, kit.count(size(space.saved())), () -> { if (app.shelf != null) app.shelf.browse(); }));
+                box.addView(kit.line((String) null, "Drafts", "Notes, articles and replies, with their pictures", kit.count(size(space.drafts())), () -> app.showDrafts(0)));
+            } else if (!mine && app.owner() == null && !app.expected())
+                box.addView(kit.banner("info", "Sign in to see what your saved posts, drafts and downloads take on this phone.", null, null));
+            else box.addView(kit.banner(mine ? "warn" : "info", mine ? "This phone couldn't read how much your saved posts, drafts and downloads take."
+                    : "Your saved posts, drafts and downloads show here once Substack confirms your account.", "Try again", () -> app.space(found -> {
+                        if (found == null) reader.notice(app.shelf == null ? Shelf.UNCONFIRMED : "Still can't be read.");
+                        draw[0].run();
+                    })));
             View temporary = kit.line((String) null, "Temporary files", "Pictures held while you read. They go when the applet closes.", kit.count(size(pictures)), () -> clear(pictures, draw[0]));
             Kit.enable(temporary, pictures > 0);
             box.addView(temporary);
         });
         draw[0].run();
-        page("Storage", box);
+        page("Storage", box).whenUncovered(draw[0]);
     }
 
     private String size(long bytes) { return Formatter.formatShortFileSize(app, bytes); }
