@@ -212,7 +212,7 @@ final class Topics {
         returned();
         for (Strip strip : new Strip[]{best, rising})
             if (strip.box != null && (strip.drawn != strip.list.entries || strip.failing != strip.list.failed
-                || strip.drawn == null && !strip.failing || strip == best && !marks().equals(marked))) fill(strip);
+                || strip.drawn == null && !strip.failing || strip == best && strip.drawn != null && !marks().equals(marked))) fill(strip);
     }
 
     /** A list that failed stays so while Explore is open. Whoever left and comes back after a minute gets another try. */
