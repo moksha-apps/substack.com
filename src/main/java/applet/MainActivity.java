@@ -1568,6 +1568,41 @@ public final class MainActivity extends ComponentActivity {
     /** The visit whose page was read a second time, because its first answer had no rows. */
     private long readAgain = -1;
 
+    /**
+     * A page without rows that doesn't say why, while rows of it are on screen. Substack may still be drawing it, so it
+     * gets a moment. The time counts from the first such answer, however many follow, and any clear answer ends it.
+     */
+    private final class Doubt {
+        JSONObject page;
+        /** The answer and the subscription that {@link #page} came with. */
+        long sequence, revision;
+        private boolean over;
+
+        void start(long ticket, String owner) {
+            boolean once = readAgain != ticket;
+            if (once) handler.postDelayed(() -> {
+                if (!open(ticket, owner)) return;
+                readAgain = ticket;
+                observe(ticket, owner);
+                revision = feedRevision;
+            }, 3000);
+            handler.postDelayed(() -> {
+                if (!open(ticket, owner)) return;
+                over = true;
+                settle();
+            }, once ? 6000 : 3000);
+        }
+
+        private boolean open(long ticket, String owner) {
+            return doubt == this && revision == feedRevision && current(ticket) && owner.equals(observedScope);
+        }
+
+        /** Says that nothing could be read. A newer answer that is still being checked decides for itself. */
+        void settle() { if (over && sequence == delivery) reader.show(page); }
+    }
+
+    private Doubt doubt;
+
     private void observe(long ticket, String owner) {
         Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
         long revision = ++feedRevision;
@@ -1592,6 +1627,9 @@ public final class MainActivity extends ComponentActivity {
                 if (page == null || page == SAME || before != noticed) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
+                boolean blank = page.optJSONArray("rows") != null && page.optJSONArray("rows").length() == 0
+                    && page.optString("empty").isEmpty() && !page.optBoolean("unclear");
+                if (!blank) doubt = null;
                 if (page.optBoolean("unsupported") || (samePage(path, actual) && page.optBoolean("pendingTab"))) {
                     ownProfile = false;
                     unsettle();
@@ -1635,15 +1673,14 @@ public final class MainActivity extends ComponentActivity {
                         reader.verifyOwner(owner);
                         boolean shut = Erasure.closed(owner);
                         if (reader.previewing() && page == reader.page) reader.confirm();
-                        else if (reader.hasRows() && page.optJSONArray("rows") != null &&
-                                page.optJSONArray("rows").length() == 0 && page.optString("empty").isEmpty()) {
-                            // A page has no rows until Substack has drawn them. It is read once more before anyone hears of it.
-                            handler.postDelayed(() -> {
-                                if (revision != feedRevision || !current(ticket) || sequence != delivery || !owner.equals(observedScope)) return;
-                                if (readAgain == ticket) { reader.show(page); return; }
-                                readAgain = ticket;
-                                observe(ticket, owner);
-                            }, 3000);
+                        else if (reader.hasRows() && blank) {
+                            // It is read once more before anyone hears of it.
+                            boolean first = doubt == null || doubt.revision != feedRevision;
+                            if (first) doubt = new Doubt();
+                            doubt.page = page;
+                            doubt.sequence = sequence;
+                            doubt.revision = revision;
+                            if (first) doubt.start(ticket, owner); else doubt.settle();
                         } else reader.show(page);
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
