@@ -282,7 +282,7 @@ final class Settings {
                 under.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(16));
                 box.addView(under);
                 box.addView(kit.line((String) null, "Downloads", null, kit.count(size(space.episodes())), reader::downloads));
-                box.addView(kit.line((String) null, "Kept posts", "Copies that open without a connection", kit.mono(size(space.posts()), kit.p.muted), null));
+                box.addView(kit.line((String) null, "Kept posts", "Copies that open without a connection", kit.count(size(space.posts())), () -> { if (app.shelf != null) app.shelf.kept(); }));
                 box.addView(kit.line((String) null, "Saved and categories", null, kit.count(size(space.saved())), () -> { if (app.shelf != null) app.shelf.browse(); }));
                 box.addView(kit.line((String) null, "Drafts", "Notes, articles and replies, with their pictures", kit.count(size(space.drafts())), () -> app.showDrafts(0)));
             } else if (!mine && app.owner() == null && !app.expected())

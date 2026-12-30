@@ -211,7 +211,7 @@ final class Saved {
     private static final class Filter {
         String tag;
         int order, type;
-        boolean notes, selecting;
+        boolean notes, kept, selecting;
         final Set<String> picked = new LinkedHashSet<>();
     }
 
@@ -223,6 +223,7 @@ final class Saved {
         for (Library.Item item : book().items.values()) {
             if (!mine) { found.add(item); continue; }
             if (view.tag != null && !(view.tag.isEmpty() ? item.tags.isEmpty() : item.tags.contains(view.tag))) continue;
+            if (view.kept && !shelf.copies.has(item.link)) continue;
             if (view.notes && item.note.isEmpty() || view.type == 1 && note(item) || view.type == 2 && !note(item)) continue;
             found.add(item);
         }
@@ -248,12 +249,17 @@ final class Saved {
     private static boolean note(Library.Item item) { return item.link.contains("/note/"); }
 
     void list(String tag) { list(tag, null); }
+    /** The posts whose copies open without a connection. */
+    void kept() { list(null, null, true); }
 
-    private void list(String asked, String choose) {
+    private void list(String asked, String choose) { list(asked, choose, false); }
+
+    private void list(String asked, String choose, boolean kept) {
         String tag = unproven() ? null : asked;
         Filter view = new Filter();
         view.tag = tag;
         view.selecting = choose != null;
+        view.kept = kept && !unproven();
         lists.add(view);
         List<Library.Item> found = new ArrayList<>();
         Rows rows = new Rows(found, view);
@@ -307,7 +313,8 @@ final class Saved {
                     kit.icon("search", "Search in " + name(view.tag), kit.p.ink, () -> find(view.tag)),
                     kit.icon("dots", "List options", kit.p.ink, () -> options(view, page)));
                 TextView title = (TextView) head.getChildAt(1);
-                android.text.SpannableStringBuilder words = new android.text.SpannableStringBuilder(name(view.tag)).append("\n").append(posts(inside(view.tag)));
+                android.text.SpannableStringBuilder words = new android.text.SpannableStringBuilder(name(view.tag)).append("\n")
+                    .append(found.size() == inside(view.tag) ? posts(inside(view.tag)) : found.size() + " of " + posts(inside(view.tag)));
                 int from = name(view.tag).length();
                 words.setSpan(new android.text.style.RelativeSizeSpan(.74f), from, words.length(), 0);
                 words.setSpan(new android.text.style.ForegroundColorSpan(kit.p.muted), from, words.length(), 0);
@@ -328,6 +335,8 @@ final class Saved {
                 if (view.tag == null) choices.add(kit.chip(TYPES[view.type], view.type > 0, true, () ->
                     sheet(sheet("Show").options(TYPES, view.type, (d, i) -> { view.type = i; page.draw.run(); }))));
                 choices.add(kit.chip("With notes", view.notes, false, () -> { view.notes = !view.notes; page.draw.run(); }));
+                // The one that narrows the list stands where it is seen.
+                choices.add(view.kept ? 1 : choices.size(), kit.chip("Kept offline", view.kept, false, () -> { view.kept = !view.kept; page.draw.run(); }));
                 chips.addView(kit.chips(choices.toArray(new View[0])));
             }
             blank.removeAllViews();
@@ -335,8 +344,11 @@ final class Saved {
                 book().items.isEmpty() ? null : kit.button("Choose from saved", Kit.Look.FILLED, () -> { if (shelf.writable()) list(null, view.tag); })));
             else if (none) blank.addView(kit.empty(false, view.tag == null ? "Nothing saved yet" : "Everything is sorted",
                 view.tag == null ? "Tap the bookmark on any post." : "Posts you save without a category wait here."));
+            else if (found.isEmpty() && view.kept && !view.notes && view.type == 0) blank.addView(kit.empty(false, "No posts kept offline",
+                "Open a post that is free for everyone and choose Keep offline from its menu.",
+                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.kept = false; page.draw.run(); })));
             else if (found.isEmpty()) blank.addView(kit.empty(false, "Nothing matches", "Take a filter off to see more.",
-                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = false; page.draw.run(); })));
+                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = view.kept = false; page.draw.run(); })));
             else if (unproven()) blank.addView(kit.banner("info", "Only titles that are open to everyone show here. The rest, with your notes and categories, shows once Substack confirms your account.", null, null));
             else if (view.order == 2 && found.stream().anyMatch(item -> published(item) == 0))
                 blank.addView(kit.banner("info", "Some posts were saved without their date. They stand last.", null, null));

@@ -749,6 +749,7 @@ final class Shelf {
 
     void browse() { if (ready()) pages.home(); }
     void settings() { if (ready()) pages.settings(); }
+    void kept() { if (ready()) pages.kept(); }
     void search(String words) { if (ready()) pages.find(null, words); }
     /** The saved list again, after Back from a post that was opened there. */
     void reopen(String tag) { pages.reopen(tag); }
