@@ -1538,6 +1538,7 @@ final class Reader {
             unfinished ? kit.button("Try again", "refresh", Kit.Look.FILLED, false, again) : null,
             left == Left.REMOVING ? null : kit.button("Sign in", unfinished ? Kit.Look.OUTLINED : Kit.Look.FILLED, () -> app.site("/sign-in")),
             kept ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, app::openSaved) : null,
+            left == Left.REMOVING ? null : kit.button("Read signed out", Kit.Look.PLAIN, () -> app.startVisit("/explore")),
             from == 0 || left == Left.REMOVING ? null : kit.button("Go to account " + from, Kit.Look.PLAIN, () -> app.switchAccount(from)))));
     }
 
