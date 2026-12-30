@@ -595,8 +595,16 @@ final class Kit {
         banner.addView(glyph(icon, p.red, 19), mark);
         TextView label = text(words, 13.5f, 400, p.soft);
         label.setLineSpacing(0, 1.25f);
-        banner.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
-        if (action != null) banner.addView(button(action, null, Look.PLAIN, true, tap));
+        View key = action == null ? null : button(action, null, Look.PLAIN, true, tap);
+        if (key == null || !large()) {
+            banner.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+            if (key != null) banner.addView(key);
+            return banner;
+        }
+        LinearLayout both = column();
+        both.addView(label);
+        both.addView(key, new LinearLayout.LayoutParams(-2, -2));
+        banner.addView(both, new LinearLayout.LayoutParams(0, -2, 1));
         return banner;
     }
 
