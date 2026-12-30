@@ -1229,7 +1229,7 @@ final class Reader {
     boolean framed() {
         if (page != null || confirmed || app.owner() != null) return true;
         return app.expected() && lastMessage != null && !java.util.Set.of("Welcome", "Signed out", "Unsure").contains(lastMessage)
-            && (!lastRetry || app.offline() || !lastMessage.toLowerCase(Locale.ROOT).contains("sign"));
+            && (!lastRetry || app.offline() || !nameless(lastMessage));
     }
 
     /** Whether the page has given up and offers to try again. */
@@ -1244,6 +1244,9 @@ final class Reader {
 
     boolean hasRows() { return page != null || confirmed; }
     static final String UNFINISHED = "Sign-in didn't finish";
+    /** No page named the account in time. That says nothing about being signed in or out. */
+    static final String UNCONFIRMED = "Your account couldn't be confirmed";
+    private static boolean nameless(String status) { return status.equals(UNFINISHED) || status.equals(UNCONFIRMED); }
     boolean waitingForFirstPage() { return LOADING.equals(lastMessage); }
     void message(String status, boolean retry) { message(status, retry, false); }
 
@@ -1341,14 +1344,17 @@ final class Reader {
         TextView site = kit.button("Open original page", "globe", Kit.Look.OUTLINED, false, () -> app.site(null));
         noteHealth(status);
         String[] words = words(status, offline);
-        boolean account = !verified && !offline && status.toLowerCase(Locale.ROOT).contains("sign");
         TextView saved = app.hasKept() ? kit.button("Open Saved", "bookmark", Kit.Look.OUTLINED, false, app::openSaved) : null;
         TextView episodes = app.shelf == null || app.shelf.downloads.list().isEmpty() ? null
             : kit.button("Open Downloads", "download", Kit.Look.OUTLINED, false, this::downloads);
         View[] actions = verified && !words[2].isEmpty() ? blankActions(words[2]) :
-            account ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")),
-                status.equals(UNFINISHED) ? kit.button("Look around first", Kit.Look.OUTLINED, () -> app.startVisit("/explore")) : null, saved, site} :
-            offline ? new View[]{again, saved, episodes} : new View[]{again,
+            offline ? new View[]{again, saved, episodes} :
+            status.equals(UNFINISHED) ? new View[]{kit.button("Sign in on Substack", Kit.Look.FILLED, () -> app.site("/sign-in")),
+                kit.button("Look around first", Kit.Look.OUTLINED, () -> app.startVisit("/explore")), saved, site} :
+            status.equals(UNCONFIRMED) ? new View[]{again,
+                home || destination.equals("/") ? null : kit.button("Go to Home", "home", Kit.Look.OUTLINED, false, () -> app.navigate("/")),
+                kit.button("Sign in on Substack", Kit.Look.OUTLINED, () -> app.site("/sign-in")), saved, site} :
+            new View[]{again,
                 Topics.branch(destination) ? kit.button("Search", "search", Kit.Look.OUTLINED, false, this::search) : null,
                 podcasts() ? episodes : null, podcasts() || MainActivity.sensitive(destination) ? null : saved, site};
         LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
@@ -1400,8 +1406,8 @@ final class Reader {
         if (status.equals(WITHHELD)) return new String[]{WITHHELD, "It is still on this phone. Substack said last that this post is no longer open to everyone.", ""};
         if (status.equals(UNFINISHED))
             return new String[]{UNFINISHED, "The link or code may be old, or it was opened somewhere else. You can ask for a new one.", ""};
-        if (!confirmed && status.toLowerCase(Locale.ROOT).contains("sign"))
-            return new String[]{"Sign in again", "Your saved posts and drafts are still on this phone.", ""};
+        if (status.equals(UNCONFIRMED))
+            return new String[]{UNCONFIRMED, "Substack's page didn't say who is signed in. You may still be. Your saved posts and drafts are still on this phone.", ""};
         if (article && !confirmed) return new String[]{note ? "This note didn't open" : "This post didn't open", "Substack didn't answer.", ""};
         if (destination.equals("/chat")) return new String[]{"Chat didn't connect", "Messages you wrote are kept.", ""};
         if (destination.equals("/activity")) return new String[]{"Activity didn't load", "Substack didn't answer.", ""};
@@ -1489,7 +1495,7 @@ final class Reader {
     }
 
     private void noteHealth(String status) {
-        if (app.offline() || status.toLowerCase(Locale.ROOT).contains("sign")) return;
+        if (app.offline() || nameless(status)) return;
         health.put(part(destination), nothing ? "Working" : status.startsWith("Open")
             ? "Can't be read here now. Original page for now." : "Substack didn't answer last time");
     }

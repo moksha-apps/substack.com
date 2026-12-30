@@ -680,7 +680,7 @@ public final class MainActivity extends ComponentActivity {
             Panel.takeAway(false);
             playback.leave();
             reader.unbuild(); // Nobody answered, so no list is kept for them either.
-            reader.message("Check your sign-in", true);
+            reader.message(Reader.UNCONFIRMED, true);
         }
     }
 
@@ -1392,7 +1392,7 @@ public final class MainActivity extends ComponentActivity {
             if (!offline() && !hasKept() && path.equals("/") && lastOwner == null) {
                 if (!reader.showingWelcome()) reader.welcome();
             } else reader.message(offline() ? "You’re offline. Reconnect to verify your account."
-                : signing ? Reader.UNFINISHED : "Sign in again or check the original page", true);
+                : signing ? Reader.UNFINISHED : Reader.UNCONFIRMED, true);
         }
     }
 
