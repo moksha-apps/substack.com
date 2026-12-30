@@ -541,12 +541,28 @@ final class Reader {
         if (before.equals(after)) return;
         markStore.edit().putString(key, after).apply();
         refilter();
-        notice(feedback, "Undo", () -> {
+        if (feedback != null) notice(feedback, "Undo", () -> {
             if (page == null || markStore == null || !confirmed() || marks != readHere && marks != archived && marks != hidden || !changeable(key)) return;
             markStore.edit().putString(key, before).apply();
             loadMarks(anchorOwner);
             refilter();
         });
+    }
+
+    /** What the person has just hidden. A line stands in its place until the list is drawn anew, so nothing moves under the finger. */
+    private final java.util.Set<String> putAway = new java.util.HashSet<>();
+
+    /** Whether a line stands here for a row that was hidden a moment ago. */
+    boolean putAway(JSONObject row) {
+        if (putAway.isEmpty() || category.equals("Hidden here") || !Topics.feed(destination)) return false;
+        String link = Shelf.link(row);
+        return putAway.contains(link) && hidden != null && hidden.contains(link);
+    }
+
+    /** Hides a row of a feed, or brings it back, in the place where it stands. */
+    void hide(String link, boolean gone) {
+        if (gone) putAway.add(link);
+        updateMarks(hidden, Collections.singleton(link), gone, null);
     }
 
     void markLoadedRead() {
@@ -601,7 +617,7 @@ final class Reader {
             if (inInbox || home) {
                 String link = Shelf.link(row);
                 if (inInbox && archived.contains(link) != category.equals("Archived here")) continue;
-                if (home && hidden.contains(link) != category.equals("Hidden here")) continue;
+                if (home && hidden.contains(link) != category.equals("Hidden here") && !putAway(row)) continue;
                 if ((category.equals("Unread here") || onlyUnread) && !unreadHere(row)) continue;
                 if (onlyPaid && !row.optBoolean("paid") || !onlyFrom.isEmpty() && !onlyFrom.equals(source(row))) continue;
             }
@@ -686,7 +702,7 @@ final class Reader {
             previous.put(destination, new Filters(localQuery, category, newest));
             trim(previous, 25);
         }
-        if (latest) takePending();
+        if (latest) { putAway.clear(); takePending(); }
         filterRows();
         if (pendingHome != null) offerNew(visibleRows, filtered(pendingHome.optJSONArray("rows")).rows);
         adapter.notifyDataSetChanged();
@@ -1196,6 +1212,7 @@ final class Reader {
     /** Drops the page. What is on stage stays there until the next page takes its place. */
     void clear() {
         coming = lacking = null;
+        putAway.clear();
         capturePosition();
         talk.clear();
         stopVoice();

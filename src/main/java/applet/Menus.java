@@ -150,7 +150,7 @@ final class Menus {
         if (!reader.proven() || !Topics.feed(reader.destination) || !Library.allowed(link)) return;
         boolean gone = reader.hidden.contains(link);
         sheet.item(gone ? "eye" : "eyeoff", gone ? "Show again" : label,
-            () -> reader.updateMarks(reader.hidden, Collections.singleton(link), !gone, gone ? "Back in your feed" : "Hidden"));
+            () -> { if (gone) reader.updateMarks(reader.hidden, Collections.singleton(link), false, "Back in your feed"); else reader.hide(link, true); });
     }
 
     private boolean mine(JSONObject row) {
