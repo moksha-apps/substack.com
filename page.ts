@@ -76,14 +76,18 @@ function inMenu(rail: Element, item: Element) {
   return !content || !rail.contains(content);
 }
 
+function currentItems(doc: Document, rail: Element) {
+  return Array.from(doc.querySelectorAll('a[aria-current="page"][aria-label]:not([href])'))
+    .filter(item => rail.contains(item) && inMenu(rail, item) && item.querySelector('img'));
+}
+
 /**
  * Substack takes the address off the menu's item for the page that is open. On your own profile that is the only link
  * that names you. It counts when that item is the only current one, and this address is the profile of the person the
  * document was made for. Neither the address nor the session data is enough alone. Undefined when there is no such item.
  */
 function ownPage(doc: Document, rail: Element) {
-  const mine = Array.from(doc.querySelectorAll('a[aria-current="page"][aria-label]:not([href])'))
-    .filter(item => rail.contains(item) && inMenu(rail, item) && item.querySelector('img'));
+  const mine = currentItems(doc, rail);
   if (!mine.length) return undefined;
   const path = doc.location.pathname;
   return [...rail.querySelectorAll('[aria-current="page"]')].filter(item => inMenu(rail, item)).length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
@@ -91,16 +95,15 @@ function ownPage(doc: Document, rail: Element) {
 }
 
 /**
- * The whole menu around a group of its links, however large or deeply wrapped. Without a landmark it is everything up to
- * the part that also holds the page's own content. Undefined when neither tells where the menu ends.
+ * Where a contradiction to a group of menu links is looked for. That is the landmark around the group, or around this
+ * page's item in it. Without one nobody can say where the menu ends, so it is all of the document except the page's own
+ * content. Undefined when that content can't be told apart either.
  */
 function wholeMenu(doc: Document, rail: Element) {
-  const marked = [...doc.querySelectorAll('nav,[role="navigation"]')].find(part => part.contains(rail));
-  if (marked) return { menu: marked, marked: true };
-  if (!doc.querySelector('main,[role="main"]')) return undefined;
-  let menu = rail;
-  while (menu.parentElement && !menu.parentElement.querySelector('main,[role="main"]')) menu = menu.parentElement;
-  return { menu, marked: false };
+  const marks = [...doc.querySelectorAll('nav,[role="navigation"]')], item = currentItems(doc, rail)[0];
+  const menu = marks.find(part => part.contains(rail)) ?? (item && marks.find(part => part.contains(item)));
+  if (menu) return { menu, marked: true };
+  return doc.querySelector('main,[role="main"]') ? { menu: doc.documentElement, marked: false } : undefined;
 }
 
 function owner(doc: Document) {
@@ -139,7 +142,7 @@ function owner(doc: Document) {
   for (const rail of groups) {
     const here = ownPage(doc, rail), whole = wholeMenu(doc, rail);
     if (here === null || here && !whole) own = null;
-    // Without a landmark the menu's end is a guess. It can refuse this page's item, but not a link that names you.
+    // Without a landmark this can refuse this page's item, but not a link that names you.
     if (whole && (whole.marked || here !== undefined)) menus.set(whole.menu, menus.get(whole.menu) || here !== undefined);
   }
   for (const [menu, held] of menus) {
