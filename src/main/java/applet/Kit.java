@@ -732,6 +732,11 @@ final class Kit {
 
         TextView tab(int index) { return (TextView) strip.getChildAt(index); }
 
+        void rename(int index, String name) {
+            tab(index).setText(name);
+            select(selected, false);
+        }
+
         private void place() {
             View tab = strip.getChildAt(selected);
             left = tab.getLeft() + dp(6);

@@ -20,13 +20,15 @@ final class Crowd {
     private static final class Part {
         final List<JSONObject> rows = new ArrayList<>();
         final Set<Long> writers = new HashSet<>();
-        boolean asked, ready, failed;
+        boolean asked, ready, failed, missed;
     }
 
     private final Reader reader;
     private final MainActivity app;
     private final Part[] parts = {new Part(), new Part()};
     private Panel panel;
+    private Kit.Tabs tabs;
+    private int[] counts;
     private FrameLayout body;
     private ListView list;
     private BaseAdapter adapter;
@@ -47,7 +49,9 @@ final class Crowd {
         boolean both = key.startsWith("c-");
         LinearLayout whole = kit.column();
         String[] names = {name(row, "restacks", "restack"), name(row, "likes", "like")};
-        if (both) whole.addView(kit.tabs(true, tab, at -> { tab = at; show(true); }, names), -1, -2);
+        counts = new int[]{row.optInt("restacks"), row.optInt("likes")};
+        tabs = !both ? null : kit.tabs(true, tab, at -> { tab = at; show(true); }, names);
+        if (both) whole.addView(tabs, -1, -2);
         body = new FrameLayout(app);
         whole.addView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         adapter = new BaseAdapter() {
@@ -56,7 +60,7 @@ final class Crowd {
             public long getItemId(int i) { return i; }
             public View getView(int i, View old, ViewGroup parent) { return line(getItem(i)); }
         };
-        panel = reader.readerDialog().kind(Panel.Kind.PAGE).header(kit.header(both ? "Reactions" : names[tab], () -> panel.dismiss())).setView(whole).create();
+        panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle(both ? "Reactions" : names[tab]).setView(whole).create();
         panel.show();
         show(false);
     }
@@ -64,6 +68,15 @@ final class Crowd {
     private String name(JSONObject row, String count, String name) {
         String total = reader.hideCounts() ? "" : Cards.amount(row.optInt(count));
         return total.isEmpty() ? name.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + name.substring(1) + "s" : total + " " + name + (total.equals("1") ? "" : "s");
+    }
+
+    /** The count came with the page and can be older than the list. Where a full answer disagrees with it, the title goes without a number. */
+    private void agree(int at) {
+        int people = parts[at].rows.size();
+        if (parts[at].failed || counts[at] <= 0 || people > 0 && people <= counts[at]) return;
+        counts[at] = 0;
+        String name = at == LIKES ? "Likes" : "Restacks";
+        if (tabs == null) panel.setTitle(name); else tabs.rename(at, name);
     }
 
     private void show(boolean moving) {
@@ -97,9 +110,11 @@ final class Crowd {
         // Restacks with words on top come first, then everyone else.
         Wire.read("https://substack.com/api/v1/note/" + key + "/restacks", reply -> {
             JSONArray items = reply.data() == null ? null : reply.data().optJSONArray("items");
+            part.missed = items == null;
             for (int i = 0; items != null && i < items.length(); i++) {
-                JSONObject note = items.optJSONObject(i).optJSONObject("comment");
-                if (note != null && !Place.text(note, "handle").isEmpty()) { part.writers.add(note.optLong("user_id")); part.rows.add(note(note)); }
+                JSONObject item = items.optJSONObject(i), note = item == null ? null : item.optJSONObject("comment");
+                if (note == null || Place.text(note, "handle").isEmpty()) part.missed = true;
+                else { part.writers.add(note.optLong("user_id")); part.rows.add(note(note)); }
             }
             people(part, base + "/restackers", "Restacked without a note");
         });
@@ -108,10 +123,11 @@ final class Crowd {
     private void people(Part part, String url, String about) {
         Wire.read(url, reply -> {
             JSONArray items = reply.data() == null ? null : reply.data().optJSONArray("items");
-            part.failed = items == null && part.rows.isEmpty();
+            part.missed |= items == null;
             for (int i = 0; items != null && i < items.length(); i++) {
                 JSONObject person = items.optJSONObject(i);
-                if (person == null || person.optLong("id") <= 0 || Place.text(person, "name").isEmpty() || !part.writers.add(person.optLong("id"))) continue;
+                if (person == null || person.optLong("id") <= 0 || Place.text(person, "name").isEmpty()) { part.missed = true; continue; }
+                if (!part.writers.add(person.optLong("id"))) continue;
                 JSONObject row = new JSONObject();
                 Place.put(row, "id", person.optLong("id"));
                 Place.put(row, "title", Place.text(person, "name"));
@@ -120,7 +136,10 @@ final class Crowd {
                 Place.put(row, "text", !about.isEmpty() ? about : writes.isEmpty() ? "" : "Writes " + writes);
                 part.rows.add(row);
             }
+            // Nobody is only certain when every part of the list came and none of it was left out.
+            part.failed = part.rows.isEmpty() && part.missed;
             part.ready = true;
+            for (int at : new int[]{RESTACKS, LIKES}) if (parts[at] == part) agree(at);
             if (panel != null && panel.isShowing() && parts[tab] == part) show(false);
         });
     }

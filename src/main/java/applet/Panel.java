@@ -286,7 +286,11 @@ final class Panel {
             page.setBackground(paper);
         }
         ViewCompat.setAccessibilityPaneTitle(page, spec.title == null ? "Panel" : spec.title);
-        if (spec.kind == Kind.PAGE) page.addView(spec.header != null ? spec.header : kit.header(spec.title, this::cancel));
+        if (spec.kind == Kind.PAGE && spec.header == null) {
+            LinearLayout top = kit.header(spec.title, this::cancel);
+            heading = (TextView) top.getChildAt(1);
+            page.addView(top);
+        } else if (spec.kind == Kind.PAGE) page.addView(spec.header);
         else {
             if (spec.kind == Kind.SHEET) {
                 View grab = new View(kit.context);
@@ -355,7 +359,11 @@ final class Panel {
 
     TextView getButton(int which) { return buttons[-1 - which]; }
     void setMessage(CharSequence value) { if (message != null) message.setText(value); }
-    void setTitle(CharSequence value) { if (heading != null) heading.setText(value); }
+    void setTitle(CharSequence value) {
+        if (heading == null) return;
+        heading.setText(value);
+        ViewCompat.setAccessibilityPaneTitle(view(), value);
+    }
     boolean isShowing() { return showing && !leaving; }
     /** Whether anyone could have seen it. */
     boolean wasSeen() { return seen; }
