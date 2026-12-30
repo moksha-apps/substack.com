@@ -257,10 +257,9 @@ function rendered(item: Element) {
 }
 
 /**
- * Substack's list of paid episodes. The view that was left can stay in the document with its own tabs and episodes, and
- * nobody has seen yet how an episode looks here. So only the part that the heading "Paid" stands in counts, below the
- * heading and up to the next heading or panel. An episode's own link has to name it. Everything else that looks like a
- * post near the chosen tab makes the list incomplete, and then it isn't empty either.
+ * Substack's list of paid episodes. Only its empty shape has been seen: below the heading "Paid" one container, and in
+ * it nothing but the sentence. The view that was left can stay in the document too. So whatever else stands there or
+ * looks like a post near the chosen tab is unclear, and then the person looks at Substack's own page.
  */
 function paidEpisodes(doc: Document) {
   const named = (items: Iterable<HTMLElement>) => [...items].filter(item => item.textContent?.trim() === 'Paid' && rendered(item));
@@ -273,27 +272,21 @@ function paidEpisodes(doc: Document) {
         [...root.querySelectorAll('[role="tab"]')].filter(tab => tab.textContent?.trim() === 'Paid').length > 1) return undefined;
     headings = named(root.querySelectorAll<HTMLElement>('h1,h2,h3'));
   }
-  const heading = headings[0], part = heading?.parentElement;
+  const heading = headings[0], part = heading?.parentElement, box = heading?.nextElementSibling;
   if (!root || !part || headings.length !== 1 || !root.contains(part)) return undefined;
-  const after = (from: Element, item: Element) => !!(from.compareDocumentPosition(item) & 4);
-  const end = [...part.querySelectorAll('h1,h2,h3,h4,h5,h6,[role="heading"],[role="tabpanel"],[role="tablist"]')].find(item =>
-    after(heading, item) && rendered(item) && !item.closest('a[href]'));
-  const within = (item: Element) => part.contains(item) && after(heading, item) && !(end && after(end, item));
-  const posts = [...root.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"],a[href*="/p/"]')].filter(link => rendered(link) && !link.closest('aside,nav'));
-  const links = posts.filter(link => within(link) && postNumber(link) && !nameless(link.innerText || ''));
-  const read = new Set(links.map(postNumber));
-  const lines = [...part.querySelectorAll<HTMLElement>('div,p,span')].filter(line => !line.childElementCount &&
-    line.textContent?.trim() === 'No paid episodes' && !line.closest('a,aside,nav') && within(line) && rendered(line));
-  return {part, links, partial: posts.some(link => !read.has(postNumber(link))), empty: lines.length === 1 && !end && !posts.length};
+  const shown = 'a[href],button,img,video,audio,iframe,h1,h2,h3,h4,h5,h6,[role="heading"],[role="tabpanel"]';
+  const below = [...part.querySelectorAll<HTMLElement>('*')].filter(item => heading.compareDocumentPosition(item) & 4 && rendered(item));
+  const words = below.filter(item => [...item.childNodes].some(node => node.nodeType === 3 && node.textContent?.trim()));
+  const posts = [...root.querySelectorAll('a[href*="/post/"],a[href*="/p/"]')].some(link => rendered(link) && !link.closest('aside,nav'));
+  const more = posts || below.some(item => item.matches(shown));
+  const line = words.length === 1 && !more ? words[0] : undefined;
+  const empty = heading.tagName === 'H2' && box?.tagName === 'DIV' && line?.tagName === 'DIV' && line !== box && box.contains(line) &&
+    line.textContent?.trim() === 'No paid episodes';
+  return {part, empty, unclear: !empty && (more || words.length > 0)};
 }
 
 function postNumber(link: HTMLAnchorElement) {
   return link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1] || '';
-}
-
-/** Whether a link says nothing but how long an episode is and that it is paid. */
-function nameless(text: string) {
-  return !text.replace(/\b(?:\d{1,2}:)?\d{1,2}:[0-5]\d\b|\b\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b|\b(?:paid|left)\b|[\s·•|,()–—-]/gi, '');
 }
 
 const notePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)\/note\/c-\d+$/;
@@ -1261,8 +1254,8 @@ function extract(doc: Document, profile: string, visible: number) {
     const column = path === paidEpisodesPath ? paid?.part : doc.querySelector('.reader2-page-body') ?? main ?? doc;
     const audio = path.startsWith('/inbox/podcasts') || path === '/inbox/media';
     const addressed = path.startsWith('/inbox') && !path.startsWith('/inbox/podcasts');
-    if (paid?.partial) Object.assign(data, {partial: true});
-    for (const link of paid?.links ?? column?.querySelectorAll<HTMLAnchorElement>(
+    if (paid?.unclear) Object.assign(data, {unclear: true});
+    for (const link of paid ? [] : column?.querySelectorAll<HTMLAnchorElement>(
         'a[href*="/post/"]' + (addressed ? ',a.reader2-inbox-post[href]' : '')) ?? []) {
       if (data.rows.length >= limit) break;
       if (link.closest('aside,nav,[hidden],[aria-hidden=true]')) continue;
@@ -1270,7 +1263,7 @@ function extract(doc: Document, profile: string, visible: number) {
       let card: HTMLElement = link, key = number, kind = audio ? 'episode' : 'post', target = '/home/post/p-' + number, source, disputed = false;
       if (number) {
         if (seen.has(key)) continue;
-        for (let depth = 0; !paid && card.parentElement && depth < 4 && (card.innerText || '').trim().length < 12; depth++) {
+        for (let depth = 0; card.parentElement && depth < 4 && (card.innerText || '').trim().length < 12; depth++) {
           if ([...card.parentElement.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]')]
             .some(other => other.pathname !== link.pathname)) break;
           card = card.parentElement;
@@ -1286,7 +1279,7 @@ function extract(doc: Document, profile: string, visible: number) {
         source = publicationPost(link);
       }
       const text = (card.innerText || card.textContent || '').trim();
-      if (!paid && text.length < (number ? 4 : 1)) continue;
+      if (text.length < (number ? 4 : 1)) continue;
       seen.add(key);
       data.rows.push({kind, text: text.slice(0, 500), seconds: audio ? episodeSeconds(text) : 0,
         ...inboxInfo(card,path), ...postIdentity(card), ...timestamp(card), ...artwork(card), ...(number ? {} : {source}), ...(disputed ? {disputed} : {}), target});
@@ -1352,11 +1345,7 @@ function extract(doc: Document, profile: string, visible: number) {
     }
   }
   readFacts(doc);
-  for (const row of [...data.rows, ...shows]) {
-    enrich(row);
-    // How Substack marks an episode in its own list of paid ones is unknown, so nothing is a badge there.
-    if (path === paidEpisodesPath) Object.assign(row, {paid: false});
-  }
+  for (const row of [...data.rows, ...shows]) enrich(row);
   const feeds = partsOf(path).flatMap(part => part.feed ?? []);
   const ended = feeds.length > 0 && feeds.every(feed => feed.end), read = feeds.some(feed => feed.read);
   if (feedPath.test(path) && partsOf(path).length) {
@@ -1580,7 +1569,7 @@ startAgent(definePageModule({
       if (page.pendingTab || doc.querySelector('main[aria-busy="true"],[role="main"][aria-busy="true"]'))
         return {status: 'loading'};
       if (page.empty) return {status: 'empty'};
-      if (page.truncated) return {status: 'partial'};
+      if (page.truncated || page.unclear) return {status: 'partial'};
       if (page.rows?.some((row: {kind: string}) => !['actions','byline','title','deck','hr'].includes(row.kind)))
         return {status: 'readable'};
       // A blank list may be empty or still loading. Only report a possible

@@ -1297,6 +1297,8 @@ final class Reader {
     /** The saved copy that could not be read, so it is not tried again on its own. */
     private String unreadable = "";
 
+    /** Substack shows something in the list of paid episodes, and nobody knows yet how to read it. */
+    private static final String UNCLEAR = "Open this list on Substack";
     private static final String HELD = "This copy can't open offline yet", WITHHELD = "This copy shows once Substack confirms your account";
 
     private static boolean held(String status) { return status.equals(HELD) || status.equals(WITHHELD); }
@@ -1396,10 +1398,12 @@ final class Reader {
             status.equals(UNCONFIRMED) ? new View[]{again,
                 home || destination.equals("/") ? null : kit.button("Go to Home", "home", Kit.Look.OUTLINED, false, () -> app.navigate("/")),
                 kit.button("Sign in on Substack", Kit.Look.OUTLINED, () -> app.site("/sign-in")), saved, site} :
+            status.equals(UNCLEAR) ? new View[]{kit.button("Open original page", "globe", Kit.Look.FILLED, false, () -> app.site(null)), episodes,
+                kit.button("Try again", "refresh", Kit.Look.OUTLINED, false, app::again)} :
             new View[]{again,
                 Topics.branch(destination) ? kit.button("Search", "search", Kit.Look.OUTLINED, false, this::search) : null,
                 podcasts() ? episodes : null, podcasts() || MainActivity.sensitive(destination) ? null : saved, site};
-        LinearLayout box = kit.empty(!verified || words[2].isEmpty(), words[0], words[1], actions);
+        LinearLayout box = kit.empty(!verified || words[2].isEmpty() && !status.equals(UNCLEAR), words[0], words[1], actions);
         LinearLayout whole = kit.column();
         if (offline) whole.addView(kit.banner("offline", "You're offline.", "Retry", app::again));
         if (MainActivity.isProfile(destination) && verified) whole.addView(bars.shelves(destination));
@@ -1429,7 +1433,7 @@ final class Reader {
         if (offline && !held(status)) return new String[]{"You're offline", !app.hasKept() ? "Your saved posts and drafts are safe on this phone." : "Saved posts and downloads still open.", ""};
         if (nothing) {
             if (destination.equals("/inbox/podcasts/saved")) return new String[]{"Nothing saved yet", "Save an episode on Substack to come back to it here.", "podcasts"};
-            if (destination.equals("/inbox/podcasts/paid")) return new String[]{"No paid episodes", "Substack has none for this account now.", "podcasts"};
+            if (destination.equals("/inbox/podcasts/paid")) return new String[]{"No paid episodes", "Substack's list is empty now.", "podcasts"};
             if (destination.equals("/inbox/podcasts/history")) return new String[]{"Nothing played yet", "Episodes you play show here.", "podcasts"};
             if (podcasts()) return new String[]{"No episodes yet", "Subscribe to a publication with a podcast and new episodes land here.", "podcasts"};
             if (destination.equals("/inbox/saved")) return new String[]{"Nothing saved on Substack", "This is Substack's own list. Posts you save in the applet are in Saved, on this phone.", "saved"};
@@ -1458,6 +1462,7 @@ final class Reader {
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
         if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
+        if (status.equals(UNCLEAR)) return new String[]{UNCLEAR, "The applet can't read it for certain, so it shows none of it here.", ""};
         if (destination.equals("/inbox/podcasts/paid"))
             return new String[]{"Paid episodes couldn't be read", "Try again, or look at the list on Substack. Episodes you downloaded still play.", ""};
         if (podcasts()) return new String[]{"Podcasts didn't load", "Episodes you downloaded still play.", ""};
@@ -1595,12 +1600,6 @@ final class Reader {
     private void fillBlank() {
         if (blank == null) return;
         blank.removeAllViews();
-        // Below what could be read for certain. A search or a filter keeps it, since the missing ones aren't searched either.
-        if (page != null && page.optBoolean("partial") && rows() != null && rows().length() > 0) {
-            boolean goesOn = page.optBoolean("more");
-            blank.addView(kit.banner("info", "Some paid episodes may be missing here. Look at the list on Substack to be sure.",
-                goesOn ? "Open original page" : null, goesOn ? () -> app.site(null) : null));
-        }
         if (article || visibleRows == null || rows() == null) return;
         // Substack's page holds only the latest, so a search on a profile can't promise more than that.
         boolean searched = !localQuery.isEmpty() && MainActivity.isProfile(destination) && !subscriptions();
@@ -1678,13 +1677,14 @@ final class Reader {
     private void show(JSONObject data, boolean earlier) {
         JSONArray rows = data.optJSONArray("rows");
         if (rows == null || rows.length() == 0 && !bare(data)) {
-            String empty = data.optString("empty");
+            boolean unclear = data.optBoolean("unclear");
+            String empty = unclear ? UNCLEAR : data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
             if (empty.isEmpty()) { unread(); return; }
-            // Substack says there is nothing here now, so the earlier page may not come back either.
+            // Substack shows something else here now, so the earlier page may not come back either.
             kept.remove(data.optString("path"));
             unbuild(data.optString("path"));
-            message(empty, true, true, true);
+            message(empty, true, true, !unclear);
             return;
         }
         String path = data.optString("path");
