@@ -19,6 +19,8 @@ final class DraftText {
     /** A picture kept on this phone stands in the words as "[Picture 3f2a91c0: what it says under it]". */
     static final Pattern PICTURE = Pattern.compile("\\[Picture ([0-9a-f]{8})(?:: ([^\\[\\]\\n]{1,240}))?\\]");
     private static final String FENCE = "```";
+    /** A line across the page stands in the words as a line of its own. */
+    static final String DIVIDER = "---";
     private static final Pattern END_CODE = Pattern.compile("(?m)^```$");
 
     enum Style {
@@ -94,7 +96,34 @@ final class DraftText {
     static String count(String value) { return render(plain(value)).count(); }
 
     /** The words alone. Pictures aren't words, so they are neither counted nor found by a search. */
-    static String plain(String value) { return PICTURE.matcher(value).replaceAll(""); }
+    static String plain(String value) { return String.join("\n", parts(PICTURE.matcher(value).replaceAll(""))); }
+
+    /** The words between the dividers. In code the same three signs are words. */
+    static List<String> parts(String source) {
+        List<String> parts = new ArrayList<>();
+        Matcher closing = END_CODE.matcher(source);
+        int from = 0;
+        for (int pos = 0; pos < source.length();) {
+            int end = source.indexOf('\n', pos);
+            if (end == -1) end = source.length();
+            String line = source.substring(pos, end);
+            if (line.equals(FENCE) && end < source.length() && closing.find(end + 1)) end = closing.end();
+            else if (line.equals(DIVIDER)) {
+                parts.add(source.substring(from, Math.max(from, pos - 1)));
+                from = Math.min(source.length(), end + 1);
+            }
+            pos = end + 1;
+        }
+        parts.add(source.substring(from));
+        return parts;
+    }
+
+    /** A divider after the line the cursor is in, and the cursor below it. */
+    static Edit divided(String source, int at) {
+        String before = at > 0 && source.charAt(at - 1) != '\n' ? "\n" : "";
+        String text = before + DIVIDER + "\n";
+        return new Edit(text, text.length());
+    }
 
     /** The words to paste elsewhere, with a place marked where each picture goes. */
     static String portable(String value) {

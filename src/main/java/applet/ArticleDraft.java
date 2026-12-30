@@ -281,9 +281,20 @@ final class ArticleDraft {
         show(sheet("Insert").item("link", "Post or link", this::link)
             .item("quote", "Quote", () -> apply(Style.QUOTE))
             .item("code", "Code block", () -> apply(Style.CODE))
+            .item("minus", "Divider", this::divide)
             .item("image", "Picture", "Kept on this phone. You add it again in Substack’s editor", null, false, () -> pick(start()))
             .item("video", "Audio or video", "Added in Substack’s editor", null, false, () -> there("audio and video"))
             .item("poll", "Poll, buttons or paywall", "Added in Substack’s editor", null, false, () -> there("polls, buttons and the paywall")));
+    }
+
+    /** It never splits a line or a picture's name: it goes below the line the cursor is in, or above it from its start. */
+    private void divide() {
+        if (!active()) return;
+        String words = body.getText().toString();
+        int at = end();
+        if (at > 0 && words.charAt(at - 1) != '\n') at = words.indexOf('\n', at);
+        if (at == -1) at = words.length();
+        replace(at, at, DraftText.divided(words, at));
     }
 
     // Pictures

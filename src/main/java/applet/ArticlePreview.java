@@ -65,16 +65,25 @@ final class ArticlePreview {
         java.util.regex.Matcher pictures = DraftText.PICTURE.matcher(words);
         int from = 0;
         while (pictures.find()) {
-            words(words.substring(from, pictures.start()));
+            divided(words.substring(from, pictures.start()));
             picture(pictures.group(1), pictures.group(2));
             from = pictures.end();
         }
-        words(words.substring(from));
+        divided(words.substring(from));
         if (!article.footerFor(next).isBlank()) {
             divider();
             add(article.footerFor(next), 15, 400, kit.p.muted, 0);
         }
         scroll.scrollTo(0, 0);
+    }
+
+    private void divided(String part) {
+        boolean first = true;
+        for (String words : DraftText.parts(part)) {
+            if (!first) divider();
+            first = false;
+            words(words);
+        }
     }
 
     private void words(String part) {
