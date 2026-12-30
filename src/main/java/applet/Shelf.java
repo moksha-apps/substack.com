@@ -288,8 +288,8 @@ final class Shelf {
         return item;
     }
 
-    /** The picture and the reading time beside a saved post. */
-    private static String look(JSONObject row) {
+    /** The picture, the reading time and the date of a post that is being saved. */
+    static String look(JSONObject row) {
         try {
             JSONObject look = new JSONObject();
             String src = row.optString("src", row.optString("cover"));
@@ -298,6 +298,7 @@ final class Shelf {
             String length = minutes > 0 ? minutes + " min" : row.optString("reading");
             if (!length.isEmpty() && length.length() < 40) look.put("length", length);
             if (row.optBoolean("paid")) look.put("paid", true);
+            if (row.optLong("stamp") > 0) look.put("stamp", row.optLong("stamp"));
             return look.length() == 0 ? "" : look.toString();
         } catch (org.json.JSONException impossible) { return ""; }
     }

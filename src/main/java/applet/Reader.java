@@ -2518,6 +2518,12 @@ final class Reader {
         Library.Item item = new Library.Item(currentLink(), author, copy.substring(0, Math.min(copy.length(), 4000)), System.currentTimeMillis());
         JSONObject about = page.optJSONObject("about");
         if (article && !note && about != null) Shelf.name(item, about);
+        if (about != null) try {
+            JSONObject look = new JSONObject().put("minutes", about.optInt("minutes")).put("stamp", about.optLong("stamp")).put("paid", about.optBoolean("paid"));
+            for (int i = 0; i < rows().length() && !look.has("src"); i++)
+                if (rows().optJSONObject(i).optString("kind").equals("lead")) look.put("src", rows().optJSONObject(i).optString("src"));
+            item.look = Shelf.look(look);
+        } catch (org.json.JSONException impossible) { /* It is saved without its looks. */ }
         return item;
     }
 }

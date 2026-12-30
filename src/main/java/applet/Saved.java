@@ -25,7 +25,7 @@ final class Saved {
         Runnable draw;
     }
 
-    private static final String[] ORDERS = {"Newest saved", "Oldest saved", "Longest read", "Author A to Z"};
+    private static final String[] ORDERS = {"Newest saved", "Oldest saved", "Newest post", "Longest read", "Author A to Z"};
     private static final String[] TYPES = {"Any type", "Posts", "Notes"};
 
     private final Shelf shelf;
@@ -229,12 +229,16 @@ final class Saved {
         Comparator<Library.Item> newest = Comparator.comparingLong((Library.Item item) -> item.saved).reversed();
         found.sort(switch (mine ? view.order : 0) {
             case 1 -> newest.reversed();
-            case 2 -> Comparator.comparingInt((Library.Item item) -> item.text.length()).reversed().thenComparing(newest);
-            case 3 -> Comparator.comparing((Library.Item item) -> item.author.toLowerCase(Locale.ROOT)).thenComparing(newest);
+            // A post that came without a date stands last.
+            case 2 -> Comparator.comparingLong((Library.Item item) -> published(item)).reversed().thenComparing(newest);
+            case 3 -> Comparator.comparingInt((Library.Item item) -> item.text.length()).reversed().thenComparing(newest);
+            case 4 -> Comparator.comparing((Library.Item item) -> item.author.toLowerCase(Locale.ROOT)).thenComparing(newest);
             default -> newest;
         });
         return found;
     }
+
+    private long published(Library.Item item) { return shelf.look(item).optLong("stamp"); }
 
     /** Before the account is proved a search only finds public titles. A match on hidden words would tell what they say. */
     private boolean finds(Library.Item item, String words) {
@@ -334,6 +338,8 @@ final class Saved {
             else if (found.isEmpty()) blank.addView(kit.empty(false, "Nothing matches", "Take a filter off to see more.",
                 kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = false; page.draw.run(); })));
             else if (unproven()) blank.addView(kit.banner("info", "Only titles that are open to everyone show here. The rest, with your notes and categories, shows once Substack confirms your account.", null, null));
+            else if (view.order == 2 && found.stream().anyMatch(item -> published(item) == 0))
+                blank.addView(kit.banner("info", "Some posts were saved without their date. They stand last.", null, null));
             else if ("".equals(view.tag) && !view.selecting) blank.addView(kit.banner("folder", "Sort these when you have a minute.", "Select",
                 () -> { view.selecting = true; page.draw.run(); }));
             rows.notifyDataSetChanged();
@@ -401,7 +407,7 @@ final class Saved {
             if (mine) {
                 JSONObject look = shelf.look(item);
                 src = selecting ? "" : look.optString("src");
-                TextView when = kit.note(Cards.join(ago(item.saved), note ? "Note" : look.optString("length"), look.optBoolean("paid") ? "Paid" : ""));
+                TextView when = kit.note(Cards.join(view.order != 2 ? ago(item.saved) : published(item) == 0 ? "No date" : "Published " + day(published(item)), note ? "Note" : look.optString("length"), look.optBoolean("paid") ? "Paid" : ""));
                 if (look.optBoolean("paid")) {
                     Glyph lock = new Glyph("lock", kit.p.muted, kit.dp(13));
                     lock.setBounds(0, 0, kit.dp(13), kit.dp(13));
@@ -463,8 +469,10 @@ final class Saved {
         if (android.text.format.DateUtils.isToday(time)) return "Saved today";
         return "Saved " + (now - time < 6 * 86_400_000L
             ? android.text.format.DateUtils.getRelativeTimeSpanString(time, now, android.text.format.DateUtils.DAY_IN_MILLIS).toString().toLowerCase(Locale.getDefault())
-            : java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(new Date(time)));
+            : day(time));
     }
+
+    private static String day(long time) { return java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(new Date(time)); }
 
     private void visit(Library.Item item, String from) {
         // Without an account Substack can't answer for this post, so what is on the phone opens instead.
