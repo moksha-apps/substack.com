@@ -341,7 +341,7 @@ final class NoteDraft {
 
             page = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("New note").header(head()).setView(body)
                 .setBack(() -> { leave(); return true; })
-                .setOnDismissListener(() -> { if (flush == this) flush = null; if (dirty) run(); pen.drop(); app.sweepPictures(false); }).create();
+                .setOnDismissListener(() -> { if (flush == this) flush = null; if (dirty) run(); pen.drop(); app.draftsClosed(); }).create();
             input.addTextChangedListener(new Drafts.Typed(value -> changed()));
             photo();
             choices();

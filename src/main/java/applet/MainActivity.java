@@ -169,6 +169,12 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    /** An editor or the list of drafts has closed. Its last save goes first, then they are counted. */
+    void draftsClosed() {
+        sweepPictures(false);
+        worker.execute(() -> main.execute(reader::countDrafts));
+    }
+
     void pickLibrary(String owner, String type, boolean notes) {
         if (!current(generation) || !owner.equals(observedScope)) {
             reader.notice("Files need your account. Sign in or reconnect first.");
@@ -781,6 +787,7 @@ public final class MainActivity extends ComponentActivity {
         if (shelf != null) shelf.close();
         shelf = null;
         observedScope = null;
+        reader.countDrafts();
         if (episodeFiles != null) episodeFiles.changed(); // An open list of downloads stays, without what needs the proof.
         unask();
         ownProfile = false;
@@ -1590,7 +1597,7 @@ public final class MainActivity extends ComponentActivity {
                             tidy();
                             if (!path.equals("/inbox/saved") || !owner.equals(copyOwner)) copyOwner = null;
                         }
-                        if (firstProof) reader.frame();
+                        if (firstProof) { reader.frame(); reader.countDrafts(); }
                         if (firstProof && shut) { closeDownloads(); heldBack(); }
                         // What opens files and lists waits until the page has arrived. If the page is lost and found
                         // again before that, only what the last answer asked for runs.
@@ -1906,7 +1913,7 @@ public final class MainActivity extends ComponentActivity {
             Drafts drafts = new Drafts(this, reader, owner, worker, () -> current(ticket) && owner.equals(observedScope));
             Panel page = drafts.open(tab);
             articlePicker = page;
-            page.setOnDismissListener(() -> { if (articlePicker == page) articlePicker = null; });
+            page.setOnDismissListener(() -> { if (articlePicker == page) articlePicker = null; draftsClosed(); });
             page.show();
         }, main);
     }

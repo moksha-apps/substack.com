@@ -1038,6 +1038,8 @@ final class Reader {
         int begun;
         TextView more, pill;
         LinearLayout blank;
+        /** The number of drafts below the person's own posts. */
+        TextView drafts;
         LinearLayout episodes;
         ShowRow picks;
         FrameLayout picksTop, picksEnd;
@@ -1148,6 +1150,7 @@ final class Reader {
         bars.draw();
         stage.show(one.sheet);
         settleMore();
+        countDrafts();
         app.restoreExpansion();
         if (one.gaps) {
             one.gaps = false;
@@ -1579,6 +1582,11 @@ final class Reader {
             more.cancelPendingInputEvents();
         }
         fillBlank();
+    }
+
+    /** Counts the drafts below the person's own posts anew. Nobody sees how many there are while the account isn't proven. */
+    void countDrafts() {
+        if (open != null && open.drafts != null) open.drafts.setText(proven() ? Integer.toString(Drafts.count(app, app.owner())) : "");
     }
 
     /** What the list says when a tab, a filter or a search leaves nothing of what is loaded. */
@@ -2022,13 +2030,16 @@ final class Reader {
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
         wide.setMargins(dp(16), 0, dp(16), 0);
         foot.addView(more, wide);
-        // Without their number, which would go stale while this page is kept.
-        if (own() && path.endsWith("/posts")) foot.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.chevron(), () -> { if (confirmed()) app.showDrafts(1); }));
+        TextView drafts = kit.mono("", kit.p.muted);
+        boolean mineToo = own() && path.endsWith("/posts");
+        if (mineToo) foot.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(drafts), () -> { if (confirmed()) app.showDrafts(1); }));
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;
         FrameLayout sheet = new FrameLayout(app);
         Built mine = open = new Built(sheet, kit, page, app.offline());
+        if (mineToo) mine.drafts = drafts;
+        countDrafts();
         // The list recycles by place, and no card fits another row. These are found again by their row.
         LinkedHashMap<JSONObject, View> drawn = new LinkedHashMap<>(32, .75f, true);
         adapter = new BaseAdapter() {

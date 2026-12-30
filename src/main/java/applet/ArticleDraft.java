@@ -196,7 +196,7 @@ final class ArticleDraft {
                 if (sheet != null) sheet.dismiss();
                 main.removeCallbacks(save);
                 saveChanges();
-                app.sweepPictures(false);
+                app.draftsClosed();
             }).create();
         say(blank() ? "Not saved yet" : dirty ? "Not saved" : "Saved on this phone");
     }
