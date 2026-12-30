@@ -28,6 +28,8 @@ final class Poster {
     private int back, shape;
     /** The picture that may leave: the one in view, once it is what was chosen. */
     private Bitmap made;
+    /** The pictures that are saved or on their way, by how they look. Each is saved once. */
+    private final java.util.Set<String> sent = new java.util.HashSet<>();
     private Bitmap photo;
     /** Whether the photo was chosen and isn't here yet, and whether it is being fetched. */
     private boolean waits, fetching;
@@ -138,14 +140,22 @@ final class Poster {
     /** Saves the picture in view once. Another look can be saved as well. */
     private void keep() {
         Bitmap image = made;
-        if (image == null || !panel.isShowing()) return;
-        Kit.enable(save, false);
+        String chosen = chosen();
+        if (image == null || !panel.isShowing() || !sent.add(chosen)) return;
+        ready(image);
         app.keepImage(image, kept -> {
-            if (!kept && made == image) Kit.enable(save, true);
+            if (kept) return;
+            sent.remove(chosen);
+            if (panel.isShowing()) ready(made);
         });
     }
 
+    /** Everything that makes two pictures of these words differ. */
+    private String chosen() { return back + "/" + shape + "/" + (who != null && who.face() != null); }
+
     private void choose(int look) {
+        // The one that is on already changes nothing. While the photo loads it calls the photo off.
+        if (waits ? look == PHOTO : look == back) return;
         // The photo is fetched once, when it is first asked for. The background changes when it is here.
         waits = look == PHOTO && photo == null;
         if (!waits) back = look;
@@ -173,7 +183,7 @@ final class Poster {
         }
         for (int i = 0; i < SHAPES.length; i++) {
             int form = i;
-            forms[i] = kit.chip(SHAPES[i], shape == i, false, () -> { shape = form; draw(); });
+            forms[i] = kit.chip(SHAPES[i], shape == i, false, () -> { if (shape != form) { shape = form; draw(); } });
         }
         View strip = kit.chips(colors);
         Kit.scrolled(strip, along, 0);
@@ -197,6 +207,6 @@ final class Poster {
     private void ready(Bitmap image) {
         made = image;
         Kit.enable(share, image != null);
-        Kit.enable(save, image != null);
+        Kit.enable(save, image != null && !sent.contains(chosen()));
     }
 }

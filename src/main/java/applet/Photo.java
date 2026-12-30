@@ -82,7 +82,7 @@ final class Photo extends FrameLayout {
     /** The small copy stands in until the picture arrives, so only the loaded one can be saved. */
     private void save() {
         if (image.getDrawable() != small && image.getDrawable() instanceof android.graphics.drawable.BitmapDrawable loaded && loaded.getBitmap() != null)
-            reader.app.exportImage(loaded.getBitmap());
+            reader.app.exportImage(loaded.getBitmap(), kept -> { });
         else reader.notice("The picture is still loading. Try again in a moment.");
     }
 

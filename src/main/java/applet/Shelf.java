@@ -797,8 +797,9 @@ final class Shelf {
         tell("Stopped. " + batch.added + (batch.added == 1 ? " is" : " are") + " saved.", "Carry on", this::carryOn);
     }
 
-    void transfer(Uri uri, String type, boolean notes, Bitmap image, String article) {
-        if (!(type.equals("restore") ? writable() : ready()) || !"content".equals(uri.getScheme())) return;
+    /** The answer says whether the file was written. */
+    void transfer(Uri uri, String type, boolean notes, Bitmap image, String article, java.util.function.Consumer<Boolean> done) {
+        if (!(type.equals("restore") ? writable() : ready()) || !"content".equals(uri.getScheme())) { done.accept(false); return; }
         Library data = type.equals("txt") || type.equals("png") || type.equals("restore") ? null : book.snapshot();
         worker.execute(() -> {
             try {
@@ -822,9 +823,9 @@ final class Shelf {
                         default -> data.export(out, notes, type.equals("csv"));
                     }
                 }
-                handler.post(() -> { if (!closed) reader.notice(type.equals("png") ? "Picture saved" : "Copy saved"); });
+                handler.post(() -> { done.accept(true); if (!closed) reader.notice(type.equals("png") ? "Picture saved" : "Copy saved"); });
             } catch (IOException | RuntimeException failure) {
-                handler.post(() -> { if (!closed) reader.notice(type.equals("restore") ? "This isn't a backup from this applet, so nothing changed." : "The copy wasn't saved. Choose another place and try again."); });
+                handler.post(() -> { done.accept(false); if (!closed) reader.notice(type.equals("restore") ? "This isn't a backup from this applet, so nothing changed." : "The copy wasn't saved. Choose another place and try again."); });
             }
         });
     }

@@ -42,6 +42,8 @@ public final class MainActivity extends ComponentActivity {
     private String pickerOwner, pickerType;
     private boolean includeNotes;
     private android.graphics.Bitmap pickedImage;
+    /** Who waits to hear whether the picture was written. */
+    private java.util.function.Consumer<Boolean> pickedAnswer;
     private String pickedArticle;
 
     void exportArticle(String text) {
@@ -108,8 +110,7 @@ public final class MainActivity extends ComponentActivity {
     void keepImage(android.graphics.Bitmap image, java.util.function.Consumer<Boolean> done) {
         String owner = observedScope;
         if (android.os.Build.VERSION.SDK_INT < 29 || owner == null || !current(generation)) {
-            exportImage(image);
-            done.accept(false);
+            exportImage(image, done);
             return;
         }
         android.content.ContentResolver files = getContentResolver();
@@ -145,20 +146,33 @@ public final class MainActivity extends ComponentActivity {
         }, main);
     }
 
-    void exportImage(android.graphics.Bitmap image) {
+    /** The person picks the place. The answer comes when the picture is written or isn't going to be. */
+    void exportImage(android.graphics.Bitmap image, java.util.function.Consumer<Boolean> done) {
         if (observedScope == null || !current(generation)) {
             reader.notice("Files need your account. Sign in or reconnect first.");
+            done.accept(false);
             return;
         }
+        unpicked();
         pickedImage = image;
+        pickedAnswer = done;
         pickLibrary(observedScope,"png",false);
     }
+
+    /** No picture is on its way to a file any more, and whoever asked hears it. */
+    private void unpicked() {
+        var asked = pickedAnswer;
+        pickedAnswer = null;
+        pickedImage = null;
+        if (asked != null) asked.accept(false);
+    }
+
     private android.net.Uri pickedFile;
     private final androidx.activity.result.ActivityResultLauncher<android.content.Intent> picker =
         registerForActivityResult(new androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult(), result -> {
             if (pickerOwner == null) return;
             pickedFile = result.getResultCode() == RESULT_OK && result.getData() != null ? result.getData().getData() : null;
-            if (pickedFile == null) { pickerOwner = null; pickedImage = null; pickedArticle = null; }
+            if (pickedFile == null) { pickerOwner = null; pickedArticle = null; unpicked(); }
             else if (shelf != null && this.observedScope != null) finishPicker(shelf,this.observedScope);
         });
 
@@ -236,8 +250,8 @@ public final class MainActivity extends ComponentActivity {
         try { picker.launch(intent); }
         catch (android.content.ActivityNotFoundException unavailable) {
             pickerOwner = null;
-            pickedImage = null;
             pickedArticle = null;
+            unpicked();
             reader.notice("No file picker available");
         }
     }
@@ -248,16 +262,18 @@ public final class MainActivity extends ComponentActivity {
         android.net.Uri file = pickedFile;
         String type = pickerType, article = pickedArticle, expected = pickerOwner;
         android.graphics.Bitmap image = pickedImage;
+        java.util.function.Consumer<Boolean> done = pickedAnswer == null ? written -> { } : pickedAnswer;
         boolean notes = includeNotes;
         pickedImage = null;
+        pickedAnswer = null;
         pickedArticle = null;
         pickedFile = null;
         pickerOwner = null;
-        if (!owner.equals(expected)) return;
+        if (!owner.equals(expected)) { done.accept(false); return; }
         session.accountScope("main").whenCompleteAsync((proof, error) -> {
-            if (!current(ticket) || shelf != target || !owner.equals(observedScope)) return;
-            if (error != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            target.transfer(file,type,notes,image,article);
+            if (!current(ticket) || shelf != target || !owner.equals(observedScope)) { done.accept(false); return; }
+            if (error != null || proof.filter(owner::equals).isEmpty()) { done.accept(false); fail(ticket); return; }
+            target.transfer(file,type,notes,image,article,done);
         },main);
     }
 
@@ -2180,7 +2196,7 @@ public final class MainActivity extends ComponentActivity {
 
     private void forgetPicks() {
         pickerOwner = copyOwner = null;
-        pickedImage = null;
+        unpicked();
         pickedArticle = null;
         pickedFile = null;
     }
