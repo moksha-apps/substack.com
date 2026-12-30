@@ -874,7 +874,8 @@ public final class MainActivity extends ComponentActivity {
                 if (!reader.story.jumpTo(uri.getFragment())) site(null);
                 return;
             }
-            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(route))) navigate(route);
+            String plain = Topics.plain(route);
+            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(plain))) navigate(plain);
             else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
         } else if (uri.getHost().endsWith(".substack.com") && !uri.getHost().equals("support.substack.com") && Publication.root(url) != null)
             reader.places.open(Publication.root(url), "", "");
@@ -928,7 +929,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private static boolean samePage(String expected, String actual) {
-        if (expected.equals(actual)) return true;
+        if (Topics.plain(expected).equals(Topics.plain(actual))) return true;
         if (!isDetail(expected) || !isDetail(actual)) return false;
         String left = expected.substring(expected.lastIndexOf('/') + 1);
         String right = actual.substring(actual.lastIndexOf('/') + 1);
@@ -1602,6 +1603,8 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private Doubt doubt;
+    /** The visit whose page doesn't name the topic that was asked for. */
+    private long unnamed = -1;
 
     private void observe(long ticket, String owner) {
         Reading reading = new Reading(reader.page != null ? reader.page : reader.keptPage(path));
@@ -1627,6 +1630,12 @@ public final class MainActivity extends ComponentActivity {
                 if (page == null || page == SAME || before != noticed) return;
                 long sequence = ++delivery;
                 String actual = page.optString("path");
+                boolean sure = !samePage(path, actual) || Topics.confirms(path, page);
+                if (!sure) try {
+                    // Nothing of another topic is shown, not even for a moment. The page may still name the right one.
+                    page.put("rows", new org.json.JSONArray()).put("empty", "").put("unconfirmed", true).remove("people");
+                } catch (org.json.JSONException impossible) { throw new IllegalStateException(impossible); }
+                unnamed = sure ? -1 : ticket;
                 boolean blank = page.optJSONArray("rows") != null && page.optJSONArray("rows").length() == 0
                     && page.optString("empty").isEmpty() && !page.optBoolean("unclear");
                 if (!blank) doubt = null;
@@ -1742,7 +1751,7 @@ public final class MainActivity extends ComponentActivity {
                 reader.notice("Substack hasn't answered. This is the last copy.", "Retry", this::reload);
             } else if (revision == feedRevision && current(ticket) && !reader.hasRows() && reader.waitingForFirstPage())
                 reader.message(sensitive(path) || path.equals("/settings")
-                    ? "Open Substack to review this section" : "Still waiting for this page…", true, observedScope != null);
+                    ? "Open Substack to review this section" : unnamed == ticket ? Reader.UNNAMED : "Still waiting for this page…", true, observedScope != null);
         }, 8000);
     }
 

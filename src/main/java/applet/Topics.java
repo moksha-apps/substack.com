@@ -48,6 +48,8 @@ final class Topics {
 
     static boolean feed(String route) { return route.equals("/") || route.equals(FOLLOWING); }
     static boolean topic(String route) { return route.matches("/home/category/[0-9]{1,9}"); }
+    /** Substack's newer address of a topic's page. It names the same topic by the same number. */
+    static String plain(String route) { return route.replaceFirst("^/explore/category/([0-9]{1,9})$", "/home/category/$1"); }
     static boolean board(String route) { return route.matches("/leaderboard/[a-z0-9-]{1,60}(?:/(?:paid|rising))?"); }
 
     /** Pages opened from Explore or a feed. They have their own title and go back to where they were opened. */
@@ -72,6 +74,18 @@ final class Topics {
         for (Topic topic : ALL)
             if (topic(route) && part[3].equals(String.valueOf(topic.id)) || board(route) && part[2].equals(topic.slug)) return topic;
         return null;
+    }
+
+    /** Whether the page names the topic that was asked for, where it has to name one. Punctuation and "and" may differ. */
+    static boolean confirms(String route, JSONObject page) {
+        if (page.optBoolean("unconfirmed")) return false;
+        if (!page.has("topic")) return true;
+        Topic topic = of(route);
+        return topic != null && bare(topic.name).equals(bare(page.optString("topic")));
+    }
+
+    private static String bare(String name) {
+        return name.toLowerCase(java.util.Locale.ROOT).replaceAll("\\band\\b|[^\\p{L}\\p{N}]", "");
     }
 
     String title(String route) {

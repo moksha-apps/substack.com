@@ -1312,6 +1312,8 @@ final class Reader {
 
     /** Substack shows something in the list of paid episodes, and nobody knows yet how to read it. */
     private static final String UNCLEAR = "Open this list on Substack";
+    /** Substack's page didn't name the topic that was asked for, so its list may belong to another one. */
+    static final String UNNAMED = "This topic couldn't be confirmed";
     private static final String HELD = "This copy can't open offline yet", WITHHELD = "This copy shows once Substack confirms your account";
 
     private static boolean held(String status) { return status.equals(HELD) || status.equals(WITHHELD); }
@@ -1476,6 +1478,7 @@ final class Reader {
         if (Topics.feed(destination) && app.hasKept())
             return new String[]{"Substack didn't answer", "Your saved posts and downloaded episodes still open.", ""};
         if (destination.startsWith("/search/")) return new String[]{"Search didn't answer", "Try again in a moment.", ""};
+        if (status.equals(UNNAMED)) return new String[]{UNNAMED, "Substack's page didn't say that this list belongs to " + sectionName() + ", so none of it is shown.", ""};
         if (Topics.branch(destination)) return new String[]{sectionName() + " didn't load", "Search may still work.", ""};
         if (inbox()) return new String[]{"Your inbox didn't load", "Nothing is lost. Substack didn't answer.", ""};
         if (status.equals(UNCLEAR)) return new String[]{UNCLEAR, "The applet can't read it for certain, so it shows none of it here.", ""};
@@ -1696,7 +1699,7 @@ final class Reader {
             boolean unclear = data.optBoolean("unclear");
             String empty = unclear ? UNCLEAR : data.optString("empty");
             if (empty.isEmpty() && !hasRows() || copied() != null) return;
-            if (empty.isEmpty()) { unread(); return; }
+            if (empty.isEmpty()) { unread(data.optBoolean("unconfirmed")); return; }
             // Substack shows something else here now, so the earlier page may not come back either.
             kept.remove(data.optString("path"));
             unbuild(data.optString("path"));
@@ -1748,9 +1751,9 @@ final class Reader {
     }
 
     /** The page answered without a row and without saying that the list is empty. Rows that are shown already stay. */
-    private void unread() {
+    private void unread(boolean unnamed) {
         refreshing(false);
-        if (page == null) { message("Couldn't read this list", true, true); return; }
+        if (page == null) { message(unnamed ? UNNAMED : "Couldn't read this list", true, true); return; }
         if (unanswered) return;
         unanswered = true;
         notice("Couldn't read Substack's list. This is the one from before.", "Try again", app::again);
@@ -1823,7 +1826,7 @@ final class Reader {
             settleMore();
             lacking = data;
             JSONObject came = data;
-            list.postDelayed(() -> { if (lacking == came && page != null && path.equals(page.optString("path"))) unread(); }, 4000);
+            list.postDelayed(() -> { if (lacking == came && page != null && path.equals(page.optString("path"))) unread(false); }, 4000);
             return;
         }
         lacking = null;

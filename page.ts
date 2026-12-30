@@ -910,6 +910,10 @@ function enrich(row: Json) {
 
 // Home's two feeds and the feed of one topic share one layout.
 const feedPath = /^\/(?:home\/(?:base\/subscribed|category\/\d{1,9}))?$/;
+/** Substack moves a topic's page from the first of these addresses to the second. The number is the topic either way. */
+const topicPath = /^\/(?:home|explore)\/category\/(\d{1,9})$/;
+/** One name for both addresses of a topic. Every other path is itself. */
+const plain = (path: string) => path.replace(topicPath, '/home/category/$1');
 const boardPath = /^\/leaderboard\/[a-z0-9-]{1,60}(?:\/(?:paid|rising))?$/;
 const suggestionsPath = '/home/suggestions';
 /**
@@ -923,14 +927,14 @@ let listing: {visit: object; path: string; parts: Map<string, Part>} | undefined
 // These only say where a visit came from. The page is the same without them.
 const visitNames = new Set(['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']);
 /**
- * What an address asks for. Only two things may differ without making it another page: the forms Substack has for one
- * post by its number, and the names above. Anything else counts as another page, also when it may be harmless. A post's
+ * What an address asks for. Only three things may differ without making it another page: the forms Substack has for one
+ * post and for one topic by their number, and the names above. Anything else counts as another page, also when it may be harmless. A post's
  * number and a path as written are marked apart, so no path of the site's can look like one of those forms.
  */
 function place({pathname, search}: Location) {
   const post = pathname.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1];
   const asked = search.replace(/^\?/, '').split('&').filter(part => part && !visitNames.has(part.split('=')[0]));
-  return (post ? 'post:' + post : 'path:' + pathname) + (asked.length ? '?' + asked.join('&') : '');
+  return (post ? 'post:' + post : 'path:' + plain(pathname)) + (asked.length ? '?' + asked.join('&') : '');
 }
 
 /**
@@ -962,7 +966,7 @@ function strays(mine: Stay) {
 /** The page this document shows and since when, where the browser tells of a change without a new document. */
 let route = {key: '', since: 0, told: false};
 /** A chart's query chooses what is ranked, so another query is another page. */
-const routeKey = ({pathname, search}: Location) => boardPath.test(pathname) ? pathname + search : pathname;
+const routeKey = ({pathname, search}: Location) => boardPath.test(pathname) ? pathname + search : plain(pathname);
 function followRoute(doc: Document) {
   const history = (doc.defaultView as unknown as {navigation?: EventTarget} | null)?.navigation;
   route = {key: routeKey(doc.location), since: 0, told: !!history?.addEventListener};
@@ -1000,7 +1004,7 @@ function filters(search: string, place: string) {
 const namesIn = (search: string) => [...new Set(new URLSearchParams(search).keys())].sort().join();
 
 function learnList(doc: Document, url: URL, reply: Json, sent: number) {
-  const path = doc.location.pathname;
+  const path = plain(doc.location.pathname);
   // The page before this one asked for it, so it says nothing about this one.
   if (!onRoute(routeKey(doc.location), sent)) return;
   const items: Json[] | undefined = Array.isArray(reply.items) ? reply.items : undefined;
@@ -1129,6 +1133,14 @@ function refreshReaders(doc: Document) {
   doc.documentElement.setAttribute('data-facts', String((Number(doc.documentElement.getAttribute('data-facts')) || 0) + 1));
 }
 
+/** What is chosen in each row of tabs with this name. One that has no single choice says nothing, and then none does. */
+function chosen(main: Element | null, label: string): string[] {
+  const names = [...main?.querySelectorAll<HTMLElement>(`[role="tablist"][aria-label="${label}"]`) ?? []]
+    .filter(list => list.getClientRects().length && !list.closest('[hidden],[inert],[aria-hidden="true"]'))
+    .map(list => [...list.querySelectorAll('[role="tab"][aria-selected="true"]')].map(tab => tab.textContent?.trim().slice(0, 80) ?? ''));
+  return names.every(name => name.length === 1 && name[0]) ? names.flat() : [];
+}
+
 function extract(doc: Document, profile: string, visible: number) {
   bindReader(profile);
   const limit = visible + 1;
@@ -1143,7 +1155,7 @@ function extract(doc: Document, profile: string, visible: number) {
   const query = new URLSearchParams(doc.location.search);
   const narrowed = posts ? (query.get('filter') === 'subscribed' ? '&filter=subscribed' : '')
     + (/^(day|week|month|year)$/.test(query.get('dateRange') ?? '') ? '&dateRange=' + query.get('dateRange') : '') : '';
-  const path = posts || directory ? pathname + '?searching=' + filter + narrowed : pathname;
+  const path = posts || directory ? pathname + '?searching=' + filter + narrowed : plain(pathname);
   const activityBadge = !!doc.querySelector('a[href="/activity"][data-unread="true"],a[href="/activity"] [aria-label="Unread"]');
   const data = { path, activityBadge, source: '', offlineText: '', rows: [] as object[], more: false, overflow: false, truncated: false, empty: '', media: '', closed: false, profile };
   // Shows and collections beside a list of episodes. They are counted apart, so neither takes the other's place.
@@ -1237,6 +1249,12 @@ function extract(doc: Document, profile: string, visible: number) {
   const self = personOf(profile.slice(2));
   if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face,
     ...(self.home === undefined ? {} : {pub: self.pub, logo: self.logo, home: self.home, subscribers: self.subscribers})}});
+  if (pathname !== path && topicPath.test(pathname)) {
+    // The new address can stay for a moment while another topic is drawn, so the page has to name its topic itself.
+    const [topic] = chosen(main, 'Categories');
+    if (!topic) return JSON.stringify({...data, unconfirmed: true});
+    Object.assign(data, {topic});
+  }
   const body = doc.querySelector('article .available-content .body.markup');
   const media = doc.querySelectorAll('article video,article audio');
   if (media.length === 1 && /^\/(home|inbox)\/post\//.test(path)) {
@@ -1602,7 +1620,7 @@ startAgent(definePageModule({
   controls: {
     // Check the mounted document without navigating, clicking or returning any content.
     checkSite(args: {route: string}, doc: Document) {
-      if (doc.location.origin !== 'https://substack.com' || args.route.split('?')[0] !== doc.location.pathname)
+      if (doc.location.origin !== 'https://substack.com' || args.route.split('?')[0] !== plain(doc.location.pathname))
         return {status: 'moved'};
       if (doc.readyState === 'loading') return {status: 'loading'};
       const profile = owner(doc);
