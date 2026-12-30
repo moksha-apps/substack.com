@@ -190,6 +190,18 @@ function artwork(container: Element) {
   return {};
 }
 
+/**
+ * The links of the one post a note shows below its words. A link in the words is something the writer mentions, so it is
+ * never that post. Two posts can't be told apart, and then there is none.
+ */
+function attachedPost(item: Element) {
+  const links = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]')].filter(link => !link.closest('.FeedProseMirror'));
+  const posts = new Set(links.map(link => link.protocol === 'https:' && !link.username && !link.password && link.href.length <= 2048
+    ? link.origin + (link.pathname.match(/^\/p\/[^/]+/)?.[0] ?? '?') : ''));
+  const [address] = posts;
+  return {links, address: posts.size === 1 && address && !address.endsWith('?') ? address : ''};
+}
+
 function publicationPost(link?: HTMLAnchorElement | null) {
   if (!link || link.protocol !== 'https:' || link.username || link.password || link.port ||
       !/^\/p\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(link.pathname) || link.href.length > 2048) return '';
@@ -1395,17 +1407,19 @@ function extract(doc: Document, profile: string, visible: number) {
       if (!target) continue;
       const attribution = post ? postIdentity(item) : byline(item, target);
       const author = attribution.author;
-      const preview = item.querySelector<HTMLAnchorElement>('a[href*="/p/"]');
+      const preview = post ? item.querySelector<HTMLAnchorElement>('a[href*="/p/"]') : null;
+      const inside = post ? undefined : attachedPost(item);
       const card = post ? (preview?.textContent?.trim() ? preview : item) : item.querySelector<HTMLElement>('.FeedProseMirror') || item;
       const lines = (card.innerText || card.textContent || '').split('\n').map(s => s.trim())
         .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s)) || [];
-      const image = artwork(preview || item);
+      // Beside several posts nobody knows what a picture belongs to.
+      const image = inside?.links.length ? inside.address ? inside.links.map(artwork).find(found => found.src) ?? {} : {} : artwork(preview || item);
       const poll = post ? undefined : pollPreview(item);
       if (!lines.length && poll) lines.push("Poll");
       if (!lines.length && image.src) lines.push(image.alt || 'View image');
-      const attached = !post && preview && preview.protocol === 'https:' && !preview.username && !preview.password &&
-        /^\/p\/[^/]+$/.test(preview.pathname) && preview.href.length <= 2048
-        ? {article: preview.origin + preview.pathname, articleTitle: preview.innerText.trim().slice(0,160)} : {};
+      if (!lines.length && inside?.links.length) lines.push(inside.address ? 'View post' : 'View note');
+      const attached = inside?.address ? {article: inside.address,
+        articleTitle: (inside.links.map(link => link.innerText.trim()).find(Boolean) ?? '').slice(0,160)} : {};
       if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, ...(poll ? {choices: poll.options, ended: poll.closed} : {}), source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key), target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
