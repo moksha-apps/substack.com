@@ -83,18 +83,21 @@ final class You {
         Kit.role(me, android.widget.Button.class);
         box.addView(me);
         box.addView(kit.hairline());
-        if (app.shelf != null) {
+        int publications = reader.places.count();
+        View subscriptions = kit.line("news", "Subscriptions", null, publications < 0 ? kit.chevron() : kit.count(publications),
+            () -> leave(() -> { if (known) app.visit(reader.myPath() + "/reads", false); else app.manageSubscriptions(); }));
+        if (app.shelf == null) box.addView(subscriptions);
+        else {
             box.addView(kit.line("bookmark", app.owner() == null ? "Saved" : "Saved and categories", null, reader.proven() ? kit.count(app.shelf.size()) : kit.chevron(), proved(Shelf::browse)));
             if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(Drafts.count(app, app.owner())), proved(shelf -> app.showDrafts(0))));
+            box.addView(subscriptions);
             box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), proved(shelf -> reader.downloads())));
             if (reader.proven()) box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), proved(Shelf::queue)));
         }
-        box.addView(kit.line("news", "Subscriptions", null, kit.chevron(),
-            () -> leave(() -> { if (known) app.visit(reader.myPath() + "/reads", false); else app.manageSubscriptions(); })));
         box.addView(kit.line("gear", "Settings", null, kit.chevron(), this::settings));
+        box.addView(kit.line("help", "Help from Substack", null, kit.chevron(), () -> leave(() -> app.link("https://support.substack.com/"))));
         int other = app.slot == 1 ? 2 : 1;
         box.addView(kit.line("swap", "Switch to account " + other, "Each account has its own sign-in", kit.chevron(), () -> leave(() -> app.switchAccount(other))));
-        box.addView(kit.line("help", "Help from Substack", null, kit.chevron(), () -> leave(() -> app.link("https://support.substack.com/"))));
         if (app.owner() != null) box.addView(kit.line(kit.glyph("logout", kit.p.red, 21), "Sign out",
             null, null, kit.p.red, proved(shelf -> signOut())));
         TextView gear = MokshaSettings.gear(app);

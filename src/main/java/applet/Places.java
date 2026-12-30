@@ -57,6 +57,18 @@ final class Places {
     /** Where those subscriptions live, so a row finds its own without going through them all. */
     private final java.util.Set<String> hosts = new java.util.HashSet<>();
 
+    /** How many there are, once Substack's list was read to its end, and whose they are. */
+    private int count = -1;
+    private String counted = "";
+
+    void count(int all) {
+        count = all;
+        counted = String.valueOf(reader.app.owner());
+    }
+
+    /** Below 0 while nobody can say. On Substack's own page the person may have changed what they subscribe to. */
+    int count() { return reader.proven() && counted.equals(reader.app.owner()) ? count : -1; }
+
     void subscribed(org.json.JSONArray rows) {
         if (rows == subscriptions) return;
         subscriptions = rows;
@@ -90,5 +102,6 @@ final class Places {
     void clear() {
         close();
         subscriptions = new org.json.JSONArray();
+        hosts.clear();
     }
 }

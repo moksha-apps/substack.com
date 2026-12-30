@@ -1678,6 +1678,7 @@ final class Reader {
             orders.computeIfAbsent(path, any -> new Sequence()).hold(rows);
         }
         if (!earlier && !app.offline()) loaded.putIfAbsent(data, System.currentTimeMillis());
+        if (!earlier) count(data);
         if (!data.has("copied")) learn(data, rows);
         if (preview) refreshing(false);
         preview = earlier;
@@ -1738,6 +1739,12 @@ final class Reader {
         update(page.optString("path"), data, data.optJSONArray("rows"));
     }
 
+    /** The person's own list of subscriptions says how many there are, if it was read to its end. */
+    private void count(JSONObject data) {
+        if (data.optBoolean("ownProfile") && data.optString("path").endsWith("/reads"))
+            places.count(data.optBoolean("whole") ? data.optJSONArray("rows").length() : -1);
+    }
+
     /** What an answer from Substack says besides the page itself. */
     private void learn(JSONObject data, JSONArray rows) {
         learnMe(data);
@@ -1761,6 +1768,7 @@ final class Reader {
 
     /** Substack answered with exactly the copy on screen. The page stays as it is, and only the account's own marks may join it. */
     void confirm() {
+        count(page);
         learn(page, rows());
         preview = false;
         refreshing(false);

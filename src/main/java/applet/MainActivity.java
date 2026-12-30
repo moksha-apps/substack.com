@@ -2358,6 +2358,7 @@ public final class MainActivity extends ComponentActivity {
         returned = false;
         playback.stop();
         dirty = true;
+        reader.places.count(-1);
         String wanted = target == null ? path : target;
         trip = leaveFor(signing);
         relayout(true, () -> visit(wanted, detail, leave, shown));

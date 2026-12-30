@@ -98,6 +98,12 @@ final class Settings {
         return all;
     }
 
+    /** The number or the size a page is about, when it is known. */
+    private View end(Entry entry) {
+        int publications = entry.title().equals("Subscriptions") ? reader.places.count() : -1;
+        return publications < 0 ? kit.chevron() : kit.count(publications);
+    }
+
     private static String terms(ReaderSetting setting) { return setting.terms(); }
 
     void open() { open(false); }
@@ -123,7 +129,7 @@ final class Settings {
             for (Entry entry : all) {
                 if (!words.isBlank() && !entry.matches(words)) continue;
                 if (words.isBlank() && !entry.page().equals(group)) results.addView(heading(group = entry.page()));
-                results.addView(kit.line(entry.icon(), entry.title(), words.isBlank() ? entry.detail() : entry.page(), kit.chevron(), entry.open()));
+                results.addView(kit.line(entry.icon(), entry.title(), words.isBlank() ? entry.detail() : entry.page(), end(entry), entry.open()));
             }
             if (results.getChildCount() == 0) results.addView(kit.empty(false, "No setting like that", "Try another word."));
         };

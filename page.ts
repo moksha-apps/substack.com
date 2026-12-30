@@ -1200,6 +1200,8 @@ function extract(doc: Document, profile: string, visible: number) {
   }
   if (person?.[1] === 'reads') {
     data.overflow = goesOn(path);
+    // Without Substack's own word that the list ended, nobody can say how long it is.
+    if (listOf(path)?.more === false && data.rows.length < limit) Object.assign(data, {whole: true});
   } else if (person?.[1] === 'posts') {
     data.overflow = true;
   } else if (notePath.test(path)) {
