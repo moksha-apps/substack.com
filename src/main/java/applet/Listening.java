@@ -87,7 +87,8 @@ final class Listening {
     private final Map<String, Integer> room = new HashMap<>();
     /** What those heights were measured for: with the account proved, in which window and with which lines. */
     private boolean whole;
-    private String frame = "", members = "";
+    private String frame = "";
+    private List<String> members = new ArrayList<>();
 
     private String frame() {
         var config = app.getResources().getConfiguration();
@@ -97,20 +98,23 @@ final class Listening {
     /** Takes the heights on screen before the lines are drawn anew. In another window or with other lines they count no more. */
     private void measure() {
         boolean proven = reader.proven(), same = frame.equals(frame());
-        StringBuilder now = new StringBuilder();
-        for (Downloads.Job job : line) now.append(job.key).append(' ');
-        for (JSONObject row : store.list()) now.append(Downloads.id(row)).append(' ');
-        // While an ended download keeps its place, the lines around it keep theirs too.
-        if (proven || !same || gone.isEmpty() && !members.contentEquals(now)) room.clear();
-        if (same) lines.forEach((name, line) -> {
-            boolean ended = gone.keySet().stream().anyMatch(job -> job.key.equals(name));
+        // One that ended is no line of the list any more. It only keeps its own place for a moment.
+        List<String> now = new ArrayList<>();
+        for (Downloads.Job job : line) if (!gone.containsKey(job)) now.add(job.key);
+        for (JSONObject row : store.list()) if (gone.keySet().stream().noneMatch(job -> job.id.equals(Downloads.id(row)))) now.add(Downloads.id(row));
+        members.removeIf(this::ended);
+        boolean alike = same && members.equals(now);
+        if (proven || !alike) room.clear();
+        lines.forEach((name, line) -> {
             // A line that was never laid out has no height yet.
-            if (line.getHeight() > 0 && (ended || whole && !proven)) room.put(name, line.getHeight());
+            if (line.getHeight() > 0 && (ended(name) ? same : alike && whole && !proven)) room.put(name, line.getHeight());
         });
-        if (gone.isEmpty() || !same) members = now.toString();
+        members = now;
         frame = frame();
         whole = proven;
     }
+
+    private boolean ended(String name) { return gone.keySet().stream().anyMatch(job -> job.key.equals(name)); }
 
     private void add(LinearLayout box, String name, View line) { add(box, name, line, line); }
 
