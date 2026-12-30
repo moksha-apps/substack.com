@@ -1081,16 +1081,19 @@ function learnList(doc: Document, url: URL, reply: Json, sent: number) {
 const partsOf = (path: string) => listing?.visit === route && listing.path === path ? [...listing.parts.values()] : [];
 /**
  * The one list a page shows, with its own word on whether it goes on. Substack can ask for others beside it, such as a
- * short recommendation, and those neither add rows nor continue it. A page of one kind shows only a ranking of that kind.
+ * short recommendation, and those neither add rows nor continue it. A page of one kind shows only a ranking of that kind,
+ * and one whose topic is known only the ranking with that number and kind, whichever answer came last.
  */
-function listOf(path: string) {
+function listOf(path: string, wanted = '') {
   const kind = boardPath.test(path) ? boardKinds[path.split('/')[3] ?? ''] : undefined;
   const fits = (part: Part) => path === suggestionsPath ? /\/user-suggestions$/.test(part.list) :
-    boardPath.test(path) ? part.board && (!kind || part.list.match(pageLists)?.[1].split('/')[1] === kind) : /\/reads$/.test(part.list);
+    !boardPath.test(path) ? /\/reads$/.test(part.list) :
+    part.board && (wanted ? rankingOf(part) === wanted : !kind || rankingOf(part)?.split('/')[1] === kind);
   return partsOf(path).filter(fits).sort((a, b) => Number(wholeLists.test(a.list)) - Number(wholeLists.test(b.list)) || b.sent - a.sent)[0];
 }
+/** The number of the topic and the kind of ranking, as Substack's own request for the rows named them. */
+const rankingOf = (part?: Part) => part?.list.match(pageLists)?.[1];
 const goesOn = (path: string) => listOf(path)?.more === true;
-const ranked = (path: string) => listOf(path)?.ranked ?? [];
 
 function suggested(path: string) {
   const parts = path === suggestionsPath ? [listOf(path)].filter(part => !!part) : partsOf(path);
@@ -1156,7 +1159,7 @@ function chosen(main: Element | null, label: string): string[] {
   return names.every(name => name.length === 1 && name[0]) ? names.flat() : [];
 }
 
-function extract(doc: Document, profile: string, visible: number) {
+function extract(doc: Document, profile: string, visible: number, wanted = '') {
   bindReader(profile);
   const limit = visible + 1;
   const pathname = doc.location.pathname;
@@ -1378,12 +1381,12 @@ function extract(doc: Document, profile: string, visible: number) {
             link.getClientRects().length && !link.closest('aside,nav,[hidden],[aria-hidden=true]'))) data.empty = empty;
     }
   } else if (boardPath.test(path) || path === suggestionsPath) {
-    data.rows = (path === suggestionsPath ? suggested(path) : ranked(path)).slice(0, limit);
-    data.overflow = data.rows.length > 0 && goesOn(path);
-    // The number of the topic and the kind of ranking, as Substack's own request for these rows named them.
-    if (boardPath.test(path)) Object.assign(data, {ranking: listOf(path)?.list.match(pageLists)?.[1] ?? ''});
+    const list = listOf(path, wanted);
+    data.rows = (path === suggestionsPath ? suggested(path) : list?.ranked ?? []).slice(0, limit);
+    data.overflow = data.rows.length > 0 && list?.more === true;
+    if (boardPath.test(path)) Object.assign(data, {ranking: rankingOf(list) ?? ''});
     // Said outright, so the last copy of a list that has since emptied isn't shown again.
-    if (!data.rows.length && listOf(path)?.empty)
+    if (!data.rows.length && list?.empty)
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
     readFacts(doc);
@@ -1785,7 +1788,9 @@ startAgent(definePageModule({
       keyed: true, max: 16,
       load(key, signal, output) {
         const initialOwner = owner(document);
-        const count = Number(String(key).split('-')[1]);
+        // The visit, how many rows, and on the page of a ranking which one the app asked for.
+        const [, size, wanted] = String(key).split('-');
+        const count = Number(size);
         const visible = Number.isInteger(count) && count >= 24 && count <= 120 ? count : 24;
         const here = stayOf(document);
         let last: string | undefined;
@@ -1798,7 +1803,7 @@ startAgent(definePageModule({
           if (signal.aborted) return;
           strays(here);
           const {away, times} = here;
-          const raw = !away && initialOwner && initialOwner === owner(document) ? extract(document, initialOwner, visible) : '';
+          const raw = !away && initialOwner && initialOwner === owner(document) ? extract(document, initialOwner, visible, wanted) : '';
           if (raw === last && away === told && times === counted) return;
           told = away;
           counted = times;

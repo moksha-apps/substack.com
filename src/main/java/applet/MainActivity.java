@@ -1628,8 +1628,9 @@ public final class MainActivity extends ComponentActivity {
         long revision = ++feedRevision;
         if (subscription != null) subscription.close();
         subscription = null;
+        String ranking = Topics.ranked(path), key = ticket + "-" + limits.getOrDefault(path, 24) + (ranking.isEmpty() ? "" : "-" + ranking);
         Feed<String> source = new Feed<String>("main", "reading", json ->
-            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", ticket + "-" + limits.getOrDefault(path, 24)).privateCache();
+            new Bindings.Row_reading(json).field_value).field("value").argument("feedKey", key).privateCache();
         session.observe(source, 0, 16, main, rows -> {
             if (!current(ticket) || rows.getItems().isEmpty()) return;
             String strays = strays(rows, ticket);
