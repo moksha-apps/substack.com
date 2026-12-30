@@ -1599,7 +1599,14 @@ final class Reader {
             blank.addView(kit.banner("info", "Some paid episodes may be missing here. Look at the list on Substack to be sure.",
                 goesOn ? "Open original page" : null, goesOn ? () -> app.site(null) : null));
         }
-        if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null) return;
+        if (article || visibleRows == null || rows() == null) return;
+        // Substack's page holds only the latest, so a search on a profile can't promise more than that.
+        boolean searched = !localQuery.isEmpty() && MainActivity.isProfile(destination) && !subscriptions();
+        if (visibleRows.length() > 0) {
+            if (searched && (page.optBoolean("more") || page.optBoolean("overflow"))) blank.addView(kit.banner("info",
+                "Only what is loaded here was searched. " + (page.optBoolean("more") ? "Show more to look further back." : "Substack may have older ones."), null, null));
+            return;
+        }
         if (rows().length() == 0) {
             if (bare(page) && !page.optJSONObject("about").optBoolean("blocked")) blank.addView(kit.empty(false, "Nothing here yet", page.optString("empty"),
                 // The first tab holds what the person writes. The others fill in other ways.
@@ -1608,6 +1615,7 @@ final class Reader {
         }
         boolean whole = localQuery.isEmpty() && onlyFrom.isEmpty() && !onlyPaid;
         String[] words = page.optBoolean("more") ? new String[]{"Nothing here so far", "Only part of this list is loaded. Load more to keep looking."}
+            : searched && page.optBoolean("overflow") ? new String[]{"Nothing matches here", "Only what is loaded was searched. Substack may have older ones."}
             : !whole ? new String[]{"Nothing matches", "Try fewer words, or take a filter off."}
             : switch (category) {
                 case "Unread", "Unread here" -> new String[]{"You're all caught up", destination.equals("/chat") ? "New messages show here." : "Every post here is read."};
