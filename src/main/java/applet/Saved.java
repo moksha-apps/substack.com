@@ -1331,7 +1331,7 @@ final class Saved {
             if (closed || book().queue.isEmpty()) {
                 View words = closed ? kit.empty(false, "Not shown yet", "Up next shows once Substack confirms your account.")
                     : kit.empty(false, "Nothing up next", "Add an episode from its menu. They play in the order you choose.",
-                        kit.button("Find an episode", Kit.Look.FILLED, () -> { Panel.closeAll(); app.navigate("/podcasts"); }));
+                        kit.button("Find an episode", Kit.Look.FILLED, () -> { Panel.closeAll(); app.navigate(Bars.PODCASTS[0]); }));
                 // Below the episode, never over it: a scrolling view takes every press on what it covers.
                 box.addView(kit.scroll(words), new LinearLayout.LayoutParams(-1, 0, 1));
                 return;

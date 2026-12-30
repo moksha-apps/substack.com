@@ -963,7 +963,7 @@ public final class MainActivity extends ComponentActivity {
     /** The pages a saved state may bring back. Searches, messages, activity and anything unknown start at Home. */
     private static boolean returnable(String route) {
         return route != null && (Topics.feed(route) || Topics.branch(route) || isDetail(route) || isProfile(route) || isPodcastList(route)
-            || route.equals("/podcasts") || java.util.Arrays.asList(Bars.INBOX).contains(route) || java.util.Arrays.asList(Bars.PODCASTS).contains(route));
+            || java.util.Arrays.asList(Bars.INBOX).contains(route) || java.util.Arrays.asList(Bars.PODCASTS).contains(route));
     }
 
     static boolean sensitive(String target) {
