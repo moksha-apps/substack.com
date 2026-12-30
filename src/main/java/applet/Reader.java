@@ -77,7 +77,7 @@ final class Reader {
     ListView list;
     BaseAdapter adapter;
     private TextView more, pill;
-    private android.widget.FrameLayout blank;
+    private LinearLayout blank;
     Panel contents;
     int pendingPosition = -1, pendingOffset;
     private boolean scrolling;
@@ -1001,7 +1001,7 @@ final class Reader {
         JSONArray rows;
         int begun;
         TextView more, pill;
-        FrameLayout blank;
+        LinearLayout blank;
         LinearLayout episodes;
         ShowRow picks;
         FrameLayout picksTop, picksEnd;
@@ -1548,6 +1548,12 @@ final class Reader {
     private void fillBlank() {
         if (blank == null) return;
         blank.removeAllViews();
+        // Below what could be read for certain. A search or a filter keeps it, since the missing ones aren't searched either.
+        if (page != null && page.optBoolean("partial") && rows() != null && rows().length() > 0) {
+            boolean goesOn = page.optBoolean("more");
+            blank.addView(kit.banner("info", "Some paid episodes may be missing here. Look at the list on Substack to be sure.",
+                goesOn ? "Open original page" : null, goesOn ? () -> app.site(null) : null));
+        }
         if (article || visibleRows == null || visibleRows.length() > 0 || rows() == null) return;
         if (rows().length() == 0) {
             if (bare(page) && !page.optJSONObject("about").optBoolean("blocked")) blank.addView(kit.empty(false, "Nothing here yet", page.optString("empty"),
@@ -1964,7 +1970,7 @@ final class Reader {
         foot.setPadding(0, dp(10), 0, dp(Topics.feed(path) ? 84 : 26));
         if (path.equals(Topics.FOLLOWING) && page.optBoolean("end")) foot.addView(kit.empty(false, "That's everyone" + since(), "Older notes are on each person's page.",
             kit.button("Go to For you", null, Kit.Look.OUTLINED, true, () -> app.navigate("/"))));
-        blank = new android.widget.FrameLayout(app);
+        blank = kit.column();
         foot.addView(blank, -1, -2);
         fillBlank();
         LinearLayout.LayoutParams wide = new LinearLayout.LayoutParams(-1, -2);
