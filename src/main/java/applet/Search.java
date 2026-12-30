@@ -25,6 +25,8 @@ final class Search {
     private final LinearLayout matches, past;
     private final Pen pen;
     private Panel panel;
+    /** Where the search key looks: everywhere, among podcasts when the person comes from there, or where the open results are from. */
+    private final int usual;
 
     static void open(Reader reader, boolean empty) { new Search(reader, empty); }
 
@@ -32,17 +34,18 @@ final class Search {
         this.reader = reader;
         kit = reader.kit;
         pen = new Pen(reader);
+        usual = reader.podcasts() ? NAMES.length - 1 : empty ? 0 : scope(reader.destination);
         query = new EditText(reader.app);
         query.setSingleLine();
         query.setSaveEnabled(false);
         query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         query.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_ACTION_SEARCH);
-        query.setHint("Posts, publications or people");
+        query.setHint(NAMES[usual].equals("Podcasts") ? "Podcasts" : "Posts, publications or people");
         kit.plain(query);
         query.setPadding(0, kit.dp(10), 0, kit.dp(10));
         query.setOnEditorActionListener((v, id, event) -> {
             if (!Kit.entered(id, event)) return false;
-            submit(0);
+            submit(usual);
             return true;
         });
 
@@ -64,12 +67,13 @@ final class Search {
         head.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
 
         LinearLayout body = kit.column();
-        View[] chips = new View[NAMES.length];
+        List<View> chips = new ArrayList<>();
         for (int i = 0; i < NAMES.length; i++) {
             int scope = i;
-            chips[i] = kit.chip(NAMES[i], false, false, () -> submit(scope));
+            // The marked one goes first, where it can be seen on a narrow phone too.
+            chips.add(i == usual ? 0 : i, kit.chip(NAMES[i], i == usual, false, () -> submit(scope)));
         }
-        body.addView(kit.chips(chips));
+        body.addView(kit.chips(chips.toArray(new View[0])));
         matches = kit.column();
         past = kit.column();
         body.addView(matches);
@@ -94,6 +98,11 @@ final class Search {
         history();
         panel = reader.contents = reader.readerDialog().kind(Panel.Kind.PAGE).header(head).setView(kit.scroll(body)).show();
         Keys.open(query);
+    }
+
+    private static int scope(String route) {
+        for (int i = 1; i < SCOPES.length; i++) if (route.startsWith("/search/") && route.endsWith(SCOPES[i])) return i;
+        return 0;
     }
 
     private void submit(int scope) {
@@ -126,7 +135,7 @@ final class Search {
         for (String match : reader.recent.suggestions(query.getText().toString(), labels())) {
             if (first) matches.addView(heading("On this page"));
             first = false;
-            TextView fill = kit.button(match, "search", Kit.Look.QUIET, false, () -> { query.setText(match); submit(0); });
+            TextView fill = kit.button(match, "search", Kit.Look.QUIET, false, () -> { query.setText(match); submit(usual); });
             fill.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             matches.addView(fill, -1, -2);
         }
@@ -169,6 +178,6 @@ final class Search {
             past.addView(kit.line("clock", value, null, kit.icon("x", "Remove " + value, kit.p.muted, () -> {
                 reader.recent.remove(value);
                 history();
-            }), () -> { query.setText(value); submit(0); }));
+            }), () -> { query.setText(value); submit(usual); }));
     }
 }

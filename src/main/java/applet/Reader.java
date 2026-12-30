@@ -1415,7 +1415,7 @@ final class Reader {
     private View[] blankActions(String kind) {
         return switch (kind) {
             case "explore" -> new View[]{kit.button("Explore", "search", Kit.Look.FILLED, false, () -> app.navigate("/explore"))};
-            case "podcasts" -> new View[]{kit.button("Find podcasts", "search", Kit.Look.FILLED, false, () -> app.navigate("/explore"))};
+            case "podcasts" -> new View[]{kit.button("Find podcasts", "search", Kit.Look.FILLED, false, this::search)};
             case "saved" -> new View[]{kit.button("Open Saved", "bookmark", Kit.Look.FILLED, false, app::openSaved),
                 kit.button("Check on Substack", "globe", Kit.Look.OUTLINED, false, () -> app.site(null))};
             case "write" -> new View[]{kit.button("Write a note", "edit", Kit.Look.FILLED, false, () -> app.writeNote())};
@@ -1426,7 +1426,7 @@ final class Reader {
         };
     }
 
-    private boolean podcasts() { return destination.startsWith("/inbox/podcasts") || MainActivity.isPodcastList(destination); }
+    boolean podcasts() { return destination.startsWith("/inbox/podcasts") || MainActivity.isPodcastList(destination); }
 
     /** Title, detail and what to offer. An empty third part means something went wrong. */
     private String[] words(String status, boolean offline) {
