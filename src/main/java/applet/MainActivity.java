@@ -1643,6 +1643,9 @@ public final class MainActivity extends ComponentActivity {
 
     private Downloads episodeFiles;
 
+    /** An open list of downloads measures its lines anew. */
+    void remeasure() { if (episodeFiles != null) episodeFiles.changed(); }
+
     private void closeDownloads() { if (episodeFiles != null) episodeFiles.shut(); }
 
     /** Whether this episode is known to be on this phone, also while its account is checked again. */

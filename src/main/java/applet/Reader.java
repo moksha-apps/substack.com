@@ -174,6 +174,7 @@ final class Reader {
         thin();
         kit = new Kit(app, kit.p);
         redraw();
+        app.remeasure();
         ViewCompat.requestApplyInsets(screen);
         return true;
     }

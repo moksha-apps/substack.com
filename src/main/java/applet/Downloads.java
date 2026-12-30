@@ -39,7 +39,7 @@ final class Downloads {
         volatile long received, total;
         volatile boolean stopped;
         /** The recording is whole, listed and there to stay. Decided with the files and not on the screen. */
-        private volatile boolean accepted;
+        volatile boolean accepted;
         /** Added by the setting and not by a tap, so the setting and the connection are looked at before every request. */
         final boolean automatic;
         /** Everything it asks of the network. */

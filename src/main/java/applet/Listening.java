@@ -34,8 +34,9 @@ final class Listening {
         String[] shown = {null};
         Map<Downloads.Job, TextView> amounts = new HashMap<>();
         Runnable draw = () -> {
-            StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.shelf == null).append(app.playback.tape.unclaimed());
-            for (Downloads.Job job : store.waiting()) sign.append('+').append(job.id).append(told(job));
+            queue(box);
+            StringBuilder sign = new StringBuilder().append(reader.proven()).append(app.shelf == null).append(app.playback.tape.unclaimed()).append(frame());
+            for (Downloads.Job job : line) sign.append(gone.containsKey(job) ? '!' : '+').append(job.key).append(told(job));
             for (JSONObject row : store.list()) sign.append('-').append(Downloads.id(row)).append(reader.played(row)).append(reader.named(row));
             // Progress changes the numbers only, so a row under a finger stays where it is.
             if (sign.toString().equals(shown[0])) {
@@ -57,25 +58,95 @@ final class Listening {
         page[0].show();
     }
 
+    /** The downloads under way as they are listed, with those that just ended still in their places. */
+    private final List<Downloads.Job> line = new ArrayList<>();
+    /** Until when an ended one keeps its place. A second tap on its Cancel lands there and not on the next one's. */
+    private final Map<Downloads.Job, Long> gone = new HashMap<>();
+    private static final long TWICE = 600;
+
+    private void queue(LinearLayout box) {
+        List<Downloads.Job> waiting = store.waiting();
+        long now = android.os.SystemClock.uptimeMillis();
+        for (Downloads.Job job : line) if (!waiting.contains(job) && !gone.containsKey(job)) hold(box, job);
+        for (Downloads.Job job : line) if (gone.getOrDefault(job, now + 1) <= now) {
+            View place = lines.get(job.key);
+            if (place != null && place.isPressed()) hold(box, job); else gone.remove(job);
+        }
+        line.removeIf(job -> !waiting.contains(job) && !gone.containsKey(job));
+        for (Downloads.Job job : waiting) if (!line.contains(job)) line.add(job);
+    }
+
+    private void hold(LinearLayout box, Downloads.Job job) {
+        gone.put(job, android.os.SystemClock.uptimeMillis() + TWICE);
+        box.postDelayed(store::changed, TWICE);
+    }
+
     /** What keeps its height in the list now, by what it stands for. */
     private final Map<String, View> lines = new HashMap<>();
-    /** How tall each line was with the account proved. Without its names it stays as tall, so no row moves under a finger. */
+    /** How tall each line has to be. Without its names a line stays as tall as with them, so no row moves under a finger. */
     private final Map<String, Integer> room = new HashMap<>();
+    /** What those heights were measured for: with the account proved, in which window and with which lines. */
     private boolean whole;
+    private String frame = "", members = "";
+
+    private String frame() {
+        var config = app.getResources().getConfiguration();
+        return " " + config.screenWidthDp + "x" + config.screenHeightDp + "@" + config.densityDpi + "*" + config.fontScale;
+    }
+
+    /** Takes the heights on screen before the lines are drawn anew. In another window or with other lines they count no more. */
+    private void measure() {
+        boolean proven = reader.proven(), same = frame.equals(frame());
+        StringBuilder now = new StringBuilder();
+        for (Downloads.Job job : line) now.append(job.key).append(' ');
+        for (JSONObject row : store.list()) now.append(Downloads.id(row)).append(' ');
+        // While an ended download keeps its place, the lines around it keep theirs too.
+        if (proven || !same || gone.isEmpty() && !members.contentEquals(now)) room.clear();
+        if (same) lines.forEach((name, line) -> {
+            boolean ended = gone.keySet().stream().anyMatch(job -> job.key.equals(name));
+            // A line that was never laid out has no height yet.
+            if (line.getHeight() > 0 && (ended || whole && !proven)) room.put(name, line.getHeight());
+        });
+        if (gone.isEmpty() || !same) members = now.toString();
+        frame = frame();
+        whole = proven;
+    }
 
     private void add(LinearLayout box, String name, View line) { add(box, name, line, line); }
 
     private void add(LinearLayout box, String name, View line, View part) {
-        part.setMinimumHeight(Math.max(part.getMinimumHeight(), room.getOrDefault(name, 0)));
+        int height = room.getOrDefault(name, 0);
+        if (height > 0) {
+            fit(line, part, height, box.getWidth());
+            part.setMinimumHeight(Math.max(part.getMinimumHeight(), height));
+        }
         lines.put(name, part);
         box.addView(line);
     }
 
+    /** Words that stand in for others take no more lines than there is room for. */
+    private static void fit(View line, View part, int height, int width) {
+        TextView label = first(line);
+        if (label == null) return;
+        for (int most = Math.min(label.getMaxLines(), 7) - 1; most > 0; most--) {
+            line.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
+            if (part.getMeasuredHeight() <= height) return;
+            Kit.clamp(label, most);
+        }
+    }
+
+    private static TextView first(View view) {
+        if (view instanceof TextView label) return label;
+        if (view instanceof android.view.ViewGroup group) for (int i = 0; i < group.getChildCount(); i++) {
+            TextView label = first(group.getChildAt(i));
+            if (label != null) return label;
+        }
+        return null;
+    }
+
     private void fill(LinearLayout box, Map<Downloads.Job, TextView> amounts) {
         boolean proven = reader.proven();
-        if (proven) room.clear();
-        else if (whole) lines.forEach((name, line) -> room.put(name, line.getHeight()));
-        whole = proven;
+        measure();
         lines.clear();
         box.removeAllViews();
         int waiting = proven ? app.playback.tape.unclaimed() : 0;
@@ -85,18 +156,25 @@ final class Listening {
         List<JSONObject> kept = store.list();
         List<JSONObject> played = new ArrayList<>();
         for (JSONObject row : kept) if (reader.played(row)) played.add(row);
-        if (kept.isEmpty() && store.waiting().isEmpty()) {
+        if (kept.isEmpty() && line.isEmpty()) {
             box.addView(kit.empty(false, "No downloads yet", "Choose Download in an episode's menu. It then plays without a connection. Paid episodes play on Substack only."));
             return;
         }
-        if (!store.waiting().isEmpty()) box.addView(kit.eyebrow("Downloading"));
-        for (Downloads.Job job : store.waiting()) {
-            LinearLayout line = kit.offer(null, told(job) ? words(job.row) : "Episode", amount(job),
-                kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job)), null);
-            TextView label = find(line, amount(job));
+        if (!line.isEmpty()) box.addView(kit.eyebrow("Downloading"));
+        for (Downloads.Job job : line) {
+            boolean ended = gone.containsKey(job);
+            View cancel = kit.button("Cancel", null, Kit.Look.PLAIN, true, () -> store.cancel(job));
+            LinearLayout line = kit.offer(null, told(job) ? words(job.row) : "Episode", ended ? end(job) : amount(job), cancel, null);
+            TextView label = ended ? null : find(line, amount(job));
             if (label != null) amounts.put(job, label);
+            if (ended) {
+                cancel.setEnabled(false);
+                cancel.setClickable(false);
+                // Someone who goes on tapping here still means the one that ended.
+                line.setOnClickListener(view -> hold(box, job));
+            }
             // With large text Cancel stands under the name, so the name keeps its height and not the whole line.
-            add(box, job.id, line, kit.large() ? ((LinearLayout) line.getChildAt(0)).getChildAt(0) : line);
+            add(box, job.key, line, kit.large() ? ((LinearLayout) line.getChildAt(0)).getChildAt(0) : line);
         }
         if (kept.isEmpty()) return;
         LinearLayout top = kit.row();
@@ -183,6 +261,8 @@ final class Listening {
 
     /** Whether a download that isn't finished may show its name. Until its turn comes, only the account's own list has named it. */
     private boolean told(Downloads.Job job) { return reader.proven() || Access.marked(job.row); }
+
+    private static String end(Downloads.Job job) { return job.stopped ? "Cancelled" : job.accepted ? "Downloaded" : "Not downloaded"; }
 
     private String amount(Downloads.Job job) {
         if (job.received == 0) return "Waiting";
