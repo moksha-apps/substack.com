@@ -212,6 +212,9 @@ final class Saved {
         String tag;
         int order, type;
         boolean notes, kept, selecting;
+        /** The posts with a copy, once they were looked up. */
+        Set<String> copies;
+        boolean asking, askAgain, unread;
         final Set<String> picked = new LinkedHashSet<>();
     }
 
@@ -223,7 +226,7 @@ final class Saved {
         for (Library.Item item : book().items.values()) {
             if (!mine) { found.add(item); continue; }
             if (view.tag != null && !(view.tag.isEmpty() ? item.tags.isEmpty() : item.tags.contains(view.tag))) continue;
-            if (view.kept && !shelf.copies.has(item.link)) continue;
+            if (view.kept && (view.copies == null || !Copies.among(view.copies, item.link))) continue;
             if (view.notes && item.note.isEmpty() || view.type == 1 && note(item) || view.type == 2 && !note(item)) continue;
             found.add(item);
         }
@@ -237,6 +240,31 @@ final class Saved {
             default -> newest;
         });
         return found;
+    }
+
+    private void narrow(Filter view, boolean kept) {
+        view.kept = kept;
+        view.copies = null;
+        view.unread = false;
+    }
+
+    /** Looks up the copies away from the screen. The list keeps the last answer until the next one, and one look runs at a time. */
+    private void ask(Filter view, Page page) {
+        if (view.asking) { view.askAgain = true; return; }
+        view.asking = true;
+        view.askAgain = false;
+        shelf.copies.here(names -> {
+            view.asking = false;
+            if (!view.kept || app.shelf != shelf || !shelf.opened() || unproven() || !page.panel.isShowing()) return;
+            view.copies = names;
+            view.unread = names == null;
+            boolean again = view.askAgain;
+            // Drawing asks for a look, but not when it only shows the answer to one.
+            view.asking = true;
+            page.draw.run();
+            view.asking = false;
+            if (again) ask(view, page);
+        });
     }
 
     private long published(Library.Item item) { return shelf.look(item).optLong("stamp"); }
@@ -259,7 +287,7 @@ final class Saved {
         Filter view = new Filter();
         view.tag = tag;
         view.selecting = choose != null;
-        view.kept = kept && !unproven();
+        narrow(view, kept && !unproven());
         lists.add(view);
         List<Library.Item> found = new ArrayList<>();
         Rows rows = new Rows(found, view);
@@ -276,6 +304,8 @@ final class Saved {
         open(name(tag), page -> {
             Kit kit = kit();
             if (view.tag != null && !view.tag.isEmpty() && !book().colors.containsKey(view.tag)) { page.panel.dismiss(); return; }
+            if (view.kept && !unproven()) ask(view, page);
+            boolean looking = view.kept && view.copies == null && !unproven();
             found.clear();
             found.addAll(pick(view));
             view.picked.retainAll(book().items.keySet());
@@ -314,7 +344,7 @@ final class Saved {
                     kit.icon("dots", "List options", kit.p.ink, () -> options(view, page)));
                 TextView title = (TextView) head.getChildAt(1);
                 android.text.SpannableStringBuilder words = new android.text.SpannableStringBuilder(name(view.tag)).append("\n")
-                    .append(found.size() == inside(view.tag) ? posts(inside(view.tag)) : found.size() + " of " + posts(inside(view.tag)));
+                    .append(looking || found.size() == inside(view.tag) ? posts(inside(view.tag)) : found.size() + " of " + posts(inside(view.tag)));
                 int from = name(view.tag).length();
                 words.setSpan(new android.text.style.RelativeSizeSpan(.74f), from, words.length(), 0);
                 words.setSpan(new android.text.style.ForegroundColorSpan(kit.p.muted), from, words.length(), 0);
@@ -336,7 +366,7 @@ final class Saved {
                     sheet(sheet("Show").options(TYPES, view.type, (d, i) -> { view.type = i; page.draw.run(); }))));
                 choices.add(kit.chip("With notes", view.notes, false, () -> { view.notes = !view.notes; page.draw.run(); }));
                 // The one that narrows the list stands where it is seen.
-                choices.add(view.kept ? 1 : choices.size(), kit.chip("Kept offline", view.kept, false, () -> { view.kept = !view.kept; page.draw.run(); }));
+                choices.add(view.kept ? 1 : choices.size(), kit.chip("Kept offline", view.kept, false, () -> { narrow(view, !view.kept); page.draw.run(); }));
                 chips.addView(kit.chips(choices.toArray(new View[0])));
             }
             blank.removeAllViews();
@@ -344,11 +374,13 @@ final class Saved {
                 book().items.isEmpty() ? null : kit.button("Choose from saved", Kit.Look.FILLED, () -> { if (shelf.writable()) list(null, view.tag); })));
             else if (none) blank.addView(kit.empty(false, view.tag == null ? "Nothing saved yet" : "Everything is sorted",
                 view.tag == null ? "Tap the bookmark on any post." : "Posts you save without a category wait here."));
+            else if (looking) blank.addView(view.unread ? kit.empty(false, "Kept posts can't be looked up", "Your phone didn't list the offline copies. Nothing was changed.",
+                kit.button("Try again", Kit.Look.OUTLINED, () -> { narrow(view, true); page.draw.run(); })) : kit.skeleton(4, false, true));
             else if (found.isEmpty() && view.kept && !view.notes && view.type == 0) blank.addView(kit.empty(false, "No posts kept offline",
                 "Open a post that is free for everyone and choose Keep offline from its menu.",
-                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.kept = false; page.draw.run(); })));
+                kit.button("Show everything", Kit.Look.OUTLINED, () -> { narrow(view, false); page.draw.run(); })));
             else if (found.isEmpty()) blank.addView(kit.empty(false, "Nothing matches", "Take a filter off to see more.",
-                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = view.kept = false; page.draw.run(); })));
+                kit.button("Show everything", Kit.Look.OUTLINED, () -> { view.type = 0; view.notes = false; narrow(view, false); page.draw.run(); })));
             else if (unproven()) blank.addView(kit.banner("info", "Only titles that are open to everyone show here. The rest, with your notes and categories, shows once Substack confirms your account.", null, null));
             else if (view.order == 2 && found.stream().anyMatch(item -> published(item) == 0))
                 blank.addView(kit.banner("info", "Some posts were saved without their date. They stand last.", null, null));

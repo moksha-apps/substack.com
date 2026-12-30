@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -95,6 +96,23 @@ final class Copies {
         File place = place(link);
         return place != null && (holds(place) || holds(spare(place)));
     }
+
+    /** Which posts have a copy, looked up on the worker. The answer is null when the phone can't list them. */
+    void here(Consumer<Set<String>> done) {
+        worker.execute(() -> {
+            Set<String> names = new HashSet<>();
+            boolean listed;
+            synchronized (Copies.class) {
+                String[] all = folder.list();
+                listed = all != null || !folder.exists();
+                if (all != null) for (String name : all)
+                    if (name.matches("[0-9]+(?:\\.old)?") && holds(new File(folder, name))) names.add(name.replace(".old", ""));
+            }
+            handler.post(() -> done.accept(listed ? names : null));
+        });
+    }
+
+    static boolean among(Set<String> names, String link) { return names.contains(id(link)); }
 
     boolean busy(String link) {
         File place = place(link);

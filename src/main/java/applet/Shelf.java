@@ -750,6 +750,8 @@ final class Shelf {
     void browse() { if (ready()) pages.home(); }
     void settings() { if (ready()) pages.settings(); }
     void kept() { if (ready()) pages.kept(); }
+    /** A copy was written or removed, so an open list may show other posts. */
+    void copied() { if (opened()) pages.redraw(); }
     void search(String words) { if (ready()) pages.find(null, words); }
     /** The saved list again, after Back from a post that was opened there. */
     void reopen(String tag) { pages.reopen(tag); }
