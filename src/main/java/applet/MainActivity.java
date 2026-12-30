@@ -402,6 +402,7 @@ public final class MainActivity extends ComponentActivity {
                 reader.arrive(Stage.Move.POP, target, path);
                 display(target);
                 reader.places.comeBack(left);
+                reader.topics.comeBack(left, target);
             }
             else if (path.startsWith("/inbox/podcasts/")) navigate("/inbox/podcasts");
             // Podcasts is a tab of its own, though its address lies below Inbox. Every tab goes back to Home.
@@ -937,6 +938,7 @@ public final class MainActivity extends ComponentActivity {
             }
         } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.close(); }
         reader.places.leave(target);
+        reader.topics.leave(path);
         reader.arrive(direction(target), target, path);
         display(target);
     }

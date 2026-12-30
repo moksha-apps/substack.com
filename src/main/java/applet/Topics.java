@@ -5,6 +5,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.List;
@@ -132,7 +133,7 @@ final class Topics {
             Topic topic = ALL[i];
             chips[i + 1] = kit.chip(topic.name, false, false, () -> app.navigate("/home/category/" + topic.id));
         }
-        chips[9] = kit.chip("More", false, true, () -> all("Topics", topic -> app.navigate("/home/category/" + topic.id)));
+        chips[9] = kit.chip("More", false, false, () -> catalogue(false));
         box.addView(kit.chips(chips));
     }
 
@@ -222,6 +223,43 @@ final class Topics {
     }
 
     void interests() { app.site("/settings", "Choose Interests in your content preferences"); }
+
+    /** Every topic on a page of its own. Back from one of them comes back here, at the same place. */
+    private void catalogue(boolean again) {
+        Kit kit = reader.kit;
+        LinearLayout rows = kit.column();
+        ScrollView scroll = kit.scroll(rows);
+        if (again) {
+            int place = visited.scroll;
+            scroll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+                @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                    v.removeOnLayoutChangeListener(this);
+                    v.scrollTo(0, place);
+                }
+            });
+        }
+        Panel[] shown = new Panel[1];
+        for (Topic topic : ALL) rows.addView(kit.line((View) null, topic.name, null, kit.chevron(), kit.p.ink, () -> {
+            if (shown[0] == null || !shown[0].isShowing()) return;
+            Visit visit = new Visit(app.path, topic, scroll.getScrollY());
+            shown[0].dismiss();
+            app.navigate("/home/category/" + topic.id);
+            visited = visit;
+        }));
+        shown[0] = reader.contents = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle("Topics").setView(scroll).fades(again).plain().show();
+    }
+
+    /** The topic that was opened from that page, where the page was opened, and how far down it was. */
+    private record Visit(String from, Topic topic, int scroll) { }
+    private Visit visited;
+
+    /** Another page is opening. From the same place, it wasn't chosen there. */
+    void leave(String from) { if (visited != null && visited.from.equals(from)) visited = null; }
+
+    /** Back led from one page to another. */
+    void comeBack(String left, String to) {
+        if (visited != null && visited.from.equals(to) && visited.topic == of(left)) catalogue(true);
+    }
 
     private void all(String title, java.util.function.Consumer<Topic> open) {
         Panel.Builder page = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle(title);
