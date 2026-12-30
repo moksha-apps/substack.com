@@ -1240,34 +1240,65 @@ final class Saved {
 
     // Up next
 
-    /** What is playing now, with its own pause button. */
-    private View playing(Page page) {
-        if (app.playback.player == null) return null;
-        Kit kit = kit();
-        JSONObject row = app.playback.player.about(), state = app.playback.player.state();
-        LinearLayout box = kit.column();
-        box.addView(kit.eyebrow("Now playing"));
-        String cover = row.optString("cover", row.optString("src")), from = row.optString("pub");
-        int left = state.optInt("duration") - state.optInt("elapsed");
-        if (left > 0) from += (from.isEmpty() ? "" : " · ") + Cards.minutes((left + 59) / 60) + " left";
-        View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(56));
-        if (art != null) art.setLayoutParams(new LinearLayout.LayoutParams(kit.dp(56), kit.dp(56)));
-        boolean paused = state.optBoolean("paused", true);
-        box.addView(kit.line(art, app.playback.player.headline(), from.isEmpty() ? null : from,
-            app.playback.toggles(kit.icon(paused ? "play" : "pause", paused ? "Play" : "Pause", kit.p.accent, () -> { }), () -> !paused,
-                () -> page.body.postDelayed(() -> { if (page.panel.isShowing()) page.draw.run(); }, 250)), kit.p.ink, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); }));
-        if (state.optInt("duration") > 0) {
-            android.widget.ProgressBar line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
-            line.setMax(state.optInt("duration"));
-            line.setProgress(state.optInt("elapsed"));
+    /** What is playing now, with its own pause button and menu. It follows the player for as long as it is on screen. */
+    private final class Now extends LinearLayout {
+        private final Page page;
+        private final Player player = app.playback.player;
+        private final String name = player.headline(), from = player.about().optString("pub");
+        private final TextView detail = kit().note("");
+        private final android.widget.ProgressBar line = new android.widget.ProgressBar(app, null, android.R.attr.progressBarStyleHorizontal);
+        private final android.widget.ImageButton toggle = app.playback.toggles(kit().icon("pause", "Pause", kit().p.accent, () -> { }), () -> !paused(), () -> { });
+        private final Runnable follow = this::draw;
+
+        Now(Page page) {
+            super(app);
+            this.page = page;
+            setOrientation(VERTICAL);
+            Kit kit = kit();
+            JSONObject row = player.about();
+            String cover = row.optString("cover", row.optString("src"));
+            View art = cover.isEmpty() ? null : reader.cards.picture(cover, "", 3, kit.dp(56));
+            if (art != null) art.setLayoutParams(new LayoutParams(kit.dp(56), kit.dp(56)));
+            LinearLayout keys = kit.row();
+            keys.addView(toggle);
+            keys.addView(kit.icon("dots", "Options for " + name, kit.p.muted, player::options));
+            LinearLayout whole = kit.offer(art, name, null, keys, () -> { Panel.closeAll(); if (app.playback.player != null && app.playback.player.compact) app.playback.player.expand(); });
+            whole.setPadding(kit.dp(16), kit.dp(12), kit.dp(4), kit.dp(12));
+            LinearLayout words = (LinearLayout) whole.getChildAt(art == null ? 0 : 1);
+            detail.setPadding(0, kit.dp(3), 0, 0);
+            words.addView(detail, 1);
             line.setProgressTintList(android.content.res.ColorStateList.valueOf(kit.p.accent));
             line.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(kit.p.edge));
             line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-            LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, kit.dp(3));
-            at.setMargins(kit.dp(16), 0, kit.dp(16), kit.dp(8));
-            box.addView(line, at);
+            LayoutParams at = new LayoutParams(-1, kit.dp(3));
+            at.topMargin = kit.dp(8);
+            if (kit.large()) at.setMarginEnd(kit.dp(12));
+            words.addView(line, 2, at);
+            addView(kit.eyebrow("Now playing"));
+            addView(whole);
+            draw();
         }
-        return box;
+
+        private boolean paused() { return player.state().optBoolean("paused", true); }
+        private boolean over() { return app.playback.player != player || !name.equals(player.headline()); }
+
+        @Override protected void onAttachedToWindow() { super.onAttachedToWindow(); app.playback.watch(follow, true); draw(); }
+        @Override protected void onDetachedFromWindow() { app.playback.watch(follow, false); super.onDetachedFromWindow(); }
+
+        private void draw() {
+            // Another episode, or none, changes the whole page. A press that is still going on ends first.
+            if (over()) { postDelayed(() -> { if (isAttachedToWindow() && over() && page.panel.isShowing()) page.draw.run(); }, 250); return; }
+            JSONObject state = player.state();
+            int whole = state.optInt("duration"), left = whole - state.optInt("elapsed");
+            String words = Cards.join(from, left > 0 ? Cards.minutes((left + 59) / 60) + " left" : "");
+            if (!words.contentEquals(detail.getText())) detail.setText(words);
+            detail.setVisibility(words.isEmpty() ? GONE : VISIBLE);
+            player.face(toggle, paused(), kit().p.accent, 24);
+            Kit.enable(toggle, !state.optString("key").isEmpty());
+            line.setVisibility(whole > 0 ? VISIBLE : GONE);
+            line.setMax(whole);
+            line.setProgress(state.optInt("elapsed"));
+        }
     }
 
     void queue() {
@@ -1283,7 +1314,7 @@ final class Saved {
             });
             fill(page.top, kit.header("Up next", () -> page.panel.cancel(), clear));
             page.body.removeAllViews();
-            View playing = playing(page);
+            View playing = app.playback.player == null ? null : new Now(page);
             if (closed) {
                 if (playing != null) page.body.addView(playing);
                 page.body.addView(kit.scroll(kit.empty(false, "Not shown yet", "Up next shows once Substack confirms your account.")), -1, -1);

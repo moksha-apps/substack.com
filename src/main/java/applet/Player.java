@@ -189,7 +189,7 @@ final class Player extends LinearLayout {
         show = Kit.clamp(kit.text("", 14, 500, p.onNight), 1);
         show.setGravity(Gravity.CENTER);
         head.addView(show, new LayoutParams(0, -2, 1));
-        head.addView(kit.icon("dots", "More for this episode", p.onNight, () -> { if (local) reader.rowMenu(story); else reader.storyMenu(); }));
+        head.addView(kit.icon("dots", "More for this episode", p.onNight, this::options));
         art = new FrameLayout(app);
         box.addView(art, new LayoutParams(-1, 0, 1));
         title = Kit.clamp(kit.text("", 21, 700, p.onNight), 3);
@@ -275,7 +275,9 @@ final class Player extends LinearLayout {
         for (View key : new View[]{rewind, toggle, end}) key.setVisibility(preparing ? GONE : VISIBLE);
     }
 
-    private void face(ImageButton button, boolean paused, int color, int size) {
+    void options() { if (local) reader.rowMenu(story); else reader.storyMenu(); }
+
+    void face(ImageButton button, boolean paused, int color, int size) {
         String name = paused ? "play" : "pause";
         if (name.equals(button.getTag())) return;
         button.setTag(name);
