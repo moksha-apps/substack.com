@@ -65,6 +65,12 @@ function sessionHandle(doc: Document) {
   return name;
 }
 
+/** Whether an item belongs to the menu, not to the page's own content where a container holds both. */
+function inMenu(rail: Element, item: Element) {
+  const content = item.closest('main,[role="main"],article');
+  return !content || !rail.contains(content);
+}
+
 /**
  * Substack takes the address off the menu's item for the page that is open. On your own profile that is the only link
  * that names you. It counts when that item is the only current one, and this address is the profile of the person the
@@ -72,10 +78,10 @@ function sessionHandle(doc: Document) {
  */
 function ownPage(doc: Document, rail: Element) {
   const mine = Array.from(doc.querySelectorAll('a[aria-current="page"][aria-label]:not([href])'))
-    .filter(item => rail.contains(item) && item.querySelector('img'));
+    .filter(item => rail.contains(item) && inMenu(rail, item) && item.querySelector('img'));
   if (!mine.length) return undefined;
   const path = doc.location.pathname;
-  return rail.querySelectorAll('[aria-current="page"]').length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
+  return [...rail.querySelectorAll('[aria-current="page"]')].filter(item => inMenu(rail, item)).length === 1 && mine[0].getAttribute('aria-label')?.trim() && doc.location.origin === 'https://substack.com' &&
     /^\/@[\w.-]+$/.test(path) && path === '/@' + sessionHandle(doc) ? path : null;
 }
 
@@ -98,14 +104,19 @@ function owner(doc: Document) {
       for (const profile of rail.querySelectorAll<HTMLAnchorElement>('a[href^="/@"][aria-label]')) {
         if (profile.origin !== 'https://substack.com' || !/^\/@[\w.-]+$/.test(profile.pathname)) return null;
         candidates.add(profile.pathname);
+        named.add(profile.pathname);
       }
-      // Whichever way its address is written, a labelled profile here names somebody.
-      for (const link of rail.querySelectorAll<HTMLAnchorElement>('a[href][aria-label]'))
-        if (link.origin === 'https://substack.com' && /^\/(?:@|%40)/i.test(link.pathname)) named.add(link.pathname);
-      if (own === undefined) own = ownPage(doc, rail);
+      // Whichever way its address is written, a profile here names somebody. Only in the page's own content it needs a label for that.
+      for (const link of rail.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+        const person = link.origin === 'https://substack.com' && link.pathname.match(/^\/(?:@|%40|profile\/)[^/]*/i)?.[0];
+        if (person && (link.hasAttribute('aria-label') || inMenu(rail, link))) named.add(person);
+      }
+      // A wider part of the menu can hold a second current item, so every part has to agree.
+      const here = ownPage(doc, rail);
+      if (here !== undefined && own !== null) own = here;
     }
   }
-  // A named profile link beside an item that stands for this page is a disagreement, and proves nobody.
+  // A profile link beside an item that stands for this page is a disagreement, and proves nobody.
   if (own !== undefined) return named.size ? null : own;
   return candidates.size === 1 && named.size === 1 ? [...candidates][0] : null;
 }
@@ -1756,7 +1767,7 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
+          attributes: true, attributeFilter: ['href', 'id', 'type', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed'] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);
