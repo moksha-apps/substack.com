@@ -50,11 +50,11 @@ public final class MainActivity extends ComponentActivity {
         pickLibrary(observedScope,"txt",false);
     }
 
-    void prepareQuote(String value, String source, QuoteImage.Look look, android.graphics.Bitmap photo,
+    void prepareQuote(String value, String source, QuoteImage.Who who, QuoteImage.Look look, android.graphics.Bitmap photo,
             java.util.function.Consumer<android.graphics.Bitmap> result) {
         long ticket = generation;
         if (!current(ticket) || observedScope == null) return;
-        CompletableFuture.supplyAsync(() -> QuoteImage.render(this,value,source,look,photo),worker)
+        CompletableFuture.supplyAsync(() -> QuoteImage.render(this,value,source,who,look,photo),worker)
             .whenCompleteAsync((image,error) -> {
                 if (current(ticket) && observedScope != null) result.accept(error == null ? image : null);
             }, main);
@@ -99,6 +99,47 @@ public final class MainActivity extends ComponentActivity {
             catch (IllegalArgumentException | SecurityException ungranted) { /* Deleting it is enough. */ }
             file.delete();
         }
+    }
+
+    /**
+     * Puts a picture into the phone's Pictures. An app may add its own there without a permission since Android 10.
+     * Before that the person picks the place. The answer says whether the picture is there.
+     */
+    void keepImage(android.graphics.Bitmap image, java.util.function.Consumer<Boolean> done) {
+        String owner = observedScope;
+        if (android.os.Build.VERSION.SDK_INT < 29 || owner == null || !current(generation)) {
+            exportImage(image);
+            done.accept(false);
+            return;
+        }
+        android.content.ContentResolver files = getContentResolver();
+        CompletableFuture.supplyAsync(() -> {
+            var about = new android.content.ContentValues();
+            about.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, "Substack " + java.time.LocalDateTime.now()
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH.mm.ss", java.util.Locale.ROOT)) + ".png");
+            about.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "image/png");
+            about.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES);
+            about.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1);
+            android.net.Uri file = files.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, about);
+            if (file == null) return false;
+            boolean whole = false;
+            try (var out = files.openOutputStream(file)) {
+                whole = out != null && image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out);
+            } catch (java.io.IOException | RuntimeException unwritten) { whole = false; }
+            if (whole) {
+                about.clear();
+                about.put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0);
+                whole = files.update(file, about, null, null) == 1;
+            }
+            // Nobody else sees it until it is whole, so half a picture goes again.
+            if (!whole) files.delete(file, null, null);
+            return whole;
+        }, worker).whenCompleteAsync((saved, error) -> {
+            boolean kept = error == null && saved;
+            done.accept(kept);
+            if (started && owner.equals(observedScope))
+                reader.notice(kept ? "Saved to Pictures" : "The picture couldn't be saved. Free some space and try again.");
+        }, main);
     }
 
     void exportImage(android.graphics.Bitmap image) {

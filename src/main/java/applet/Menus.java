@@ -168,7 +168,7 @@ final class Menus {
             sheet.item("pin", "Pin to your profile", () -> app.verifiedVisit(target, "Open the note's menu and choose Pin"));
             sheet.item("heart", "See reactions", () -> new Crowd(reader).open(row, false));
         }
-        sheet.item("image", "Save as image", () -> Poster.note(reader, row.optString("text"), author + " · Substack", row.optString("src")));
+        sheet.item("image", "Save as image", () -> Poster.note(reader, row));
         if (mine) sheet.item("trash", "Delete", null, null, true, () -> app.verifiedVisit(target, "Open the note's menu and choose Delete"));
         else {
             sheet.item("spark", "Scan for AI text", () -> app.verifiedVisit(target, "Open the note's menu and choose Scan for AI"));
@@ -224,7 +224,7 @@ final class Menus {
                 () -> app.verifiedVisit(target, "Choose Share, then Send as message"));
         if (note) sheet.item("code", "Copy embed code", "On Substack", null, false,
                 () -> app.verifiedVisit(target, "Choose Share, then Embed"))
-            .item("image", "Save as image", () -> Poster.note(reader, row.optString("text"), row.optString("author") + " · Substack", row.optString("src")));
+            .item("image", "Save as image", () -> Poster.note(reader, row));
         else sheet.item("mail", "Email it", () -> email(row.optString("headline", row.optString("text").split("\n", 2)[0]), link));
         show(sheet.item("share", "Another app", () -> shareUrl(link)));
     }
@@ -457,7 +457,7 @@ final class Menus {
         String name = about == null ? target.substring(2) : about.optString("name", target.substring(2));
         String bio = about == null ? "" : about.optString("bio");
         show(sheet("Share profile").item("copy", "Copy link", () -> copy(link, "Link copied"))
-            .item("image", "Save as a card", () -> Poster.note(reader, bio.isBlank() ? name : name + "\n\n" + bio, "substack.com" + target, ""))
+            .item("image", "Save as a card", () -> Poster.person(reader, name, target.substring(2), about == null ? "" : about.optString("face"), bio))
             .item("share", "Another app", () -> shareUrl(link)));
     }
 

@@ -550,9 +550,12 @@ final class Kit {
         return field;
     }
 
+    static String initial(String name) {
+        return name == null || name.isBlank() ? "·" : name.strip().substring(0, name.strip().offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT);
+    }
+
     TextView avatar(String name, int size, boolean person) {
-        String initial = name == null || name.isBlank() ? "·" : name.strip().substring(0, name.strip().offsetByCodePoints(0, 1)).toUpperCase(java.util.Locale.ROOT);
-        TextView mark = text(initial, size * .4f, 700, p.accent);
+        TextView mark = text(initial(name), size * .4f, 700, p.accent);
         mark.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, dp(size * .4));
         mark.setGravity(Gravity.CENTER);
         mark.setBackground(shape(p.dark ? p.fog : p.peach, person ? size / 2d : 3));

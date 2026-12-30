@@ -5,8 +5,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
+import org.json.JSONObject;
 
 /** A page that makes a picture of someone's words. Only the picture that is finished and in view can leave it. */
 final class Poster {
@@ -22,6 +22,8 @@ final class Poster {
     private final MainActivity app;
     private final Kit kit;
     private final String words, source, picture;
+    /** Who wrote a note. Their face joins when it is here. */
+    private QuoteImage.Who who;
     private final int[] backs;
     private int back, shape;
     /** The picture that may leave: the one in view, once it is what was chosen. */
@@ -38,22 +40,33 @@ final class Poster {
 
     /** A quote starts on wine and may stand on its post's own picture. A note starts on cream. */
     static void quote(Reader reader, String words, String source, String picture) {
-        make(reader, "Quote as image", words, source, picture, picture.isEmpty() ? new int[]{WINE, CREAM, NIGHT} : new int[]{WINE, CREAM, NIGHT, PHOTO});
+        make(reader, "Quote as image", words, source, null, "", picture, picture.isEmpty() ? new int[]{WINE, CREAM, NIGHT} : new int[]{WINE, CREAM, NIGHT, PHOTO});
     }
 
-    static void note(Reader reader, String words, String source, String picture) {
-        make(reader, "Save as image", words, source, picture, picture.isEmpty() ? new int[]{CREAM, WINE, NIGHT, PLAIN} : new int[]{CREAM, WINE, NIGHT, PLAIN, PHOTO});
+    static void note(Reader reader, JSONObject row) {
+        String picture = row.optString("src");
+        make(reader, "Save as image", row.optString("text"), "", new QuoteImage.Who(row.optString("author"), row.optString("handle"), null),
+            row.optString("avatar"), picture, picture.isEmpty() ? new int[]{CREAM, WINE, NIGHT, PLAIN} : new int[]{CREAM, WINE, NIGHT, PLAIN, PHOTO});
     }
 
-    private static void make(Reader reader, String title, String words, String source, String picture, int[] backs) {
-        if (words.length() > 1200 || words.isBlank()) reader.notice("Pictures hold up to 1,200 characters. Select a shorter part.");
-        else new Poster(reader, title, words, source, picture, backs);
+    /** Someone's card: their own words about themselves, or only their address. */
+    static void person(Reader reader, String name, String handle, String face, String bio) {
+        String address = "substack.com/@" + handle;
+        make(reader, "Save as a card", bio.isBlank() ? address : bio, bio.isBlank() ? "" : address, new QuoteImage.Who(name, handle, null),
+            face, "", new int[]{CREAM, WINE, NIGHT, PLAIN});
     }
 
-    private Poster(Reader reader, String title, String words, String source, String picture, int[] backs) {
+    private static void make(Reader reader, String title, String words, String source, QuoteImage.Who who, String face, String picture, int[] backs) {
+        if (words.isBlank()) reader.notice("There are no words here to make a picture of");
+        else if (words.length() > 1200) reader.notice("Pictures hold up to 1,200 characters. Select a shorter part.");
+        else new Poster(reader, title, words, source, who, face, picture, backs);
+    }
+
+    private Poster(Reader reader, String title, String words, String source, QuoteImage.Who who, String face, String picture, int[] backs) {
         this.reader = reader;
         this.words = words;
         this.source = source;
+        this.who = who;
         this.picture = picture;
         this.backs = backs;
         app = reader.app;
@@ -67,7 +80,7 @@ final class Poster {
             }
         };
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        preview.setContentDescription("Picture of the quote");
+        preview.setContentDescription("Picture of the words");
         preview.setBackground(kit.shape(kit.p.fog, 3));
         preview.setForeground(kit.outline(0, kit.p.line, 3));
         preview.setClipToOutline(true);
@@ -80,20 +93,35 @@ final class Poster {
         small.setVisibility(View.GONE);
         small.setPadding(kit.dp(16), 0, kit.dp(16), kit.dp(12));
         small.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        body.addView(small);
         choices = kit.column();
-        body.addView(choices);
-        ScrollView whole = kit.scroll(body);
+        body.addView(small);
+        // A quote has its choices right below the picture, a note at the bottom of the page.
+        View whole;
+        if (who == null) {
+            body.addView(choices);
+            whole = kit.scroll(body);
+        } else {
+            LinearLayout page = kit.column();
+            page.addView(kit.scroll(body), new LinearLayout.LayoutParams(-1, 0, 1));
+            choices.setPadding(0, kit.dp(6), 0, kit.dp(6));
+            page.addView(choices);
+            whole = page;
+        }
         panel = reader.readerDialog().kind(Panel.Kind.PAGE).setTitle(title).header(kit.closable(title, () -> panel.cancel()))
             .setView(whole).footer(foot()).create();
         reader.contents = panel;
         panel.show();
         draw();
+        if (!face.isEmpty()) reader.artwork.load(face, 240, image -> {
+            if (image == null || !panel.isShowing()) return;
+            this.who = new QuoteImage.Who(who.name(), who.handle(), image);
+            draw();
+        });
     }
 
     private View foot() {
         share = kit.button("Share", "share", Kit.Look.OUTLINED, false, () -> { if (made != null && panel.isShowing()) app.shareImage(made); });
-        save = kit.button("Save", "download", Kit.Look.FILLED, false, () -> { if (made != null && panel.isShowing()) app.exportImage(made); });
+        save = kit.button("Save", "download", Kit.Look.FILLED, false, () -> { keep(); });
         LinearLayout keys = kit.row();
         keys.setPadding(kit.dp(16), kit.dp(12), kit.dp(16), kit.dp(12));
         keys.addView(share, new LinearLayout.LayoutParams(0, -2, 1));
@@ -105,6 +133,16 @@ final class Poster {
         foot.addView(kit.hairline());
         foot.addView(keys);
         return foot;
+    }
+
+    /** Saves the picture in view once. Another look can be saved as well. */
+    private void keep() {
+        Bitmap image = made;
+        if (image == null || !panel.isShowing()) return;
+        Kit.enable(save, false);
+        app.keepImage(image, kept -> {
+            if (!kept && made == image) Kit.enable(save, true);
+        });
     }
 
     private void choose(int look) {
@@ -146,7 +184,7 @@ final class Poster {
         int turn = ++latest;
         ready(null);
         QuoteImage.Look look = LOOKS[back];
-        app.prepareQuote(words, source, new QuoteImage.Look(look.fill(), look.ink(), look.accent(), RATIOS[shape]), back == PHOTO ? photo : null, image -> {
+        app.prepareQuote(words, source, who, new QuoteImage.Look(look.fill(), look.ink(), look.accent(), RATIOS[shape]), back == PHOTO ? photo : null, image -> {
             if (!panel.isShowing() || turn != latest) return;
             preview.setImageBitmap(image);
             small.setText(shape == 1 ? "That's too long for a picture. Try a shorter part." : "That's too long for this shape. Try Tall.");
