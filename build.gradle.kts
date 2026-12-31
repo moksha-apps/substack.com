@@ -11,6 +11,7 @@ android {
     defaultConfig {
         applicationId = "app.moksha.a45732533995ef0bbf892"
         minSdk = 26
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         targetSdk = 37
         manifestPlaceholders["labelSuffix"] = ""
     }
@@ -19,8 +20,8 @@ android {
         create("standalone") { dimension = "runtime" }
         create("lite") { dimension = "runtime"; applicationIdSuffix = ".lite" }
     }
-    sourceSets.maybeCreate("liteDeveloper").assets.srcDir("build/generated/moksha/liteDeveloperAssets")
-    sourceSets.maybeCreate("liteRelease").assets.srcDir("build/generated/moksha/liteReleaseAssets")
+    for (variant in listOf("standaloneDeveloper", "standaloneRelease", "liteDeveloper", "liteRelease"))
+        sourceSets.maybeCreate(variant).assets.srcDir("build/generated/moksha/${variant}Assets")
     buildTypes {
         create("developer") {
             initWith(getByName("debug"))

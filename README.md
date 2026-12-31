@@ -1,6 +1,47 @@
 # Substack for Android
 
-This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Use the CLI and local Android artifacts from Moksha `9b560305300e90a76c2c223e0f62852c1a3db2ba` or a compatible checkout. Older exports under the same version can lack browser mute and renderer recovery. Rebuild the local platform and check the installed API before building.
+Save an excerpt from a newsletter, add a private note and find it later by searching for your own words. The Moksha applet keeps this library on your phone, separate from your saves on Substack.
+
+<p align="center">
+  <a href="docs/screenshots/welcome.png"><img src="docs/screenshots/welcome.png" width="220" alt="Welcome screen with a sunset illustration and choices to sign in or look around first"></a>
+  <a href="docs/screenshots/reading.png"><img src="docs/screenshots/reading.png" width="220" alt="The reader shows a sample article about a walk to the bakery, with Save, Comments and Aa controls"></a>
+  <a href="docs/screenshots/search.png"><img src="docs/screenshots/search.png" width="220" alt="Search field above a scrolling row of filters and recent searches with individual remove buttons"></a>
+</p>
+
+*Android Layoutlib rendered these app screens in the Moksha theme with sample content. Tap an image to see it at full size.*
+
+Choose **Look around first** for Substack's Explore page or **Sign in on substack.com** for your subscriptions. Finish sign-in on the website and close it. If the reader cannot confirm the account, return to Home and try again. The two account slots use separate browser profiles.
+
+## Read and save a story
+
+1. Choose Home for Notes and stories or Inbox for subscription posts. Use Search on Home to explore topics or find posts, publications, people and podcast shows. A query goes to Substack. Remove individual recent terms or clear the list.
+2. Open a story. Use the text control for size, spacing and theme. The post menu offers **Contents** and **Find in post**. Back returns to the previous list.
+3. Tap **Save** for a local bookmark with the link and up to 4,000 characters. Hold **Save** to choose categories. Use **Keep offline** separately when available.
+4. Open **You**, then **Saved and categories**. Add a private note and search for its words later. Hold a row to select several. The Saved tab in Inbox shows the website's list. Read and archive marks made in the applet stay local.
+
+Without a confirmed account, the reader hides notes, categories and private titles. Only copies with public access recorded can open offline without that check. Back up the library through Saved settings before removing the applet. A web page or CSV is for reading. Choose a full backup to restore the list. Exported files and pictures can outlive the applet.
+
+## Write privately
+
+Choose **Create** on Home. For a Note, type text, use the emoji grid or plan a photo, poll, reply audience and time. **Copy and open** copies the words to the clipboard. Paste them yourself, add any attachments and choices again and review the result on Substack. The applet never presses Post.
+
+For an article, use **Older versions** and **Keep this version** before a rewrite. Each account can keep five local articles with five saved versions apiece. Preview Web, Phone and Email. A divider appears as a rule in preview and as three hyphens in the draft. Use **Copy the text**, open Substack and choose Create, then Article there. Paste, check formatting and pictures, then review audience and delivery. Return to **You** and **Drafts** to resume local work. A library backup does not preserve drafts.
+
+## Conversations and playback
+
+Chat and Activity each ask once per owner before opening because the visit can mark items read. Search the loaded chat list or open a conversation on the site. Draft replies locally and paste them in the intended thread. If unsure whether something went through, check the website before trying again.
+
+Open **Podcasts** for the podcast inbox. **Find an episode** also leads there. An obsolete podcast landing page restores to Home. Press Play on an eligible public recording. Minimize keeps the episode available across tabs. Stop ends it. Use the full player to scrub, jump 15 seconds, set speed or sleep, and manage Up next. Download eligible episodes for offline listening. Leaving the applet or turning off the screen pauses playback. Press Play again to resume.
+
+The main browser stays muted. If it cannot confirm mute, its page stays closed. For paid recordings and video, **Open on Substack** offers a separate session that can require sign-in. The phone's reading voice and the native public episode player work independently of browser audio.
+
+## What leaves the reader
+
+Substack handles reactions, follows, subscription changes, messages, account changes and publishing. Closing the website can reload the reader and does not confirm a change. A separate session can require sign-in again. Saving a picture puts it in Pictures on Android 10 and later or opens the file picker on Android 8 and 9. Sharing gives the chosen recipient access to a copy.
+
+## For developers
+
+This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Use the CLI and local Android artifacts from a matching Moksha checkout. Older exports under the same version can lack browser mute and renderer recovery. Rebuild the local platform and check the installed API before building.
 
 ```sh
 moksha applet kit api --target java --json
@@ -9,20 +50,12 @@ moksha applet check .
 moksha applet build .
 ```
 
-Use the default Dev APK. Open the website to sign in. Close the site to return to the reader. Each of the two account slots has its own browser profile. A slot number is a local label. It does not identify the signed-in person. Reading preferences apply to both slots.
+Use the default Dev APK. Each of the two account slots has its own browser profile. A slot number is a local label and does not identify the signed-in person. Reading preferences apply to both slots.
 
-The [website guide](docs/site.md) separates observed controls from unverified actions. See [SPEC.md](SPEC.md) for intent and [TODO.md](TODO.md) for remaining work. The [verification guide](docs/verification.md) lists device checks and gaps.
+Where the adapter offers continuation, the initial request covers 24 rows. **Show more** rechecks the account and expands the request in steps of 24 up to 120 rows, subject to the document size limit. Open the website for items it has yet to load. The applet keeps recent searches in the current activity and excludes them from Android saved state.
 
-After sign-in, use Home for Notes and stories, Inbox for subscriptions and saved items, and Search for people, publications, podcasts and posts. Use Aa in the reader to change the text size, line spacing or theme. Comments shows a preview. Start a private reply from a loaded comment. Reopen the same comment to recover it. Use the full thread to send a reply. Playback starts with a tap on the visible website player. When the site reports a seekable episode, the native foreground controls include a position slider, pause and 15-second jumps.
+The [website guide](docs/site.md) separates observed controls from unverified actions. See the [product specification](SPEC.md) for scope, the [task list](TODO.md) for remaining work and the [verification guide](docs/verification.md) for device checks and gaps.
 
-The article editor has five private draft slots per verified account and a local preview. Copy manually to publish on the website. The Note editor keeps one local working copy per verified account. Review transfers text into an empty website editor. Only the person using Substack can press Post. Check Drafts on the website if the transfer is uncertain.
+### Source map
 
-The applet shows a bounded selection of available content. Open Substack for the full article, unsupported embeds, further results, relationship changes, reactions, messages, settings and publishing. A link marked separate session opens outside the main browser profile. It may require a separate sign-in.
-
-When leaving the app after opening media or a website, or when headphones disconnect, the reader requests a local browser mute and separately tries to pause visible media. Use Menu → Restore browser sound to unmute. This may reveal audio still playing in an embedded player. A mute does not verify that playback stopped.
-
-Lists show up to 24 items at first. Show more requests another 24 from the same document after checking the account again, up to 120 items or the document size limit. Use the site for rows it has not loaded. Search history stays in the current activity and is excluded from Android saved state.
-
-## Source map
-
-[The manifest](moksha.json) identifies the browser context. [The adapter](page.ts) publishes bounded reader data to [Java Views](src/main/java/applet/). Keep drafts in the proven owner's local storage. See the [contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md).
+[The manifest](moksha.json) identifies the browser context. [The adapter](page.ts) publishes bounded reader data to [Java Views](src/main/java/applet/). Keep drafts in the verified owner's local storage. See the [contribution guide](CONTRIBUTING.md) and [agent instructions](AGENTS.md).

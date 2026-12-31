@@ -18,7 +18,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Only public CDN images. No site cookies, disk cache or redirects. */
+/** Only public CDN images. No site cookies, disk cache or redirects. A post kept offline brings its own pictures. */
 final class Artwork {
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS,
@@ -27,6 +27,14 @@ final class Artwork {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getAllocationByteCount(); }
     };
     private long generation;
+    /** Pictures of the offline copy on screen. */
+    private volatile java.io.File kept;
+
+    void from(java.io.File folder) { kept = folder; }
+
+    static String name(String src) {
+        return java.util.UUID.nameUUIDFromBytes(src.getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
+    }
 
     private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
     private final HashMap<String, Request> requests = new HashMap<>();
@@ -86,7 +94,28 @@ final class Artwork {
         });
     }
 
-    private static Bitmap fetch(String src, int edge) {
+    /** Reads one picture for something other than a view. Null when it can't be had. */
+    void load(String src, int edge, java.util.function.Consumer<Bitmap> done) {
+        long ticket = generation;
+        try {
+            workers.execute(() -> {
+                Bitmap image = fetch(src, edge);
+                main.post(() -> done.accept(ticket == generation ? image : null));
+            });
+        } catch (java.util.concurrent.RejectedExecutionException busy) { done.accept(null); }
+    }
+
+    private Bitmap fetch(String src, int edge) {
+        java.io.File folder = kept, file = folder == null ? null : new java.io.File(folder, name(src));
+        byte[] data = null;
+        if (file != null && file.isFile() && file.length() <= MAX_BYTES) try { data = java.nio.file.Files.readAllBytes(file.toPath()); }
+        catch (IOException unreadable) { /* The network may still have it. */ }
+        if (data == null) data = bytes(src);
+        return data == null ? null : decode(data, edge);
+    }
+
+    /** One picture as it was sent, or null. */
+    static byte[] bytes(String src) {
         HttpsURLConnection connection = null;
         try {
             URL url = new URL(src);
@@ -106,7 +135,16 @@ final class Artwork {
                     bytes.write(buffer, 0, n);
                 }
             }
-            byte[] data = bytes.toByteArray();
+            return bytes.toByteArray();
+        } catch (IOException | RuntimeException unavailable) {
+            return null;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static Bitmap decode(byte[] data, int edge) {
+        try {
             BitmapFactory.Options options = new BitmapFactory.Options();
             options.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(data, 0, data.length, options);
@@ -122,12 +160,14 @@ final class Artwork {
             }
             options.inJustDecodeBounds = false;
             return BitmapFactory.decodeByteArray(data, 0, data.length, options);
-        } catch (IOException | RuntimeException unavailable) {
-            return null;
-        } finally {
-            if (connection != null) connection.disconnect();
-        }
+        } catch (RuntimeException damaged) { return null; }
     }
+
+    int cachedBytes() { return images.size(); }
+
+    // A manual trim leaves visible images and live requests alone. Only an
+    // owner change or shutdown should invalidate the attached view bindings.
+    void trimCache() { images.evictAll(); }
 
     void clear() {
         generation++;
