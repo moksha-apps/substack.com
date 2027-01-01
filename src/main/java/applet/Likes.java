@@ -5,8 +5,12 @@ import android.os.SystemClock;
 import computer.nirvana.moksha.javasdk.ActionHandle;
 import computer.nirvana.moksha.runtime.Submission;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
@@ -17,6 +21,7 @@ final class Likes {
     private final MainActivity app;
     private final Executor worker;
     private final Map<String, Attempt> waiting = new HashMap<>();
+    private final Set<String> unreadable = new HashSet<>();
     private final Map<String, Change> confirmed = new HashMap<>();
     private final ArrayDeque<Attempt> recover = new ArrayDeque<>();
     private String owner, preparing;
@@ -50,17 +55,36 @@ final class Likes {
                 action.getAttemptId(), action.getBeforeRevision(), item, on ? "1" : "0", review ? "1" : "0");
         }
 
-        static Attempt read(String key, Object value) {
-            if (!(value instanceof String text)) throw new IllegalArgumentException();
-            String[] parts = text.split("\\|", -1);
-            if (parts.length != 9 || !parts[0].equals("main") || !parts[1].equals("setLiked") ||
-                !key.equals(parts[2]) || !key.equals(Reaction.key(parts[6])) || !MainActivity.isDetail(parts[6]) ||
-                !parts[7].matches("[01]") || !parts[8].matches("[01]")) throw new IllegalArgumentException();
+        static Attempt read(String key, String[] parts) {
+            if (parts.length != 9 || !parts[7].matches("[01]") || !parts[8].matches("[01]"))
+                throw new IllegalArgumentException();
             Attempt found = new Attempt(new Submission(parts[0], parts[1], key, parts[3], parts[4], parts[5]),
                 parts[6], parts[7].equals("1"));
             found.checked = parts[8].equals("1");
             return found;
         }
+    }
+
+    /** Keep malformed entries intact. Restrict the block to one item only if all three identifiers agree. */
+    private record Recovery(List<Attempt> attempts, Set<String> unreadable, boolean damaged) {}
+
+    private Recovery load(SharedPreferences disk, String file) {
+        if (Prefs.unreadable(app, file)) return null;
+        List<Attempt> attempts = new ArrayList<>();
+        Set<String> unreadable = new HashSet<>();
+        boolean damaged = false;
+        for (var entry : disk.getAll().entrySet()) {
+            String key = entry.getKey();
+            String[] parts = entry.getValue() instanceof String value ? value.split("\\|", 10) : new String[0];
+            if (parts.length < 7 || key == null || !parts[0].equals("main") || !parts[1].equals("setLiked") ||
+                !key.equals(parts[2]) || !MainActivity.isDetail(parts[6]) || !key.equals(Reaction.key(parts[6]))) {
+                damaged = true;
+                continue;
+            }
+            try { attempts.add(Attempt.read(key, parts)); }
+            catch (IllegalArgumentException bad) { unreadable.add(key); }
+        }
+        return new Recovery(attempts, unreadable, damaged);
     }
 
     void release() {
@@ -71,6 +95,7 @@ final class Likes {
         handle = null;
         ready = damaged = false;
         waiting.clear();
+        unreadable.clear();
         recover.clear();
         confirmed.clear();
     }
@@ -82,23 +107,20 @@ final class Likes {
         generation = ticket;
         String file = "likes-" + scope;
         SharedPreferences disk = store = Prefs.of(app, file);
-        CompletableFuture.supplyAsync(() -> Prefs.unreadable(app, file) ? null : disk.getAll(), worker)
-            .whenCompleteAsync((values, failure) -> {
-                if (!current(pass)) return;
-                if (failure != null || values == null) { damaged = true; return; }
-                try {
-                    for (var entry : values.entrySet()) {
-                        Attempt found = Attempt.read(entry.getKey(), entry.getValue());
-                        waiting.put(found.key, found);
-                        recover.add(found);
-                    }
-                } catch (IllegalArgumentException bad) { damaged = true; return; }
-                ready = true;
-                if (!waiting.isEmpty()) {
-                    app.reader.cards.likesChanged();
-                    next();
+        CompletableFuture.supplyAsync(() -> load(disk, file), worker).whenCompleteAsync((values, failure) -> {
+            if (!current(pass)) return;
+            damaged = failure != null || values == null || values.damaged();
+            if (values != null) {
+                unreadable.addAll(values.unreadable());
+                for (Attempt found : values.attempts()) {
+                    waiting.put(found.key, found);
+                    recover.add(found);
                 }
-            }, app.main);
+            }
+            ready = true;
+            if (damaged || !unreadable.isEmpty() || !waiting.isEmpty()) app.reader.cards.likesChanged();
+            next();
+        }, app.main);
     }
 
     private boolean current(long pass) {
@@ -117,17 +139,25 @@ final class Likes {
         return Reaction.LIKE.on(row);
     }
 
+    boolean websiteOnly(String key) { return damaged || unreadable.contains(key); }
+
     String status(String key) {
         if (key == null) return "";
         if (key.equals(preparing)) return "Checking";
+        if (unreadable.contains(key)) return "Not confirmed";
         Attempt existing = waiting.get(key);
         return existing == null ? "" : existing.busy ? "Checking" : "Not confirmed";
     }
 
+    private boolean currentPage(long pass) {
+        return current(pass) && app.inFront() && !app.reader.previewing() && !app.reader.opensCopy() &&
+            app.path.equals(app.reader.destination);
+    }
+
     /** Retained lists can still draw during a refresh. Their controls cannot authorize a write. */
     private boolean live(long pass, String item, String control) {
-        if (!current(pass) || !app.inFront() || app.reader.previewing() || !app.path.equals(app.reader.destination)) return false;
-        if (item.equals(app.path) && app.reader.article && !app.reader.opensCopy() && app.reader.page != null &&
+        if (!currentPage(pass)) return false;
+        if (item.equals(app.path) && app.reader.article && app.reader.page != null &&
                 item.equals(app.reader.page.optString("path"))) {
             JSONObject about = app.reader.page.optJSONObject("about");
             return about != null && about.has("liked") && !control.isEmpty() && control.equals(about.optString("likeControl"));
@@ -141,11 +171,37 @@ final class Likes {
         return false;
     }
 
+    private boolean onScreen(long pass, String item) {
+        if (!currentPage(pass) || !MainActivity.isDetail(item)) return false;
+        if (item.equals(app.path) && app.reader.article && app.reader.page != null &&
+            item.equals(app.reader.page.optString("path"))) return true;
+        var rows = app.reader.rows();
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row != null && item.equals(row.optString("target"))) return true;
+        }
+        return false;
+    }
+
+    /** This visit cannot send input or retire a damaged receipt. */
+    private void inspect(long pass, String item, JSONObject row) {
+        if (!onScreen(pass, item)) { moved(); return; }
+        app.reader.readerDialog().setTitle("Check your like on Substack")
+            .setMessage(excerpt(row) + "\n\nThis phone can’t read an earlier Like record. " +
+                "Check the original before making any change. Opening it won’t send a like.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Check on Substack", (panel, which) -> {
+                if (!current(pass)) return;
+                if (onScreen(pass, item)) app.verifiedVisit(item, "Check whether you already liked this item.");
+                else moved();
+            }).show();
+    }
+
     boolean choose(JSONObject row) {
         String item = row.optString("target"), key = Reaction.key(item);
         if (key == null) return false;
         if (!ready) {
-            app.reader.notice(damaged ? "Previous likes couldn't be checked on this phone." : "Still checking your account.");
+            app.reader.notice("Still checking your account.");
             return true;
         }
         if (key.equals(preparing) || app.heldBack()) return true;
@@ -155,8 +211,9 @@ final class Likes {
             else review(pending, row);
             return true;
         }
-        if (!available(row)) return false;
         long pass = epoch;
+        if (websiteOnly(key)) { inspect(pass, item, row); return true; }
+        if (!available(row)) return false;
         String control = row.optString("likeControl");
         if (!live(pass, item, control)) { moved(); return true; }
         boolean on = !Boolean.TRUE.equals(state(key, row));
@@ -167,7 +224,7 @@ final class Likes {
             .setPositiveButton(on ? "Like" : "Remove like", (panel, which) -> {
                 if (!current(pass)) return;
                 if (!live(pass, item, control)) { moved(); return; }
-                if (!waiting.containsKey(key) && !key.equals(preparing))
+                if (!websiteOnly(key) && !waiting.containsKey(key) && !key.equals(preparing))
                     begin(pass, item, key, control, on, row.optLong("likedAt"));
             }).show();
         return true;
@@ -302,8 +359,10 @@ final class Likes {
 
     private void review(Attempt attempt, JSONObject row) {
         long pass = epoch;
-        String control = row.optString("likeControl");
-        boolean exact = attempt.item.equals(row.optString("target")) && live(pass, attempt.item, control);
+        // Inbox and Home can show one post under different routes. Only review accepts an
+        // alternate route. Dispatch and the stored receipt keep the address of the original tap.
+        String control = row.optString("likeControl"), item = row.optString("target");
+        boolean exact = MainActivity.isDetail(item) && attempt.key.equals(Reaction.key(item)) && live(pass, item, control);
         var dialog = app.reader.readerDialog().setTitle("Like not confirmed")
             .setMessage((attempt.on ? "Your like may have gone through." : "Your like may have been removed.") +
                 (exact ? "\n\n" + excerpt(row) + (row.optBoolean("liked") ? "\nLast seen as liked." : "\nLast seen without your like.") +
@@ -314,8 +373,9 @@ final class Likes {
                 if (current(pass) && waiting.get(attempt.key) == attempt && !attempt.busy) check(attempt);
             });
         if (exact && attempt.canReview) dialog.setNeutralButton("I've reviewed it", (panel, which) -> {
-            if (live(pass, attempt.item, control) && waiting.get(attempt.key) == attempt && !attempt.busy)
-                reviewReceipt(attempt);
+            if (!current(pass) || waiting.get(attempt.key) != attempt || attempt.busy || !attempt.canReview) return;
+            if (live(pass, item, control)) reviewReceipt(attempt);
+            else moved();
         });
         dialog.show();
     }

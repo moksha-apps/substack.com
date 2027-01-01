@@ -23,7 +23,7 @@ Without a confirmed account, the reader hides notes, categories and private titl
 
 ## Like a Note or post
 
-Tap the heart on a feed card, Note, reply or post. When the applet can identify the item's own Like button and state, check the item and choose **Like** or **Remove like**. Other people can see a like. A heart labeled **Like on Substack** opens the original so you can decide there. A warning on the heart means the applet could not confirm the change. Tap it to check the result. Reviewing the warning never sends a second request.
+Tap the heart on a feed card, Note, reply or post. When the applet can identify the item's own Like button and state, check the item and choose **Like** or **Remove like**. Other people can see a like. A heart labeled **Like on Substack** opens the original so you can decide there. A warning on the heart means the applet could not confirm the change. Tap it to check the result. Reviewing the warning never sends a second request. If the phone cannot read an earlier Like record, choose **Check on Substack** to inspect the original. The warning stays on this phone.
 
 ## Write privately
 

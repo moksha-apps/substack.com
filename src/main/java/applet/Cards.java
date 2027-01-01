@@ -748,7 +748,7 @@ final class Cards {
             String status = like ? app.likes.status(key) : "";
             label.setText(status.isEmpty() ? words : status.equals("Not confirmed") ? "!" : "…");
             label.setTextColor(color);
-            boolean nativeLike = like && Likes.available(row);
+            boolean nativeLike = like && Likes.available(row) && !app.likes.websiteOnly(key);
             String name = like ? on ? nativeLike ? "Remove like" : "Liked" : "Like" : on ? "Restacked" : "Restack";
             if (like && !nativeLike) name += " on Substack";
             if (!status.isEmpty()) name = "Like. " + status;
