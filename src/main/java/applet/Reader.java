@@ -1503,11 +1503,12 @@ final class Reader {
         boolean post = article && !note;
         if (post || Topics.feed(destination)) {
             box.addView(kit.covers(post ? 2 : 3), -1, -2);
-            return kit.scroll(box);
+            return box;
         }
-        if (destination.equals("/explore")) topics.finder(box);
-        box.addView(kit.skeleton(article ? 5 : 7, true, destination.startsWith("/inbox")), -1, -2);
-        return kit.scroll(box);
+        boolean explore = destination.equals("/explore");
+        if (explore) topics.finder(box);
+        box.addView(kit.skeleton(article ? 5 : 7, true, false), -1, -2);
+        return explore ? kit.scroll(box) : box;
     }
 
     void welcome() {
