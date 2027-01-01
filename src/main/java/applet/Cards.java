@@ -658,7 +658,7 @@ final class Cards {
         return value < 1_000_000 ? value / 1000 + "K" : String.format(java.util.Locale.ROOT, "%.1fM", value / 1e6f);
     }
 
-    private static TextView pair(Kit kit, String icon, String words) {
+    static TextView pair(Kit kit, String icon, String words) {
         TextView view = kit.capped(kit.text(words, 13, 500, kit.p.muted), 13, 1.5f);
         view.setGravity(Gravity.CENTER_VERTICAL);
         view.setPadding(kit.dp(4), 0, kit.dp(kit.context.getResources().getConfiguration().fontScale > 1.3f ? 7 : 14), 0);

@@ -4,7 +4,7 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Screens | 166 | 116 | 18 | 98 | 398 |
+| Screens | 169 | 118 | 19 | 92 | 398 |
 | Flows | 42 | 42 | 7 | 29 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
@@ -21,6 +21,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 ### 2. Resolve visible errors and missing evidence
 
+- [ ] Open an outside link from a verified article. Exercise tuck and restore, comments, Back, Save and the return to the full discussion. Check a revoked account, large text and a browser offering only the default bar.
 - [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
 
 - [ ] On a phone, scroll Explore until the Rising strip loads after Bestsellers. Open the full board, change topic and return after a failed list and after retry. Compare both lists with the selected topic. Topics and Ranking now request `trending` for the `/rising` page. The earlier strip failed and the final walk did not cover it.
@@ -45,7 +46,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 - [ ] Approve updating the shared fixture in [page.test.mjs](test/page.test.mjs). Of 23 cases, 18 fail solely because the mock menu lacks the navigation mark and matching selector behavior. A separate fixture-only check passed all 23. Keep the real proof strict.
 - [ ] Approve the wording update in [EpisodeProgressTest.java](test/EpisodeProgressTest.java) at lines 17 and 27. [EpisodeProgress](src/main/java/applet/EpisodeProgress.java) shows "0:14 of 1:40 played" and "Finished". Both expectations still use the older phone labels. Run with assertions enabled after approval.
 - [ ] Choose the starting version. No release value follows from this inventory.
-- [ ] Decide whether the two slots should become one and whether to pursue SDK support for an article beneath a linked page or private playback. Define how to check for an existing reply before any automatic retry. Until then the person checks the thread.
+- [ ] Decide whether the two slots should become one and whether to pursue private playback. Define how to check for an existing reply before any automatic retry. Until then the person checks the thread.
 
 ## Why some journeys stop
 
@@ -58,7 +59,6 @@ The [website guide](docs/site.md) describes the evidence required for each actio
 | Editor | Substack uploads, schedules and sends. Verify the editor and final receipt before representing any of these as native. |
 | Chat access | The list does not establish thread membership, sender, permissions or delivery. Verify each in an eligible conversation. |
 | Site check | The site required human verification for these lists. Leave the page to the reader. |
-| SDK | The platform draws the browser over the reader. It cannot keep the article and comments attached below it. |
 | Missing data | The row names the missing signal. A numeric Activity badge is impossible with the current unread signal. A dot is all it supports. |
 
 ## Screen and flow inventory
@@ -308,12 +308,12 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 45 | Text selected | Done |  |
 | 46 | Restack a quote | Handoff | Open a local draft, then copy and paste on the site. |
 | 47 | Quote as image | Done |  |
-| 48 | Link with the post | Blocked | SDK |
-| 49 | Comments pulled up | Blocked | SDK |
-| 50 | Tucked while reading | Blocked | SDK |
-| 51 | Page options | Blocked | SDK |
-| 52 | Page won't open | Blocked | SDK |
-| 53 | Liked from the page | Blocked | SDK |
+| 48 | Link with the post | Done | Supported browsers show the source article and its controls. |
+| 49 | Comments pulled up | Partial | Read comments in place. Open the full discussion for replies, menus and sorting. |
+| 50 | Tucked while reading | Done | The title stays in view. |
+| 51 | Page options | Done | The browser offers Share, Copy link and Open in browser. |
+| 52 | Page won't open | Partial | The browser offers recovery. A retry can lose the attached controls. |
+| 53 | Liked from the page | Handoff | Like opens the exact post for review on Substack. |
 | 54 | Liked | Handoff | Finish on Substack. |
 | 55 | Restack | Handoff | Finish on Substack. |
 | 56 | Restacked | Handoff | Finish on Substack. |
@@ -348,7 +348,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 5.13 | Keep a post offline | Done |  |
 | 5.14 | Open the original page or copy the link | Done |  |
 | 5.15 | Quote from a post | Done | The image is local. Restacking opens a draft and then the site. |
-| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. The site still covers the post and its controls. |
+| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. Outside pages can show the source controls and comments. Like still opens the original post on Substack. |
 | 5.17 | Like, restack and share a post | Handoff | Share locally. Like and restack on Substack. |
 | 5.18 | See who reacted to a post | Partial | No Follow button in the row. |
 | 5.19 | Read and sort comments | Done |  |

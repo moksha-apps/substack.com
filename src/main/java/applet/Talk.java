@@ -28,7 +28,7 @@ final class Talk {
     private final List<JSONObject> ordered = new ArrayList<>();
     /** The whole public thread, or null until it has been read. */
     private List<JSONObject> everyone;
-    private String allowed = "", writer = "";
+    private String allowed = "";
     private LinearLayout foot;
     private TextView sorter;
     private Runnable flush;
@@ -88,7 +88,7 @@ final class Talk {
             public int getCount() { return ordered.size(); }
             public JSONObject getItem(int i) { return ordered.get(i); }
             public long getItemId(int i) { return i; }
-            public View getView(int i, View old, ViewGroup parent) { return comment(getItem(i)); }
+            public View getView(int i, View old, ViewGroup parent) { return comment(getItem(i), null); }
         };
         list.setAdapter(adapter);
         whole.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -107,63 +107,25 @@ final class Talk {
         everyone = null;
         allowed = "";
         discussion = opened;
+        Call call = new Call();
         opened.setOnDismissListener(() -> {
+            call.end();
             if (discussion == opened) { discussion = null; adapter = null; }
         });
         opened.show();
         update();
         if (!reader.page.has("comments")) app.openComments();
-        readAll(opened);
+        Discussion.read(reader.destination, call, permissions -> {
+            if (discussion == opened) { allowed = permissions; update(); }
+        }, comments -> {
+            if (discussion == opened && comments != null) { everyone = comments; update(); }
+        });
         whole.postDelayed(() -> {
             if (discussion != opened) return;
             settled = true;
             unavailable();
             update();
         }, 9000);
-    }
-
-    /** The page lists the first comments. The public list has the whole thread, faces and counts. */
-    private void readAll(Panel opened) {
-        String key = Reaction.key(reader.destination);
-        if (key == null || !key.startsWith("p-")) return;
-        String id = key.substring(2);
-        Wire.read("https://substack.com/api/v1/posts/by-id/" + id, reply -> {
-            if (discussion != opened || reply.data() == null) return;
-            JSONObject post = reply.data().optJSONObject("post"), pub = reply.data().optJSONObject("publication");
-            if (post == null || pub == null) return;
-            allowed = Place.text(post, "write_comment_permissions");
-            writer = Place.text(pub, "author_id");
-            update();
-            String own = Place.text(pub, "custom_domain"), sub = Place.text(pub, "subdomain");
-            String host = !own.isEmpty() ? own : sub + ".substack.com";
-            if (!host.matches("[a-z0-9-]+(?:\\.[a-z0-9-]+)+")) return;
-            Wire.read("https://" + host + "/api/v1/post/" + id + "/comments?all_comments=true&sort=best_first", comments -> {
-                JSONArray found = comments.data() == null ? null : comments.data().optJSONArray("comments");
-                if (discussion != opened || found == null) return;
-                everyone = new ArrayList<>();
-                flatten(found, 0, "");
-                update();
-            });
-        });
-    }
-
-    private void flatten(JSONArray found, int depth, String parent) {
-        for (int i = 0; i < found.length() && everyone.size() < 2000; i++) {
-            JSONObject from = found.optJSONObject(i);
-            if (from == null || from.optLong("id") <= 0) continue;
-            JSONObject row = Crowd.note(from);
-            boolean gone = from.optBoolean("deleted") || Place.text(from, "body").isEmpty();
-            if (gone) Place.put(row, "text", "This comment was removed.");
-            Place.put(row, "gone", gone);
-            Place.put(row, "depth", depth);
-            Place.put(row, "parent", parent);
-            Place.put(row, "pinned", from.optLong("pinned_by_user_id") > 0);
-            Place.put(row, "writer", !writer.isEmpty() && writer.equals(Place.text(from, "user_id")));
-            JSONArray children = from.optJSONArray("children");
-            if (gone && (children == null || children.length() == 0)) continue;
-            everyone.add(row);
-            if (children != null) flatten(children, depth + 1, row.optString("author"));
-        }
     }
 
     private void sort() {
@@ -246,11 +208,12 @@ final class Talk {
         box.addView(field, -1, -2);
     }
 
-    private View comment(JSONObject row) {
+    /** A preview stays read-only. Opening the full conversation brings replies and menus back. */
+    View comment(JSONObject row, Runnable open) {
         Kit kit = reader.kit;
         int depth = Math.min(4, row.optInt("depth")), step = kit.dp(18);
         String id = row.optString("id"), author = row.optString("author", "Reader");
-        boolean live = selected(id) != null, gone = row.optBoolean("gone");
+        boolean live = open == null && selected(id) != null, gone = row.optBoolean("gone");
         LinearLayout box = kit.column();
         box.setPaddingRelative(kit.dp(16) + depth * step, kit.dp(13), kit.dp(4), gone ? kit.dp(13) : kit.dp(2));
         // One line for each comment above this one in the thread.
@@ -277,19 +240,25 @@ final class Talk {
         String about = Cards.join(row.optBoolean("pinned") ? "Pinned" : "", row.optBoolean("writer") ? "Writer" : "", ago(row.optLong("stamp"), System.currentTimeMillis()));
         if (!about.isEmpty()) names.addView(kit.roomy(kit.text(about, 13, 400, kit.p.muted), 1));
         who.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!row.optString("profile").isEmpty()) {
+        if (open == null && !row.optString("profile").isEmpty()) {
             who.setContentDescription(Cards.join(author, about, "Open profile"));
             kit.tap(who, () -> reader.cards.openPerson(row, null));
         }
         top.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
-        if (id.matches("comment-[0-9]{1,24}"))
+        if (open == null && id.matches("comment-[0-9]{1,24}"))
             top.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row, live)), kit.dp(48), kit.dp(48));
         box.addView(top);
         TextView body = kit.text(row.optString("text"), Math.max(15, reader.size - 3), 400, kit.p.ink);
         body.setLineSpacing(0, Story.LEADING[reader.spacing]);
         body.setPadding(0, kit.dp(6), kit.dp(12), kit.dp(live || row.has("likes") ? 4 : 12));
-        body.setTextIsSelectable(true);
+        if (open == null) body.setTextIsSelectable(true);
+        else Kit.clamp(body, 5);
         box.addView(body);
+        if (open != null) {
+            box.setPaddingRelative(box.getPaddingStart(), box.getPaddingTop(), box.getPaddingEnd(), kit.dp(10));
+            kit.tap(box, open);
+            return box;
+        }
         // Likes and restacks open the comment on Substack.
         if (live && row.has("target")) box.addView(reader.cards.actions(row, true));
         else if (row.has("target")) {

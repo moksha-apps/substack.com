@@ -852,6 +852,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
+        if (linked != null) linked.revoke();
         unsettle();
         reader.screen.letGo();
         expanding = retryExpansion = false;
@@ -979,14 +980,21 @@ public final class MainActivity extends ComponentActivity {
         });
     }
 
+    LinkedPost linked;
+
     private void openOutside(String url) {
         playback.outside(1);
-        session.openLink("main", url, reader.outsideSheet())
-            .whenCompleteAsync((shown, error) -> {
-                playback.outside(-1);
-                if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
-                    reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
-            }, main);
+        if (linked != null) linked.revoke();
+        LinkedPost source = linked = LinkedPost.forArticle(reader);
+        CompletableFuture<Boolean> opened = source == null ? session.openLink("main", url, reader.outsideSheet())
+            : session.openLink("main", url, reader.outsideSheet(), source);
+        opened.whenCompleteAsync((shown, error) -> {
+            playback.outside(-1);
+            if (source != null && (error != null || !Boolean.TRUE.equals(shown) || !source.getView().isAttachedToWindow()))
+                source.revoke();
+            if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
+                reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
+        }, main);
     }
 
     static boolean isDetail(String route) {
