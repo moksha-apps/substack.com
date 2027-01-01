@@ -21,7 +21,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 ### 2. Resolve visible errors and missing evidence
 
-- [ ] Open an outside link from a verified article. Exercise tuck and restore, comments, Back, Save and the return to the full discussion. Check a revoked account, large text and a browser offering only the default bar.
+- [ ] Open an outside link from a verified article. Exercise tuck and restore, an upward drag and a title tap for comments, Back, Save and the return to the full discussion. Try the Reader view preference on supported and unsupported outside pages. Check a revoked account, large text and a browser offering only the default bar.
 - [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
 
 - [ ] On a phone, scroll Explore until the Rising strip loads after Bestsellers. Open the full board, change topic and return after a failed list and after retry. Compare both lists with the selected topic. Topics and Ranking now request `trending` for the `/rising` page. The earlier strip failed and the final walk did not cover it.

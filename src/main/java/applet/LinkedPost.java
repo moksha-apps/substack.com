@@ -7,21 +7,21 @@ import android.widget.BaseAdapter;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
-import computer.nirvana.moksha.runtime.LinkPanel;
+import computer.nirvana.moksha.runtime.ExpandableLinkPanel;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** The article beneath an outside page. Every control stays bound to that original article. */
-final class LinkedPost implements LinkPanel, View.OnAttachStateChangeListener {
+final class LinkedPost implements ExpandableLinkPanel, View.OnAttachStateChangeListener {
     private final Reader reader;
     private final MainActivity app;
     private final Kit kit;
     private final String owner, path;
     private final long ticket, proof;
     private final LinearLayout panel, heading, controls, thread;
-    private final TextView title, publication;
+    private final TextView title, publication, discussion;
     private final View mark, arrow;
     private Call comments;
     private boolean closed, checking, returning, expanded, small;
@@ -68,11 +68,10 @@ final class LinkedPost implements LinkPanel, View.OnAttachStateChangeListener {
         controls.setPadding(kit.dp(8), 0, kit.dp(8), 0);
         Cards.Act like = reader.cards.new Act(kit, Reaction.LIKE, row);
         Cards.Act restack = reader.cards.new Act(kit, Reaction.RESTACK, row);
-        TextView open = Cards.pair(kit, "comment", reader.hideCounts() ? "" : Cards.amount(row.optInt("comments")));
-        open.setContentDescription("Show comments");
+        discussion = Cards.pair(kit, "comment", reader.hideCounts() ? "" : Cards.amount(row.optInt("comments")));
         Cards.Keep save = reader.cards.new Keep(kit, row);
         kit.tap(like, () -> returnTo(() -> reader.there(Reaction.LIKE, reader.original())));
-        kit.tap(open, this::toggle);
+        kit.tap(discussion, this::toggle);
         kit.tap(restack, () -> returnTo(() -> reader.restack(reader.original())));
         kit.tap(save, () -> act(() -> { reader.saveStory(false); save.draw(); }));
         save.setOnLongClickListener(view -> {
@@ -80,7 +79,7 @@ final class LinkedPost implements LinkPanel, View.OnAttachStateChangeListener {
             return true;
         });
         View share = kit.icon("share", "Share post", kit.p.muted, () -> returnTo(() -> reader.shareRow(reader.original())));
-        for (View action : new View[]{like, open, restack, save, share})
+        for (View action : new View[]{like, discussion, restack, save, share})
             controls.addView(action, new LinearLayout.LayoutParams(0, kit.dp(48), 1));
         panel.addView(controls, -1, -2);
         thread = kit.column();
@@ -132,12 +131,20 @@ final class LinkedPost implements LinkPanel, View.OnAttachStateChangeListener {
         draw();
     }
 
+    /** A second upward drag leaves an already open discussion in place. */
+    @Override public void expand() {
+        if (!active() || expanded) return;
+        compact(false);
+        toggle();
+    }
+
     private void draw() {
         mark.setVisibility(small ? View.GONE : View.VISIBLE);
         publication.setVisibility(small || publication.length() == 0 ? View.GONE : View.VISIBLE);
         controls.setVisibility(small ? View.GONE : View.VISIBLE);
         thread.setVisibility(expanded ? View.VISIBLE : View.GONE);
         arrow.setRotation(expanded ? 180 : 0);
+        discussion.setContentDescription(expanded ? "Hide comments" : "Show comments");
         heading.setContentDescription(title.getText() + (small ? ", show post actions" : expanded ? ", hide comments" : ", show comments"));
     }
 

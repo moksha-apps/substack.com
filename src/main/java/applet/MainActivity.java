@@ -988,8 +988,8 @@ public final class MainActivity extends ComponentActivity {
         playback.outside(1);
         if (linked != null) linked.revoke();
         LinkedPost source = linked = LinkedPost.forArticle(reader);
-        CompletableFuture<Boolean> opened = source == null ? session.openLink("main", url, reader.outsideSheet())
-            : session.openLink("main", url, reader.outsideSheet(), source);
+        int readingSize = reader.prefs.getBoolean("outsideReader", false) ? Math.max(16, Math.min(30, reader.size)) : 0;
+        CompletableFuture<Boolean> opened = session.openLink("main", url, reader.outsideSheet(), source, readingSize);
         opened.whenCompleteAsync((shown, error) -> {
             playback.outside(-1);
             if (source != null && (error != null || !Boolean.TRUE.equals(shown) || !source.getView().isAttachedToWindow()))

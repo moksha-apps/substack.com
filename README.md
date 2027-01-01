@@ -37,7 +37,7 @@ Chat and Activity each ask once per owner before opening because the visit can m
 
 Open **Podcasts** for the podcast inbox. **Find an episode** also leads there. An obsolete podcast landing page restores to Home. Press Play on an eligible public recording. Minimize keeps the episode available across tabs. Stop ends it. Use the full player to scrub, jump 15 seconds, set speed or sleep, and manage Up next. Download eligible episodes for offline listening. Leaving the applet or turning off the screen pauses playback. Press Play again to resume.
 
-When you open an outside link from an article, the original post stays at the bottom on supported browsers. Tap its title to see comments or use Save. Scrolling gives the page more room. Back closes the discussion before the page. A browser without this support still offers a return bar.
+When you open an outside link from an article, the original post stays at the bottom on supported browsers. Tap the title or pull up on the grip to see comments. Scrolling gives the page more room. Back or a downward pull closes the discussion first. In **Reading and playback**, turn on **Open outside articles in Reader view** to try your reading size on supported links. If the browser can't extract an article, the original page stays open. A browser without this support still offers a return bar.
 
 The main browser stays muted. If it cannot confirm mute, its page stays closed. For paid recordings and video, **Open on Substack** offers a separate session that can require sign-in. The phone's reading voice and the native public episode player work independently of browser audio.
 
@@ -47,7 +47,7 @@ Substack handles confirmed Like requests, other reactions, follows, subscription
 
 ## For developers
 
-This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles, `Session.setAudioMuted` and `LatestRead` with `submit`, `withdraw` and `close`. The linked article bar uses the four-argument `Session.openLink` with a `LinkPanel`. Use the CLI and local Android artifacts from a matching Moksha checkout. The SDK version is unchanged. Older exports with the same number can lack replaceable reads, browser mute or renderer recovery. Rebuild the local platform and check the installed API before building.
+This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles, `Session.setAudioMuted` and `LatestRead` with `submit`, `withdraw` and `close`. The linked article bar needs `ExpandableLinkPanel` and the five-argument `Session.openLink` with the initial Reader size. Use the CLI and local Android artifacts from a matching Moksha checkout. The SDK version is unchanged. Older exports with the same number can lack replaceable reads, browser mute or renderer recovery. Rebuild the local platform and check the installed API before building.
 
 ```sh
 moksha applet kit api --target java --json
