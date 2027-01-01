@@ -84,7 +84,7 @@ Each filter can be empty. A failed read offers retry or the site. The alerts ban
 
 ## 10. Create and drafts
 
-The floating Write control starts a Note. Create also offers an article, video, podcast, live session and recording studio. Substack handles recording and publication setup. You opens Drafts, where Notes and Articles can be searched, resumed or deleted after confirmation. Scheduled work belongs to the site.
+The floating Write control starts a Note. Create also offers an article, video, podcast, live session and recording studio. Substack handles recording and publication setup. You opens Drafts, where Notes, Articles and Replies can be searched, resumed or deleted after confirmation. Replies includes message drafts. Continue in conversation requires the original address, matching recipient when known and live account proof. Opening Chat uses its usual read warning. An unavailable target leaves the text in Drafts. A legacy Note without its address can still be read. Deleting text cannot clear a delivery warning on the original. Scheduled work belongs to the site.
 
 The Note editor keeps one working copy and can put others aside. Use the searchable emoji grid, type a link, keep one photo and its description, plan poll choices and duration or record who can reply and when to post. Leaving offers draft choices. Copy and open puts text on the clipboard. Paste it and recreate the other choices on Substack. Keep the local copy until the result is clear.
 

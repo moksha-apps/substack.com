@@ -3,9 +3,13 @@ package applet;
 import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.ListView;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -14,7 +18,7 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 
-/** Notes and articles of one account that wait on this phone. Never website or scheduled posts. */
+/** Notes, articles and replies of one account that wait on this phone. Never website or scheduled posts. */
 final class Drafts {
     private record Row(String title, String detail, long time, String search, Runnable open, Runnable erase) {}
 
@@ -47,12 +51,12 @@ final class Drafts {
         body = new FrameLayout(app);
     }
 
-    /** How many notes and articles wait for this account. */
+    /** How many drafts wait for this account. */
     static int count(MainActivity app, String owner) {
         int all = NoteDraft.kept(NoteDraft.storage(app, owner)).size();
         SharedPreferences articles = Prefs.of(app, "article-" + owner);
         for (int i = 0; i < ArticleDraft.COUNT; i++) if (!ArticleDraft.read(articles, ArticleDraft.prefix(i)).empty() || articles.contains(ArticleDraft.prefix(i) + "settings")) all++;
-        return all;
+        return all + ReplyDraft.list(Prefs.of(app, "replies-" + owner)).size();
     }
 
     /** What they take, with their pictures. */
@@ -125,9 +129,9 @@ final class Drafts {
             panel.dismiss();
             if (tab == 1) app.writeArticle(); else app.writeNote();
         });
-        whole.addView(kit.header("Drafts", () -> panel.cancel(),
-            kit.icon("search", "Search drafts", kit.p.ink, () -> { query = ""; head(); draw(); }), add));
-        whole.addView(kit.tabs(true, tab, next -> { tab = next; head(); draw(); }, "Notes", "Articles", "Scheduled"));
+        View search = kit.icon("search", "Search drafts", kit.p.ink, () -> { query = ""; head(); draw(); });
+        whole.addView(tab == 2 ? kit.header("Drafts", panel::cancel, search) : kit.header("Drafts", panel::cancel, search, add));
+        whole.addView(kit.tabs(false, tab, next -> { tab = next; head(); draw(); }, "Notes", "Articles", "Replies", "Scheduled"));
         top.addView(whole, -1, -2);
     }
 
@@ -139,7 +143,7 @@ final class Drafts {
     }
 
     private View view() {
-        if (query == null && tab == 2) return kit.scroll(kit.empty(false, "Scheduled posts are on Substack",
+        if (query == null && tab == 3) return kit.scroll(kit.empty(false, "Scheduled posts are on Substack",
             "Substack keeps the time and sends them. You can change or cancel one there.",
             kit.button("See them on Substack", "open", Kit.Look.FILLED, false, () -> {
                 panel.dismiss();
@@ -148,25 +152,43 @@ final class Drafts {
         List<Row> rows = new ArrayList<>();
         if (query != null || tab == 0) rows.addAll(noteRows());
         if (query != null || tab == 1) rows.addAll(articleRows());
+        if (query != null || tab == 2) rows.addAll(replyRows());
         rows.sort(Comparator.comparingLong(Row::time).reversed());
         if (query != null) {
             String term = query.trim().toLowerCase(java.util.Locale.ROOT);
             if (term.isEmpty()) return new View(app);
             rows.removeIf(row -> !row.search().contains(term));
-            if (rows.isEmpty()) return kit.scroll(kit.empty(false, "Nothing for “" + query.trim() + "”", "Search looks at the words in your notes and articles."));
+            if (rows.isEmpty()) return kit.scroll(kit.empty(false, "Nothing for “" + query.trim() + "”", "Search covers notes, articles, replies and messages on this phone."));
         }
         View damage = query == null && tab == 0 ? damage() : null;
         if (rows.isEmpty() && damage != null) return kit.scroll(damage);
+        if (rows.isEmpty() && tab == 2) return kit.scroll(kit.empty(false, "No replies or messages yet",
+            "Draft a reply under a post or Note, or start a message in Chat."));
         if (rows.isEmpty()) return kit.scroll(tab == 1
             ? kit.empty(false, "No articles yet", "Articles you start on this phone wait here.",
                 kit.button("Write an article", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeArticle(); }))
             : kit.empty(false, "No drafts", "Notes you don’t finish wait here.",
                 kit.button("Write a note", Kit.Look.FILLED, () -> { panel.dismiss(); app.writeNote(); })));
-        LinearLayout list = kit.column();
-        if (damage != null) list.addView(damage);
-        for (Row row : rows) list.addView(kit.line((View) null, row.title(), row.detail(),
-            kit.icon("trash", "Delete " + row.title(), kit.p.muted, () -> ask(row)), kit.p.ink, row.open()));
-        return kit.scroll(list);
+        // Reply drafts have no fixed slot count. Create only rows that fit the viewport.
+        ListView list = new ListView(app);
+        list.setItemsCanFocus(true);
+        list.setDivider(null);
+        if (damage != null) list.addHeaderView(damage, null, false);
+        list.setAdapter(new BaseAdapter() {
+            public int getCount() { return rows.size(); }
+            public Row getItem(int index) { return rows.get(index); }
+            public long getItemId(int index) { return index; }
+            public View getView(int index, View old, ViewGroup parent) {
+                Row row = getItem(index);
+                if (old != null && old.getTag() == row) return old;
+                String title = row.title().length() > 100 ? row.title().substring(0, 100) + "…" : row.title();
+                View line = kit.line((View) null, title, row.detail(),
+                    kit.icon("trash", "Delete " + title, kit.p.muted, () -> ask(row)), kit.p.ink, row.open());
+                line.setTag(row);
+                return line;
+            }
+        });
+        return list;
     }
 
     /** Notes whose list doesn't read. They are never written over, and the person decides what happens to them. */
@@ -239,6 +261,52 @@ final class Drafts {
                 () -> erase(() -> ArticleDraft.erase(articles, index, article, modified))));
         }
         return rows;
+    }
+
+    private List<Row> replyRows() {
+        List<Row> rows = new ArrayList<>();
+        for (ReplyDraft draft : ReplyDraft.list(replies)) {
+            ReplyDraft.Address destination = draft.address();
+            String type = MainActivity.chatThread(draft.key()) ? "Message" : "Reply";
+            String author = destination != null && !destination.author().isBlank() ? " to " + destination.author() : "";
+            String previous = ReplyDraft.previous(draft.attempt());
+            String title = first(draft.text().isBlank() ? previous : draft.text());
+            String detail = type + author + (draft.edited() == 0 ? "" : " · " + when(draft.edited()))
+                + (draft.attempt().isEmpty() ? "" : " · Delivery not confirmed");
+            String search = (detail + "\n" + draft.text() + "\n" + previous).toLowerCase(java.util.Locale.ROOT);
+            rows.add(new Row(title, detail, draft.edited(), search, () -> preview(draft, type + author),
+                () -> erase(() -> !app.shut(owner) && draft.delete(replies))));
+        }
+        return rows;
+    }
+
+    private void preview(ReplyDraft draft, String heading) {
+        if (!live.getAsBoolean() || !panel.isShowing()) return;
+        if (!draft.current(replies)) { reader.notice("The draft changed. Open it in the conversation."); draw(); return; }
+        LinearLayout box = kit.column();
+        box.setPadding(kit.dp(18), kit.dp(6), kit.dp(18), kit.dp(14));
+        TextView body = kit.text(draft.text(), 16, 400, kit.p.ink);
+        body.setTextIsSelectable(draft.attempt().isEmpty());
+        box.addView(body);
+        if (!draft.attempt().isEmpty()) {
+            box.addView(kit.note("Delivery not confirmed. Check the original conversation before sending again."));
+            String previous = ReplyDraft.previous(draft.attempt());
+            if (!previous.isBlank() && !previous.equals(draft.text())) {
+                box.addView(kit.line("draft", "Earlier copy", null, null, null));
+                box.addView(kit.text(previous, 16, 400, kit.p.ink));
+            }
+        }
+        Panel.Builder details = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle(heading)
+            .setView(kit.scroll(box)).setNegativeButton("Close", null);
+        if (draft.address() != null) {
+            if (draft.address().chat()) box.addView(kit.note("Opening Chat can mark messages as read."));
+            details.setPositiveButton("Continue in conversation", (d, i) -> {
+                if (!live.getAsBoolean() || !panel.isShowing() || !draft.current(replies)) return;
+                panel.dismiss();
+                app.resumeReply(draft.address());
+            });
+        } else box.addView(kit.note("This older draft has no saved address. Open its original Note to continue."));
+        details.show();
     }
 
     private void ask(Row row) {

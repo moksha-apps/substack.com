@@ -854,6 +854,7 @@ public final class MainActivity extends ComponentActivity {
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
         pendingMessage = null;
+        pendingReply = null;
         likes.release();
         if (linked != null) linked.revoke();
         unsettle();
@@ -1032,12 +1033,14 @@ public final class MainActivity extends ComponentActivity {
 
     private MessagePicker pendingMessage;
 
-    void openConfirmed(String target, String shared) {
+    void openConfirmed(String target, String shared) { openConfirmed(target, shared, false); }
+
+    private void openConfirmed(String target, String shared, boolean reply) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
         String sourceOwner = observedScope;
-        if (shared == null) history.clear();
+        if (shared == null && !reply) history.clear();
         else {
-            if (!target.equals("/chat") || !isDetail(shared) || shared.length() > 2048 || sourceOwner == null ||
+            if (!target.equals("/chat") || (shared != null && (!isDetail(shared) || shared.length() > 2048)) || sourceOwner == null ||
                     !reader.proven() || !inFront() || !current(generation) || reader.previewing()) {
                 reader.notice(Shelf.UNCONFIRMED);
                 return;
@@ -1856,6 +1859,7 @@ public final class MainActivity extends ComponentActivity {
                             askAgain();
                             oldChange();
                             copySaves();
+                            if (pendingReply != null) resumeReplyIfReady();
                             if (pendingMessage != null) {
                                 MessagePicker picker = pendingMessage;
                                 pendingMessage = null;
@@ -2057,6 +2061,41 @@ public final class MainActivity extends ComponentActivity {
         return false;
     }
 
+    private record ReturnToReply(ReplyDraft.Address address, String owner, long ticket, long until) {}
+    private ReturnToReply pendingReply;
+
+    /** Carry the address alone across a native trip. Reload the words only after checking the live conversation. */
+    void resumeReply(ReplyDraft.Address address) {
+        String owner = observedScope;
+        long before = generation;
+        if (owner == null || !current(before) || heldBack()) return;
+        Runnable open = () -> {
+            if (!current(before) || !owner.equals(observedScope) || !reader.proven() || !inFront()) return;
+            if (address.chat()) openConfirmed("/chat", null, true);
+            else navigate(address.route());
+            if (!current(generation) || !address.route().equals(path)) return;
+            pendingReply = new ReturnToReply(address, owner, generation, SystemClock.elapsedRealtime() + 12000);
+        };
+        if (address.chat()) reader.menus.confirmSection("/chat", open);
+        else open.run();
+    }
+
+    private void resumeReplyIfReady() {
+        ReturnToReply waiting = pendingReply;
+        pendingReply = null;
+        ReplyDraft.Address address = waiting.address();
+        if (!current(waiting.ticket()) || !waiting.owner().equals(observedScope) || !reader.proven() ||
+            !samePage(address.route(), path) || !path.equals(reader.destination) || !inFront() || Panel.up() ||
+            SystemClock.elapsedRealtime() > waiting.until() || heldBack()) return;
+        if (address.id().startsWith("comment-") && reader.article && !reader.note) reader.talk.open();
+        JSONObject row = reader.talk.selected(address.id());
+        if (row == null || !address.author().isBlank() && !address.author().equals(row.optString("author", "Comment"))) {
+            reader.notice("The original conversation couldn’t be verified. Your draft is still in Drafts.");
+            return;
+        }
+        writeReply(address.id());
+    }
+
     void writeReply(String id) { writeReply(id, null); }
 
     void writeReply(String id, MessagePicker picker) {
@@ -2147,7 +2186,7 @@ public final class MainActivity extends ComponentActivity {
         if (articleDraft != null && !heldBack()) writeArticle(articleDraft.index, true);
     }
 
-    /** Notes and articles that wait on this phone. */
+    /** The current account's drafts on this phone. */
     void showDrafts(int tab) {
         String owner = observedScope;
         long ticket = generation;

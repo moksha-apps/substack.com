@@ -358,7 +358,7 @@ final class Talk {
         if (owner == null) return false;
         SharedPreferences drafts = Prefs.of(app, "replies-" + owner);
         String key = MainActivity.replyKey(reader.destination, id);
-        return drafts.contains(key) || drafts.contains(ReplyReview.marker(key));
+        return drafts.contains(key) || drafts.contains(ReplyReview.marker(key)) || Prefs.held(drafts, key) != null;
     }
 
     /** The applet goes to the back. What was typed since the last pause is written now. */
@@ -370,6 +370,8 @@ final class Talk {
         Kit kit = reader.kit;
         String author = row.optString("author", "Comment"), excerpt = row.optString("text");
         boolean chat = MainActivity.chatThread(id);
+        ReplyDraft.Address original = new ReplyDraft.Address(reader.destination, id, author);
+        String draftOwner = app.owner();
         LinearLayout panel = kit.column();
         panel.setPadding(reader.dp(20), reader.dp(14), reader.dp(20), reader.dp(12));
         LinearLayout quoted = kit.column();
@@ -423,10 +425,10 @@ final class Talk {
             String value = taken[0];
             int version = revision[0];
             worker.execute(() -> {
-                SharedPreferences.Editor write = Prefs.spare(drafts, drafts.edit(), key);
-                boolean saved = Prefs.settle(drafts, key, value, (value.isEmpty() ? write.remove(key) : write.putString(key, value)).commit());
+                boolean saved = draftOwner != null && !app.shut(draftOwner) && ReplyDraft.store(drafts, key, original, value);
                 app.runOnUiThread(() -> {
                     if (revision[0] != version) return;
+                    if (saved && draftOwner.equals(app.owner())) reader.countDrafts();
                     saving[0] = false;
                     Runnable next = after[0];
                     after[0] = null;

@@ -71,12 +71,12 @@ final class ReplyReview {
         if (!live()) { status.setText("The conversation changed. Open it again to review your draft."); return; }
         String attempt = drafts.getString(marker, "");
         boolean pending = drafts.contains(marker);
-        if (pending && (attempt.length() < 38 || attempt.charAt(36) != '\n')) {
+        if (pending && (attempt.length() < 37 || attempt.charAt(36) != '\n')) {
             status.setText("The earlier copy could not be read. Check the original conversation on Substack.");
             return;
         }
-        String text = pending ? attempt.substring(37) : input.getText().toString();
-        if (text.isBlank()) return;
+        String text = pending ? ReplyDraft.previous(attempt) : input.getText().toString();
+        if (text.isBlank() && !pending) return;
         int rev = revision;
         Kit kit = reader.kit;
         LinearLayout body = kit.column();
@@ -84,7 +84,7 @@ final class ReplyReview {
         body.addView(kit.text((chat ? "To " : "Reply to ") + author, 16, 700, kit.p.ink));
         if (!chat) body.addView(Kit.clamp(kit.note(excerpt), 3));
         body.addView(kit.line("draft", pending ? "Previously prepared" : "Your draft", null, null, null));
-        body.addView(kit.text(text, 16, 400, kit.p.ink));
+        body.addView(kit.text(text.isEmpty() ? "Earlier text deleted" : text, 16, 400, kit.p.ink));
         String detail = pending ? "Check the conversation for a duplicate. Reviewing keeps your draft and confirms no delivery."
             : "This copies your text to the clipboard. Check the " + (chat ? "chat" : "parent and audience") +
                 " on Substack, then paste and send there yourself.";

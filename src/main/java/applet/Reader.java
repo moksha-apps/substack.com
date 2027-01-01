@@ -2093,7 +2093,7 @@ final class Reader {
         foot.addView(more, wide);
         TextView drafts = kit.mono("", kit.p.muted);
         boolean mineToo = own() && path.endsWith("/posts");
-        if (mineToo) foot.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(drafts), () -> { if (confirmed()) app.showDrafts(1); }));
+        if (mineToo) foot.addView(kit.line("draft", "Drafts", "Notes, articles and replies on this phone", kit.count(drafts), () -> { if (confirmed()) app.showDrafts(1); }));
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;

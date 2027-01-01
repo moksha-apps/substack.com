@@ -49,19 +49,19 @@ final class Menus {
         if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
         String owner = app.owner();
         if (owner == null) { reader.notice(shared == null && app.later(route) ? "Checking your account first" : "Still checking your account"); return; }
-        if (reader.prefs.getBoolean("opens-" + owner + route, false)) app.openConfirmed(route, shared);
-        else askSection(route, shared);
+        confirmSection(route, () -> app.openConfirmed(route, shared));
     }
 
-    private void askSection(String route, String shared) {
+    void confirmSection(String route, Runnable open) {
         String owner = app.owner(), original = reader.destination, key = "opens-" + owner + route;
-        if (owner == null) return;
+        if (owner == null || !MainActivity.sensitive(route)) return;
+        if (reader.prefs.getBoolean(key, false)) { open.run(); return; }
         show(reader.readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
             .setMessage("Substack marks things as read when this page loads. You won't be asked again.")
             .setNegativeButton("Cancel", null).setPositiveButton("Open", (d, i) -> {
                 if (!original.equals(reader.destination) || !owner.equals(app.owner())) return;
                 reader.prefs.edit().putBoolean(key, true).apply();
-                app.openConfirmed(route, shared);
+                open.run();
             }));
     }
 

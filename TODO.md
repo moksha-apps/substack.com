@@ -39,6 +39,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 - [ ] Check the restricted states listed below with eligible site data. Prioritize populated notifications, paid access, message requests, publication controls and settings beyond email verification. Record only the structure. Confirm the selected item and available return path before adding a native state.
 - [ ] In Saved and Shelf check selection, category movement, duplicate imports, stop and resume, backup restore at capacity, missing originals, clearing and Undo. Compare notes and totals before and after restart. In Poster and Photo check saving a Note image, canceling the older file picker and interrupting a share. A failed export must never report success.
+- [ ] Check Replies in Drafts with a legacy Note, a renamed chat and two accounts. Search by recipient. Cancel a return before the destination arrives. No editor should appear later. Delete the displayed text while an earlier copy is unconfirmed. The warning must remain on the original.
 - [ ] Open a Note reply, comment and chat draft. Cancel Review and verify the clipboard stays unchanged. Change owner, edit while saving and interrupt before opening the site. Reopen the same target and check that earlier words and delivery uncertainty survive. Checking again must leave the clipboard untouched. Never send a live message during this check.
 - [ ] Choose Send as message on a Note and on an article. Check the first Chat visit prompt, a canceled picker, two chats with the same name, a removed thread, a full draft and a switch of account. Back should return to the original page. Nothing sends automatically.
 - [ ] In NoteDraft, Talk and ArticleDraft check a missing parent, interrupted typing, version restore, email text, cursor, counts, leaving settings and returning from the website. Keep an uncertain copy available. Check the destination manually before trying again.
@@ -553,7 +554,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 
 ### 10 Create
 
-[Drafts](src/main/java/applet/Drafts.java) · [NoteDraft](src/main/java/applet/NoteDraft.java) · [ArticleDraft](src/main/java/applet/ArticleDraft.java) · [ArticlePreview](src/main/java/applet/ArticlePreview.java) · [PostPlan](src/main/java/applet/PostPlan.java)
+[Drafts](src/main/java/applet/Drafts.java) · [ReplyDraft](src/main/java/applet/ReplyDraft.java) · [NoteDraft](src/main/java/applet/NoteDraft.java) · [ArticleDraft](src/main/java/applet/ArticleDraft.java) · [ArticlePreview](src/main/java/applet/ArticlePreview.java) · [PostPlan](src/main/java/applet/PostPlan.java)
 
 | Screen | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
@@ -576,7 +577,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 17 | Who can reply | Partial | The choice is kept with the draft. Substack enforces it. |
 | 18 | Leave the note? | Done |  |
 | 19 | Saved to drafts | Done |  |
-| 20 | Drafts | Done |  |
+| 20 | Drafts | Done | Replies also lists message drafts. |
 | 21 | Article drafts | Done |  |
 | 22 | Scheduled | Blocked | Editor |
 | 23 | Search drafts | Done |  |
@@ -615,7 +616,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 10.4 | Choose who can reply | Partial | The choice is kept with the draft. Substack enforces it. |
 | 10.5 | Schedule a note | Partial | The time is kept with the draft. Substack does the scheduling. |
 | 10.6 | Save a note as a draft | Done |  |
-| 10.7 | Work with drafts | Partial | Substack's own drafts open on its page. |
+| 10.7 | Work with drafts | Partial | Search local Notes, Articles and Replies. Resume a message or reply at its verified original. Substack's own drafts open on its page. |
 | 10.8 | Set up a publication | Blocked | Site control |
 | 10.9 | Write an article | Partial | Pictures are kept on this phone. Uploading, video, polls, buttons and the paywall are Substack's step. |
 | 10.10 | Check and prepare an article | Partial | Reapply the local settings on Substack. The test email is on Substack's page. |
