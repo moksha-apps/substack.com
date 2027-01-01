@@ -51,12 +51,20 @@ final class Story {
 
     private int side() { return SIDES[Math.max(0, Math.min(2, reader.prefs.getInt("width", 1)))]; }
 
+    /** The feed decoder preserves object identity for unchanged blocks. Never serialize a paragraph during a scroll. */
+    private record Paragraph(JSONObject row, int index, String phrase, int at, int size, int spacing, int margin,
+                             Kit kit, JSONObject about, boolean newest, String order, boolean downloaded) {}
+
     View paragraph(JSONObject row, View convert, int index) {
         String kind = row.optString("kind");
         if (kind.equals("reply")) return reader.cards.card(row, convert, index);
-        String sign = row + "|" + index + (index == matchRow ? phrase + matchOffset : "") + reader.size + reader.spacing + side()
-            + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") || kind.equals("actions") ? reader.page.optJSONObject("about") : "") + reader.newest + reader.category;
-        if (kind.equals("player")) sign += app.shelf != null && app.shelf.downloads.has(reader.original());
+        JSONObject about = switch (kind) {
+            case "title", "byline", "actions", "player" -> reader.page.optJSONObject("about");
+            default -> null;
+        };
+        boolean downloaded = kind.equals("player") && app.shelf != null && app.shelf.downloads.has(reader.original());
+        Paragraph sign = new Paragraph(row, index, index == matchRow ? phrase : "", index == matchRow ? matchOffset : -1,
+            reader.size, reader.spacing, side(), reader.kit, about, reader.newest, reader.category, downloaded);
         if (convert != null && sign.equals(convert.getTag())) return convert;
         View view = reader.note ? note(row, kind, index) : article(row, kind, index);
         view.setTag(sign);

@@ -645,8 +645,13 @@ final class Reader {
             String time = destination.equals("/inbox/history") ? "readAt" : "stamp";
             matches.sort((a, b) -> Long.compare(b.optLong(time), a.optLong(time)));
         }
-        if (destination.equals("/activity") || marksNew() && prefs.getBoolean("unreadFirst", false))
-            matches.sort((a, b) -> Boolean.compare(fresh(b), fresh(a)));
+        if (destination.equals("/activity") || marksNew() && prefs.getBoolean("unreadFirst", false)) {
+            // Looking up a read mark checks several URL forms. Do it once per item and keep both groups stable.
+            ArrayList<JSONObject> unread = new ArrayList<>(matches.size()), read = new ArrayList<>();
+            for (JSONObject row : matches) (fresh(row) ? unread : read).add(row);
+            unread.addAll(read);
+            matches = unread;
+        }
         if (MainActivity.isPodcastList(destination)) {
             if (prefs.getBoolean("hidePlayed", false)) matches.removeIf(this::played);
             if (prefs.getBoolean("oldestFirst", false)) Collections.reverse(matches);
@@ -1248,7 +1253,7 @@ final class Reader {
         visibleRows = null;
         confirmed = preview = false;
         refreshing(false);
-        dock.removeAllViews();
+        if (dock.getChildCount() != 0) dock.removeAllViews();
     }
 
     /** Ends a move now, so the page that was open is off the screen. */
@@ -1631,7 +1636,7 @@ final class Reader {
     /** What the list says when a tab, a filter or a search leaves nothing of what is loaded. */
     private void fillBlank() {
         if (blank == null) return;
-        blank.removeAllViews();
+        if (blank.getChildCount() != 0) blank.removeAllViews();
         if (article || visibleRows == null || rows() == null) return;
         // Substack's page holds only the latest, so a search on a profile can't promise more than that.
         boolean searched = !localQuery.isEmpty() && MainActivity.isProfile(destination) && !subscriptions();
@@ -1872,7 +1877,12 @@ final class Reader {
         int started = begun;
         turn(data);
         boolean none = previous == null || previous.length() == 0;
-        filterRows();
+        // Reuse the exact list already checked for movement. A held update can have joined rows,
+        // and a profile's filter may depend on the new page's account marker.
+        if (next != null && !held && !MainActivity.isProfile(path)) {
+            visibleRows = next.rows;
+            begun = next.begun;
+        } else filterRows();
         if (none && picks != null) picksStay = begun > 0;
         // Filtered-out rows and metadata can change without affecting any card. In that case preserve
         // the visible list, focus and scroll offset. Changed rows still use the usual anchor restoration.
@@ -2307,7 +2317,7 @@ final class Reader {
 
     /** The bar under an open article or note. */
     private void dock() {
-        dock.removeAllViews();
+        if (dock.getChildCount() != 0) dock.removeAllViews();
         if (!article || page == null) return;
         LinearLayout bar = kit.column();
         bar.addView(kit.hairline());

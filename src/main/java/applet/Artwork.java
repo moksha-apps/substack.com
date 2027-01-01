@@ -48,6 +48,8 @@ final class Artwork {
             long ticket = generation;
             task = new FutureTask<>(() -> {
                 Bitmap image = fetch(src, edge);
+                // Queue texture preparation before the next frame needs this thumbnail.
+                if (image != null && !Thread.currentThread().isInterrupted()) image.prepareToDraw();
                 main.post(() -> {
                     if (ticket != generation || requests.get(key) != this) return;
                     requests.remove(key);
