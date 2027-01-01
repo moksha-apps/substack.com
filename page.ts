@@ -1134,9 +1134,41 @@ function unliked(card: Element, key: string): {liked?: boolean} {
 }
 
 // A Like must belong to an identified item. A toolbar near a post, or the page URL, is not a binding.
-const heart = 'button[aria-label="Like"]';
+const heart = 'button:is([aria-label="Like"],[aria-label="Unlike"])';
+
+/** A post can put its actions inside the article or in a sibling toolbar in the same single-post viewer. */
+function articleHeart(container: HTMLElement, button: HTMLButtonElement, key: string) {
+  const article = container.tagName === 'ARTICLE' ? container : container.querySelector<HTMLElement>('article');
+  if (!article || container !== article && container.querySelectorAll('article').length !== 1 ||
+      article.querySelector('article') || button.closest('.comments-page,[data-comment-id],aside,[role="menu"]')) return false;
+  const bodies = article.querySelectorAll('.available-content .body.markup');
+  if (bodies.length !== 1 || !onView(bodies[0])) return false;
+  const ids = new Set<string>();
+  for (const part of [container, article]) {
+    if (part.dataset.postId) ids.add('p-' + part.dataset.postId);
+    if (part.dataset.entityKey) ids.add(part.dataset.entityKey);
+  }
+  const header = article.querySelector('header,.post-header');
+  for (const link of header?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []) {
+    if (link.closest('aside,blockquote,.body.markup,[hidden],[aria-hidden="true"]')) continue;
+    const publication = publicationPost(link), number = postNumber(link);
+    if (publication) ids.add(entity(inboxRoutes.get(publication)) || '?');
+    if (number) ids.add('p-' + number);
+  }
+  if (ids.size !== 1 || !ids.has(key)) return false;
+  if (article.contains(button)) return true;
+  if (!container.matches(viewer) || button.closest(viewer) !== container) return false;
+  // A sibling button must share the post's own action row with the documented Comment control.
+  // Never walk past the toolbar into an ancestor that also contains the article or another item.
+  for (let group = button.parentElement; group && group !== container; group = group.parentElement) {
+    if (group.contains(article) || group.querySelector('article,.comments-page,[data-comment-id],[data-entity-key]')) return false;
+    const comments = group.querySelectorAll('button[aria-label="Comment"]');
+    if (comments.length === 1 && onView(comments[0])) return true;
+  }
+  return false;
+}
 let likeNetwork = false;
-const controls = new WeakMap<HTMLButtonElement, {visit: typeof route; key: string; id: string; owner: string}>();
+const controls = new WeakMap<HTMLButtonElement, {visit: typeof route; key: string; id: string; owner: string; card: HTMLElement}>();
 type LikeOwner = 'feed' | 'note' | 'reply' | 'post';
 function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed') {
   const key = entity(target);
@@ -1149,13 +1181,9 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
   if (kind === 'feed' && modal) return;
   if (kind === 'reply' && (card.dataset.commentId !== key.slice(2) ||
       card.querySelector('[data-comment-id]') || card.querySelectorAll('.FeedProseMirror').length !== 1)) return;
-  if (kind === 'post') {
-    const bodies = card.querySelectorAll('.available-content .body.markup');
-    if (bodies.length !== 1 || !onView(bodies[0]) || entity(inboxRoutes.get(articleSource(bodies[0]))) !== key) return;
-  }
   const buttons = card.querySelectorAll<HTMLButtonElement>(heart);
   const button = buttons[0], fact = facts.get(key);
-  if (buttons.length !== 1 || !fact || !button.className ||
+  if (buttons.length !== 1 || !fact || (!button.className && !button.hasAttribute('aria-pressed')) ||
       button.closest('[role="dialog"]') !== modal ||
       button.closest('a,form,blockquote,[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.FeedProseMirror,.body.markup,.comment-content') ||
       button.matches(':disabled') || !onView(button)) return;
@@ -1165,16 +1193,20 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
     if (part && (part.hasAttribute(note ? 'data-post-id' : 'data-comment-id') ||
         (part.getAttribute(note ? 'data-comment-id' : 'data-post-id') ?? key.slice(2)) !== key.slice(2))) return;
   }
-  const items = new Set<string>();
-  for (const link of card.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (link.closest('.FeedProseMirror,.body.markup,blockquote,[hidden],[aria-hidden="true"]')) continue;
-    const post = publicationPost(link);
-    if (link.origin === 'https://substack.com' && notePath.test(link.pathname)) items.add(link.pathname);
-    else if (postNumber(link)) items.add('/home/post/p-' + postNumber(link));
-    else if (post) items.add(inboxRoutes.get(post) || '?');
+  if (kind === 'post') {
+    if (!articleHeart(card, button, key)) return;
+  } else {
+    const items = new Set<string>();
+    for (const link of card.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+      if (link.closest('.FeedProseMirror,.body.markup,blockquote,[hidden],[aria-hidden="true"]')) continue;
+      const post = publicationPost(link);
+      if (link.origin === 'https://substack.com' && notePath.test(link.pathname)) items.add(link.pathname);
+      else if (postNumber(link)) items.add('/home/post/p-' + postNumber(link));
+      else if (post) items.add(inboxRoutes.get(post) || '?');
+    }
+    if (items.size !== 1 || !items.has(target)) return;
   }
-  if (items.size !== 1 || !items.has(kind === 'post' ? '/home/post/' + key : target)) return;
-  const active = [button, ...button.querySelectorAll('[class]')].some(
+  const active = button.getAttribute('aria-label') === 'Unlike' || [button, ...button.querySelectorAll('[class]')].some(
     part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? ''));
   const pressed = button.getAttribute('aria-pressed');
   if (pressed !== null && pressed !== 'true' && pressed !== 'false' || active && pressed === 'false') return;
@@ -1184,8 +1216,8 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
   const on = fact.liked ?? (absent ? false : undefined);
   if (typeof on !== 'boolean' || on !== marked) return;
   let token = controls.get(button);
-  if (!token || token.visit !== route || token.key !== key || token.owner !== reader) {
-    token = {visit: route, key, id: crypto.randomUUID(), owner: reader};
+  if (!token || token.visit !== route || token.key !== key || token.owner !== reader || token.card !== card) {
+    token = {visit: route, key, id: crypto.randomUUID(), owner: reader, card};
     controls.set(button, token);
   }
   return {button, on, token: token.id};
@@ -1205,7 +1237,7 @@ function findLike(doc: Document, target: string) {
   } else if (entity(here)) {
     if (here !== target || !key.startsWith('p-')) return;
     kind = 'post';
-    selector = doc.querySelector(viewer + ' article') ? viewer + ' article' : 'article';
+    selector = doc.querySelector(viewer + ' article') ? viewer : 'article';
   }
   const owners = doc.querySelectorAll<HTMLElement>(selector);
   if (owners.length !== 1 || !onView(owners[0])) return;
@@ -1275,8 +1307,11 @@ function refreshReaders(doc: Document) {
  */
 function onView(item: Element) {
   const off = item.closest('[hidden],[inert],[aria-hidden="true"]'), main = item.closest('main,[role="main"]');
-  return (!off || !!main && off.contains(main)) && [item, ...item.children]
-    .some(part => part.getClientRects().length > 0 && getComputedStyle(part).visibility === 'visible');
+  if (off && (!main || !off.contains(main))) return false;
+  if (item.getClientRects().length > 0 && getComputedStyle(item).visibility === 'visible') return true;
+  for (const child of item.children)
+    if (child.getClientRects().length > 0 && getComputedStyle(child).visibility === 'visible') return true;
+  return false;
 }
 
 /** What is chosen in each row of tabs with this name. One that has no single choice says nothing, and then none does. */
@@ -1392,6 +1427,9 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
   // Only after the selected tab has been recognized. The app rechecks account
   // proof before opening any local draft, including on a profile with no posts.
   if (person && '/' + path.split('/')[1] === profile) Object.assign(data, {ownProfile: true});
+  // The first paint can be the only one. Index the document's own canonical post IDs before
+  // deciding whether its Inbox and article links have to leave the reader.
+  readFacts(doc);
   const self = personOf(profile.slice(2));
   if (self?.name || self?.face) Object.assign(data, {me: {name: self.name, face: self.face,
     ...(self.home === undefined ? {} : {pub: self.pub, logo: self.logo, home: self.home, subscribers: self.subscribers})}});
@@ -1414,7 +1452,6 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
   } else if (person?.[1] === 'posts') {
     data.overflow = true;
   } else if (notePath.test(path)) {
-    readFacts(doc);
     data.closed = discussion(doc, path, data.rows) ?? true;
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
@@ -1518,7 +1555,6 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
     if (!data.rows.length && list?.empty)
       data.empty = path === suggestionsPath ? 'Substack has nobody to suggest now' : 'Nothing is ranked here now';
   } else if (person || feedPath.test(path) || path === '/explore' || path.startsWith('/search/')) {
-    readFacts(doc);
     const seen = new Set<string>();
     if (path === '/explore' && main) {
       for (const link of main.querySelectorAll<HTMLAnchorElement>('a[href^="/discover/"],a[href^="/leaderboard/"],a[href^="/explore/"]')) {
@@ -1565,7 +1601,6 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
       if (data.rows.length >= limit) break;
     }
   }
-  readFacts(doc);
   for (const row of [...data.rows, ...shows]) enrich(row);
   const feeds = partsOf(path).flatMap(part => part.feed ?? []);
   const ended = feeds.length > 0 && feeds.every(feed => feed.end), read = feeds.some(feed => feed.read);
@@ -1993,7 +2028,7 @@ startAgent(definePageModule({
         }
         here.heard.add(follow);
         const article = here.first.startsWith('post:');
-        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post';
+        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post,' + heart;
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
           // A hidden topic card can become the first visible occurrence of a key without changing its text.

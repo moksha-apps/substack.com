@@ -319,7 +319,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 51 | Page options | Done | The browser offers Share, Copy link and Open in browser. |
 | 52 | Page won't open | Partial | The browser offers recovery. A retry can lose the attached controls. |
 | 53 | Liked from the page | Partial | A verified source can return to its original post for a native confirmation. Unsupported items open on Substack. |
-| 54 | Liked | Partial | A feed post or article needs its own identified button, state and matching post link. |
+| 54 | Liked | Partial | A feed post or article needs its own identified button, state and exact item. Check both inline and sibling toolbars. |
 | 55 | Restack | Handoff | Finish on Substack. |
 | 56 | Restacked | Handoff | Finish on Substack. |
 | 57 | Likes | Partial | Titled with its count, or without a number when a complete list contradicts it. Tap opens the profile. The public list lacks follow status, so rows omit Follow. |

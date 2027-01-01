@@ -55,7 +55,7 @@ final class Story {
         String kind = row.optString("kind");
         if (kind.equals("reply")) return reader.cards.card(row, convert, index);
         String sign = row + "|" + index + (index == matchRow ? phrase + matchOffset : "") + reader.size + reader.spacing + side()
-            + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") ? reader.page.optJSONObject("about") : "") + reader.newest + reader.category;
+            + System.identityHashCode(reader.kit) + (kind.equals("title") || kind.equals("byline") || kind.equals("actions") ? reader.page.optJSONObject("about") : "") + reader.newest + reader.category;
         if (kind.equals("player")) sign += app.shelf != null && app.shelf.downloads.has(reader.original());
         if (convert != null && sign.equals(convert.getTag())) return convert;
         View view = reader.note ? note(row, kind, index) : article(row, kind, index);
