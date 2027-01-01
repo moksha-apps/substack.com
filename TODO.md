@@ -4,7 +4,7 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Screens | 169 | 122 | 16 | 91 | 398 |
+| Screens | 169 | 123 | 15 | 91 | 398 |
 | Flows | 42 | 46 | 5 | 27 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
@@ -52,7 +52,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 ## Why some journeys stop
 
-The [website guide](docs/site.md) describes the evidence required for each action. Only a feed card with a verified binding can request a Like change. Other social actions still need evidence of the exact control, target, current owner and result. Opening or closing the page proves no change. Sign-in, credentials, payment, account administration and recording belong there by design. Local saves, hiding, read marks and archive changes do not update the website. Visiting a page can still mark it read.
+The [website guide](docs/site.md) describes the evidence required for each action. Only a verified card, article, Note or reply with its own identified control can request a Like change. Other social actions still need evidence of the exact control, target, current owner and result. Opening or closing the page proves no change. Sign-in, credentials, payment, account administration and recording belong there by design. Local saves, hiding, read marks and archive changes do not update the website. Visiting a page can still mark it read.
 
 | Blocker | What would resolve it |
 | --- | --- |
@@ -167,13 +167,13 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 2.1 | Switch feeds | Done |  |
 | 2.2 | See new notes | Done |  |
 | 2.3 | Find people to follow | Partial | Follow opens Substack's page. |
-| 2.4 | Read a note and its replies | Partial | A reply's Like and Restack open Substack. |
+| 2.4 | Read a note and its replies | Partial | Eligible replies can be liked in the reader. Restack opens Substack. |
 | 2.5 | Sort replies | Done |  |
 | 2.6 | Look at a photo and save it | Done |  |
 | 2.7 | Watch a video note | Partial | The applet offers the website for video. |
 | 2.8 | Vote in a poll | Blocked | Site control |
 | 2.9 | Reply to a note | Handoff | Copy text and finish on the site. |
-| 2.10 | Like a note | Partial | A feed Note with one matching permalink, state and control supports Like and Remove like. Check both outcomes on the phone. |
+| 2.10 | Like a note | Partial | A feed Note or its detail needs a matching permalink, state and control. Check both Like and Remove like on the phone. |
 | 2.11 | Restack a note | Handoff | Finish on Substack. |
 | 2.12 | See who reacted | Partial | No Follow button in the row. |
 | 2.13 | Share a note | Partial | No recipient shortcuts in the share menu. |
@@ -315,8 +315,8 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 50 | Tucked while reading | Done | The title stays in view. |
 | 51 | Page options | Done | The browser offers Share, Copy link and Open in browser. |
 | 52 | Page won't open | Partial | The browser offers recovery. A retry can lose the attached controls. |
-| 53 | Liked from the page | Handoff | Like opens the exact post for review on Substack. |
-| 54 | Liked | Partial | An identified feed post can use the reader's Like control. The article itself still opens Substack. |
+| 53 | Liked from the page | Partial | A verified source can return to its original post for a native confirmation. Unsupported items open on Substack. |
+| 54 | Liked | Partial | A feed post or article needs its own identified button, state and matching post link. |
 | 55 | Restack | Handoff | Finish on Substack. |
 | 56 | Restacked | Handoff | Finish on Substack. |
 | 57 | Likes | Partial | Titled with its count, or without a number when a complete list contradicts it. Tap opens the profile. The public list lacks follow status, so rows omit Follow. |
@@ -350,8 +350,8 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 5.13 | Keep a post offline | Done |  |
 | 5.14 | Open the original page or copy the link | Done |  |
 | 5.15 | Quote from a post | Done | The image is local. Restacking opens a draft and then the site. |
-| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. Outside pages can show the source controls and comments. Like still opens the original post on Substack. |
-| 5.17 | Like, restack and share a post | Partial | Share locally. Eligible feed posts support Like. Restack and detail likes still open the site. |
+| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. Outside pages can show the source controls and comments. Like returns to the source. It needs the exact control to stay in the reader. |
+| 5.17 | Like, restack and share a post | Partial | Share locally. Eligible feed posts and articles support Like. Restack still opens the site. |
 | 5.18 | See who reacted to a post | Partial | No Follow button in the row. |
 | 5.19 | Read and sort comments | Done |  |
 | 5.20 | Write a comment | Handoff | Copy text and finish on the site. |

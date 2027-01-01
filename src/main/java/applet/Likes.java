@@ -127,6 +127,11 @@ final class Likes {
     /** Retained lists can still draw during a refresh. Their controls cannot authorize a write. */
     private boolean live(long pass, String item, String control) {
         if (!current(pass) || !app.inFront() || app.reader.previewing() || !app.path.equals(app.reader.destination)) return false;
+        if (item.equals(app.path) && app.reader.article && !app.reader.opensCopy() && app.reader.page != null &&
+                item.equals(app.reader.page.optString("path"))) {
+            JSONObject about = app.reader.page.optJSONObject("about");
+            return about != null && about.has("liked") && !control.isEmpty() && control.equals(about.optString("likeControl"));
+        }
         var rows = app.reader.rows();
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);

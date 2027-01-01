@@ -433,9 +433,10 @@ function appendNoteThreads(replies: NoteReply[], rows: object[]) {
   for (const root of roots) append(root, 0);
 }
 
+const permalink = '[class*="permalinkHeader-"]';
 function discussion(doc: Document, path: string, rows: object[]) {
   // The underlying timeline stays mounted. Only read the permalink and its reply column.
-  const header = [...doc.querySelectorAll('[class*="permalinkHeader-"]')].find(el =>
+  const header = [...doc.querySelectorAll(permalink)].find(el =>
     [...el.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].some(a =>
       a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.split("/").pop() === path.split("/").pop()));
   if (!header || !header.parentElement) return;
@@ -474,10 +475,13 @@ function discussion(doc: Document, path: string, rows: object[]) {
       if (!seen.has(link.pathname)) {
         const text = ((reply as HTMLElement).innerText || reply.textContent || '').trim();
         const container = card.closest(replyContainer);
+        const named = container?.getAttribute('data-comment-id');
+        const control = named && link.pathname.endsWith('/c-' + named) && header.parentElement.contains(container)
+          ? likeControl(container as HTMLElement, link.pathname, 'reply') : undefined;
         if (text) replies.push({
           container: container && header.parentElement.contains(container) ? container : null,
           row: {kind: 'reply', ...byline(card, link.pathname), text: text.length > 900 ? text.slice(0, 900) + '…' : text,
-            target: link.pathname, closed: replyBlocked(card)},
+            target: link.pathname, closed: replyBlocked(card), ...(control ? {liked: control.on, likeControl: control.token} : {})},
         });
         seen.add(link.pathname);
       }
@@ -1132,16 +1136,28 @@ function unliked(card: Element, key: string): {liked?: boolean} {
 // A Like must belong to an identified item. A toolbar near a post, or the page URL, is not a binding.
 const heart = 'button[aria-label="Like"]';
 let likeNetwork = false;
-const controls = new WeakMap<HTMLButtonElement, {visit: typeof route; key: string; id: string}>();
-function likeControl(card: HTMLElement, target: string) {
+const controls = new WeakMap<HTMLButtonElement, {visit: typeof route; key: string; id: string; owner: string}>();
+type LikeOwner = 'feed' | 'note' | 'reply' | 'post';
+function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed') {
   const key = entity(target);
-  if (!likeNetwork || !/^[cp]-[1-9]\d{0,17}$/.test(key) || card.dataset.entityKey !== key ||
+  if (!likeNetwork || !/^[cp]-[1-9]\d{0,17}$/.test(key) ||
+      (kind === 'feed' && card.dataset.entityKey !== key) ||
+      (card.dataset.entityKey && card.dataset.entityKey !== key) ||
       card.parentElement?.closest('[data-entity-key]') || card.querySelector('[data-entity-key]') ||
-      card.closest('article header,aside,blockquote,form,[role="dialog"],[hidden],[inert],[aria-hidden="true"]')) return;
+      card.closest('article header,aside,blockquote,form,[hidden],[inert],[aria-hidden="true"]')) return;
+  const modal = card.closest('[role="dialog"]');
+  if (kind === 'feed' && modal) return;
+  if (kind === 'reply' && (card.dataset.commentId !== key.slice(2) ||
+      card.querySelector('[data-comment-id]') || card.querySelectorAll('.FeedProseMirror').length !== 1)) return;
+  if (kind === 'post') {
+    const bodies = card.querySelectorAll('.available-content .body.markup');
+    if (bodies.length !== 1 || !onView(bodies[0]) || entity(inboxRoutes.get(articleSource(bodies[0]))) !== key) return;
+  }
   const buttons = card.querySelectorAll<HTMLButtonElement>(heart);
   const button = buttons[0], fact = facts.get(key);
   if (buttons.length !== 1 || !fact || !button.className ||
-      button.closest('a,form,blockquote,[role="dialog"],[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.FeedProseMirror') ||
+      button.closest('[role="dialog"]') !== modal ||
+      button.closest('a,form,blockquote,[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.FeedProseMirror,.body.markup,.comment-content') ||
       button.matches(':disabled') || !onView(button)) return;
   const note = key.startsWith('c-');
   // Discard contradictory IDs, quoted items, and article previews with their own controls.
@@ -1151,25 +1167,58 @@ function likeControl(card: HTMLElement, target: string) {
   }
   const items = new Set<string>();
   for (const link of card.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-    if (link.closest('.FeedProseMirror,blockquote,[hidden],[aria-hidden="true"]')) continue;
+    if (link.closest('.FeedProseMirror,.body.markup,blockquote,[hidden],[aria-hidden="true"]')) continue;
     const post = publicationPost(link);
     if (link.origin === 'https://substack.com' && notePath.test(link.pathname)) items.add(link.pathname);
     else if (postNumber(link)) items.add('/home/post/p-' + postNumber(link));
     else if (post) items.add(inboxRoutes.get(post) || '?');
   }
-  if (items.size !== 1 || !items.has(target)) return;
+  if (items.size !== 1 || !items.has(kind === 'post' ? '/home/post/' + key : target)) return;
   const active = [button, ...button.querySelectorAll('[class]')].some(
     part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? ''));
   const pressed = button.getAttribute('aria-pressed');
-  if (pressed !== null && pressed !== String(active)) return;
-  const on = fact.liked ?? (typeof fact.likes === 'number' && !('likedAt' in fact) && !active ? false : undefined);
-  if (typeof on !== 'boolean' || on !== active) return;
+  if (pressed !== null && pressed !== 'true' && pressed !== 'false' || active && pressed === 'false') return;
+  const marked = active || pressed === 'true';
+  // Only the observed feed layout treats an omitted reaction plus an inactive button as unliked.
+  const absent = (kind === 'feed' || pressed === 'false') && typeof fact.likes === 'number' && !('likedAt' in fact) && !marked;
+  const on = fact.liked ?? (absent ? false : undefined);
+  if (typeof on !== 'boolean' || on !== marked) return;
   let token = controls.get(button);
-  if (!token || token.visit !== route || token.key !== key) {
-    token = {visit: route, key, id: crypto.randomUUID()};
+  if (!token || token.visit !== route || token.key !== key || token.owner !== reader) {
+    token = {visit: route, key, id: crypto.randomUUID(), owner: reader};
     controls.set(button, token);
   }
   return {button, on, token: token.id};
+}
+
+// A permalink can leave the old feed mounted underneath it. Scope the lookup to this layer every time.
+function findLike(doc: Document, target: string) {
+  const key = entity(target), here = doc.location.pathname;
+  if (!/^[cp]-[1-9]\d{0,17}$/.test(key)) return;
+  let selector = '[data-entity-key="' + key + '"]', kind: LikeOwner = 'feed';
+  if (notePath.test(here)) {
+    if (here === target) { kind = 'note'; selector = permalink; }
+    else if (notePath.test(target)) {
+      kind = 'reply';
+      selector = '[data-comment-id="' + key.slice(2) + '"]';
+    } else return;
+  } else if (entity(here)) {
+    if (here !== target || !key.startsWith('p-')) return;
+    kind = 'post';
+    selector = doc.querySelector(viewer + ' article') ? viewer + ' article' : 'article';
+  }
+  const owners = doc.querySelectorAll<HTMLElement>(selector);
+  if (owners.length !== 1 || !onView(owners[0])) return;
+  const card = owners[0];
+  if ([...doc.querySelectorAll('dialog[open],[aria-modal="true"]')].some(modal => !modal.contains(card))) return;
+  if (kind === 'reply') {
+    const headers = doc.querySelectorAll(permalink);
+    if (headers.length !== 1 || !headers[0].parentElement?.contains(card) || headers[0].contains(card) ||
+        ![...headers[0].querySelectorAll<HTMLAnchorElement>('a[href]')].some(link =>
+          link.origin === 'https://substack.com' && link.pathname === here && !link.closest('.FeedProseMirror'))) return;
+  }
+  const found = likeControl(card, target, kind);
+  if (found) return {...found, selector: selector + ' ' + heart};
 }
 
 type Like = {target: string; submissionId: string; attemptId: string; owner: string; on: boolean;
@@ -1365,6 +1414,7 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
   } else if (person?.[1] === 'posts') {
     data.overflow = true;
   } else if (notePath.test(path)) {
+    readFacts(doc);
     data.closed = discussion(doc, path, data.rows) ?? true;
     data.overflow = true;
   } else if (body && /^\/(home|inbox)\/post\//.test(path)) {
@@ -1529,6 +1579,8 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
   const about = facts.get(entity(path)) ?? (person && personOf(path.split('/')[1].slice(1)));
   if (about) {
     const {at, ...known} = about;
+    const control = entity(path) && data.rows.length ? findLike(doc, path) : undefined;
+    if (control) Object.assign(known, {likeControl: control.token, liked: control.on});
     Object.assign(data, {about: person && blocks?.has(Number(about.id)) ? {...known, blocked: true} : known});
   }
   // Offer continuation only when the signed-in document contains another row.
@@ -1625,26 +1677,20 @@ startAgent(definePageModule({
     setLiked({document: doc}, args) {
       const {target, submissionId, attemptId, item, on, source} = args;
       const account = owner(doc);
-      if (!account || doc.location.origin !== 'https://substack.com' ||
+      if (!account || account !== reader || doc.location.origin !== 'https://substack.com' ||
           typeof on !== 'boolean' || typeof item !== 'string' || !/^[cp]-[1-9]\d{0,17}$/.test(target) ||
           entity(item) !== target || plain(doc.location.pathname) !== source) throw new Error('Item moved');
-      const selector = '[data-entity-key="' + target + '"]';
-      const find = () => {
-        if (doc.querySelector('dialog[open],[aria-modal="true"]')) return;
-        const cards = doc.querySelectorAll<HTMLElement>(selector);
-        if (cards.length === 1 && onView(cards[0])) return likeControl(cards[0], item);
-      };
-      const initial = find();
+      const initial = findLike(doc, item);
       if (!initial || initial.token !== args.control) throw new Error('No verified Like control');
       if (initial.on === on) return {satisfied: true};
       let request: Like | undefined;
       return {
-        steps: [{op: 'click', target: {css: selector + ' ' + heart}, timeoutMs: 2200}],
+        steps: [{op: 'click', target: {css: initial.selector}, timeoutMs: 2200}],
         guard(element: Element | null, completed: number) {
           if (completed || request || !element || element !== initial.button || account !== owner(doc) ||
               doc.location.origin !== 'https://substack.com' || plain(doc.location.pathname) !== source) return false;
-          const now = find();
-          if (now?.button !== element || now.token !== initial.token || now.on === on) return false;
+          const now = findLike(doc, item);
+          if (now?.button !== element || now.token !== initial.token || now.selector !== initial.selector || now.on === on) return false;
           request = {target, submissionId, attemptId, owner: account, on, started: Date.now()};
           likes.set(target, request);
           if (likes.size > 128) likes.delete(likes.keys().next().value!);

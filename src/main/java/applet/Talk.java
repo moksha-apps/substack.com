@@ -259,7 +259,7 @@ final class Talk {
             kit.tap(box, open);
             return box;
         }
-        // Likes and restacks open the comment on Substack.
+        // Only an identified live Note reply can offer its own Like action.
         if (live && row.has("target")) box.addView(reader.cards.actions(row, true));
         else if (row.has("target")) {
             LinearLayout line = kit.row();
