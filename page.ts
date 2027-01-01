@@ -135,8 +135,9 @@ function belongsTo(card: Element, child: Element) {
   return child.closest('[data-entity-key]') === card.closest('[data-entity-key]');
 }
 
+const noteBodies = ['.FeedProseMirror', '[class*="feedCommentBody-"]'];
 function noteBody(card: Element) {
-  for (const selector of ['.FeedProseMirror', '[class*="feedCommentBody-"]']) {
+  for (const selector of noteBodies) {
     const found = [...card.querySelectorAll<HTMLElement>(selector)].find(body =>
       belongsTo(card, body) && !body.querySelector('[data-entity-key]') && onView(body));
     if (found) return found;
@@ -155,13 +156,14 @@ function artwork(container: Element) {
   return {};
 }
 
+const attachedLink = 'a[href*="/p/"]';
 /**
  * The links of the one post a note shows below its words. A link in the words is something the writer mentions, so it is
  * never that post, and neither is what a note inside this one shows. Only links that lead to a post itself count. Two
  * posts can't be told apart, and then there is none.
  */
 function attachedPost(item: Element) {
-  const links = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]')].filter(link =>
+  const links = [...item.querySelectorAll<HTMLAnchorElement>(attachedLink)].filter(link =>
     belongsTo(item, link) && !link.closest('.FeedProseMirror') && publicationPost(link) && onView(link));
   const posts = new Set(links.map(publicationPost));
   return {links, address: posts.size === 1 ? [...posts][0] : ''};
@@ -339,8 +341,9 @@ function episodeSeconds(text: string) {
   return parts.reduce((seconds,n)=>seconds*60+n,0);
 }
 
+const timeSelector = 'time[datetime]';
 function timestamp(card: Element) {
-  const times = [...card.querySelectorAll<HTMLTimeElement>('time[datetime]')].filter(time => belongsTo(card, time));
+  const times = [...card.querySelectorAll<HTMLTimeElement>(timeSelector)].filter(time => belongsTo(card, time));
   if (times.length !== 1 || !times[0].getClientRects().length) return {};
   const stamp = Date.parse(times[0].dateTime);
   return {when: times[0].innerText.trim().slice(0, 22), stamp: Number.isFinite(stamp) ? stamp : 0};
@@ -376,12 +379,12 @@ function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {
 }
 
 function pollPreview(container: Element, entity?: Element | null) {
-  const groups = [...container.querySelectorAll<HTMLElement>('[data-testid="poll"],[role="radiogroup"][aria-label*="poll" i]')]
+  const groups = [...container.querySelectorAll<HTMLElement>(pollGroups)]
     .filter(group => (entity === undefined || group.closest('[data-entity-key]') === entity) &&
       group.getClientRects().length && !group.closest('[hidden],[inert],[aria-hidden="true"]'));
   if (groups.length !== 1) return undefined;
   const group = groups[0];
-  const choices = [...group.querySelectorAll<HTMLElement>('[role="radio"],[data-testid="poll-option"]')]
+  const choices = [...group.querySelectorAll<HTMLElement>(pollOptions)]
     .filter(item => (entity === undefined || item.closest('[data-entity-key]') === entity) &&
       item.getClientRects().length && !item.closest('[hidden],[inert],[aria-hidden="true"]'));
   if (choices.length < 2 || choices.length > 12) return undefined;
@@ -389,6 +392,9 @@ function pollPreview(container: Element, entity?: Element | null) {
   if (options.some(label => !label) || new Set(options).size !== options.length) return undefined;
   return {kind:'poll', options, closed:group.matches('[data-closed="true"]')};
 }
+
+const pollGroups = '[data-testid="poll"],[role="radiogroup"][aria-label*="poll" i]';
+const pollOptions = '[role="radio"],[data-testid="poll-option"]';
 
 function replyBlocked(container: Element) {
   return container.matches('[data-replies-disabled="true"]') ||
@@ -1156,8 +1162,14 @@ const postHeart = 'button:is([aria-label="Like"],[aria-label="Unlike"],[aria-lab
 function layoutStyles(value: string | null) {
   return value?.match(/(?:^|;)\s*(?:display|visibility|content-visibility)\s*:[^;]*/gi)?.join(';') ?? '';
 }
-const layoutItems = '[data-entity-key],[role="tablist"],[role="tab"],a.reader2-inbox-post,.FeedProseMirror,' +
-  'article .available-content .body.markup,button[aria-label="Comment"],' + postHeart;
+// Keep hidden candidates in this list. A visible card can gain a body, link or poll independently.
+const layoutItems = [
+  '[data-entity-key]', '[role="tablist"]', '[role="tab"]', 'a.reader2-inbox-post', ...noteBodies,
+  '[data-entity-key] ' + attachedLink, timeSelector, pollGroups, ':is(' + pollGroups + ') :is(' + pollOptions + ')',
+  ':is([data-entity-key],.reader2-page-body) a:is([href*="/@"],[href*="/profile/"])',
+  'a[href*="/inbox/podcasts/"]', 'article .available-content .body.markup', 'article :is(.post-subtitle,.subtitle)',
+  'button[aria-label="Comment"]', postHeart, permalink, viewer,
+].join(',');
 // Losing a selector can also drop an item or change its access without a visibility change.
 const readerClasses = new Set([
   'FeedProseMirror', 'reader2-inbox-post', 'reader2-page-body', 'post-ufi', 'post-header', 'available-content',
@@ -2054,22 +2066,26 @@ startAgent(definePageModule({
         let timer: number | undefined;
         // Class names can hide an entire subtree. Sample affected controls at most once per
         // batch and keep only weak references between batches. The first observation is a read.
+        const accountList = document.location.pathname === '/chat' || document.location.pathname === '/activity';
+        const candidates = accountList ? layoutItems + ',:is(main,[role="main"]) a[href]' : layoutItems;
         const layout = new Set<Element>();
-        let shown = new WeakMap<Element, boolean>();
+        let shown = new WeakMap<Element, number>();
         let checkingLayout = false;
         function visibilityChanged() {
           let changed = false;
           const affected = new Set<Element>();
           for (const node of layout) {
             if (!node.isConnected) continue;
-            const item = node.closest(layoutItems);
+            const item = node.closest(candidates);
             if (item) affected.add(item);
-            for (const child of node.querySelectorAll(layoutItems)) affected.add(child);
+            for (const child of node.querySelectorAll(candidates)) affected.add(child);
           }
           for (const item of affected) {
-            const visible = onView(item);
-            if (shown.get(item) !== visible) changed = true;
-            shown.set(item, visible);
+            // A timestamp, chat link or poll option needs its own box. A Note can also
+            // show through a child when its wrapper uses display: contents.
+            const state = (onView(item) ? 1 : 0) + (item.getClientRects().length ? 2 : 0);
+            if (shown.get(item) !== state) changed = true;
+            shown.set(item, state);
           }
           return changed;
         }
@@ -2114,6 +2130,9 @@ startAgent(definePageModule({
           // Classify them separately so neither forces a read of the entire article.
           const changed = changes.some(change => {
             const node = change.target;
+            if (change.attributeName === 'data-testid' && node instanceof Element)
+              return [change.oldValue, node.getAttribute('data-testid')].some(value =>
+                value === 'poll' || value === 'poll-option' || value === 'paywall');
             if (change.attributeName === 'style' && node instanceof Element) {
               if (layoutStyles(change.oldValue) !== layoutStyles(node.getAttribute('style'))) layout.add(node);
               return false;
@@ -2144,7 +2163,7 @@ startAgent(definePageModule({
         observer.observe(document, { childList: true, subtree: true, characterData: true,
           attributes: true, attributeOldValue: true, attributeFilter: [
             'href', 'id', 'type', 'src', 'srcset', 'alt', 'datetime', 'role', 'class', 'style', 'data-entity-key',
-            'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled',
+            'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'data-testid', 'disabled',
             'data-replies-disabled', 'data-post-id', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id',
             'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall',
             'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed', 'hidden', 'inert', 'aria-hidden',
