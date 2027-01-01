@@ -61,7 +61,7 @@ Preserve paragraph order, inline emphasis, links, headings, lists, quotes, code,
 
 ## Conversations, writing and settings
 
-Chat at /chat has Search chats, New message, Collapse inbox, All, Direct, Subscriber Chats and Unread. Send message appears in the initial view. Verify the selected recipient or publication, membership and thread before sending. Do not infer delivery from clearing the input. Activity at /activity has All, Replies and Restacks. Check unread changes upon opening before promising read-state controls.
+Chat at /chat has Search chats, New message, Collapse inbox, All, Direct, Subscriber Chats and Unread. Send message appears in the initial view. The applet's chooser only lists identified threads already visible to that account. It rechecks the selected thread's unique address and name before opening its own draft. A missing recipient or message delivery requires the website. Verify the selected recipient or publication, membership and thread before sending. Do not infer delivery from clearing the input. Activity at /activity has All, Replies and Restacks. Check unread changes upon opening before promising read-state controls.
 
 Create offered Note, Article, Video and Podcast. Create a note on the profile opened an editor with a prompt, Drafts, draft search, emoji, poll, scheduling, more options, Cancel and Post. Keep draft selection separate from a new Note. Check attachment processing, audience, scheduling timezone and discard warnings before publishing. The observed settings offered Start a Substack. A publication dashboard, approval roles, distribution, previews, paid settings and final publication have not been verified.
 

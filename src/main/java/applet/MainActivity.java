@@ -853,6 +853,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
+        pendingMessage = null;
         likes.release();
         if (linked != null) linked.revoke();
         unsettle();
@@ -1029,9 +1030,23 @@ public final class MainActivity extends ComponentActivity {
         return "/chat".equals(target) || "/activity".equals(target);
     }
 
-    void openConfirmed(String target) {
+    private MessagePicker pendingMessage;
+
+    void openConfirmed(String target, String shared) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
-        history.clear();
+        String sourceOwner = observedScope;
+        if (shared == null) history.clear();
+        else {
+            if (!target.equals("/chat") || !isDetail(shared) || shared.length() > 2048 || sourceOwner == null ||
+                    !reader.proven() || !inFront() || !current(generation) || reader.previewing()) {
+                reader.notice(Shelf.UNCONFIRMED);
+                return;
+            }
+            if (!sensitive(path)) {
+                if (history.size() == 24) history.removeFirst();
+                history.addLast(path);
+            }
+        }
         away = due = null;
         trip = null;
         closeDownloads();
@@ -1040,6 +1055,8 @@ public final class MainActivity extends ComponentActivity {
         way(true);
         proofAttempts = recoveryAttempts = 0;
         read(true, true);
+        if (shared != null && target.equals(path) && current(generation))
+            pendingMessage = new MessagePicker(this, sourceOwner, shared);
     }
 
     void navigate(String target) { navigate(target, false); }
@@ -1837,6 +1854,11 @@ public final class MainActivity extends ComponentActivity {
                             askAgain();
                             oldChange();
                             copySaves();
+                            if (pendingMessage != null) {
+                                MessagePicker picker = pendingMessage;
+                                pendingMessage = null;
+                                picker.show();
+                            }
                         });
                         if (firstProof && shut) { goOn(); askAgain(); }
                         copySaves();
@@ -2033,16 +2055,19 @@ public final class MainActivity extends ComponentActivity {
         return false;
     }
 
-    void writeReply(String id) {
+    void writeReply(String id) { writeReply(id, null); }
+
+    void writeReply(String id, MessagePicker picker) {
         long ticket = generation;
         JSONObject selected = reader.talk.selected(id);
         if (selected == null || !current(ticket)) return;
         worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && sameComment(id, selected)) withReply(id, null);
+            if (current(ticket) && sameComment(id, selected) && (picker == null || picker.accepts(id, selected)))
+                withReply(id, null, picker);
         }));
     }
 
-    void reviewReply(String id, Panel editor) { withReply(id, editor); }
+    void reviewReply(String id, Panel editor) { withReply(id, editor, null); }
 
     static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
     /** Where the private draft for one reply is kept. */
@@ -2054,7 +2079,7 @@ public final class MainActivity extends ComponentActivity {
 
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
-    private void withReply(String id, Panel editor) {
+    private void withReply(String id, Panel editor, MessagePicker picker) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
@@ -2071,7 +2096,12 @@ public final class MainActivity extends ComponentActivity {
                 if (!editor.isShowing()) return;
                 site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
             } else if (!heldBack()) {
-                reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker, () -> failedDraft = owner);
+                if (picker != null) {
+                    if (!chat || !picker.accepts(id, selected)) return;
+                    picker.close();
+                }
+                reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker,
+                    () -> failedDraft = owner, picker == null ? "" : picker.link());
             }
         }, main);
     }

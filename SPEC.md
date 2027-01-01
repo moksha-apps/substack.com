@@ -20,7 +20,7 @@ Tap a byline for a profile, a Note for its discussion or an embedded post for th
 
 Open replies, sort by Top, Newest or Oldest and follow nested conversations. A missing Note and a Note with no replies have different states. Start a local reply of up to 5,000 characters, add emoji or a link and choose whether to keep unfinished text on exit. Copy the words and finish attachments and submission on the site. Check the thread before retrying.
 
-Likes and restacks can open lists of people. Incomplete lists can show a warning. A complete list can displace an inconsistent count. On eligible feed cards, tap the heart and review the item before choosing Like or Remove like. The applet confirms only an explicit result for that item or a matching fresh read. An unresolved change shows a warning on the heart. Tap to check or acknowledge it after reviewing the item. Neither action sends the request again. Other hearts, restack, undo a restack, follow, mute, block, report, scan for AI text and owner actions such as editing, pinning and deleting open the site. A quote can start a local Note. Copy a link, share through Android, make an image or open Substack for an embed or message.
+Likes and restacks can open lists of people. Incomplete lists can show a warning. A complete list can displace an inconsistent count. On eligible feed cards, tap the heart and review the item before choosing Like or Remove like. The applet confirms only an explicit result for that item or a matching fresh read. An unresolved change shows a warning on the heart. Tap to check or acknowledge it after reviewing the item. Neither action sends the request again. Other hearts, restack, undo a restack, follow, mute, block, report, scan for AI text and owner actions such as editing, pinning and deleting open the site. A quote can start a local Note. Copy a link, share through Android, make an image or prepare a message for a chat. Embeds still open Substack.
 
 ## 3. Explore and search
 
@@ -74,7 +74,7 @@ Import the loaded part of the website list, choose a category, stop or continue 
 
 Chat warns once per owner before loading because a visit can mark messages read. Cancel stays on the current page. All, Direct, Subscriber and Unread filter the loaded conversations. Dots indicate unread state. Search names and previews. Empty, nothing unread, no matches and failure have different exits.
 
-Tap a conversation to open the website. Hold a supported row for options, including a local message draft. Copy and paste into the intended thread. New message opens recipient selection on Substack. Requests, membership, paid access, threads, attachments, voice messages, reactions, delivery, deletion, muting and leaving remain there. A cleared editor does not establish delivery.
+Tap a conversation to open the website. Hold a supported row for options, including a local message draft. Copy and paste into the intended thread. New message searches the loaded conversation names. Send as message starts the same chooser from a Note or post and keeps the original page in Back history. The selected conversation must still have the same address and title under the verified owner. One person or group at a time can receive a private draft. The applet fills an empty draft with the link. Adding it to earlier words requires a separate tap. The site handles new recipients and delivery. Requests, membership, paid access, threads, attachments, voice messages, reactions, delivery, deletion, muting and leaving remain there. A cleared editor does not establish delivery.
 
 ## 9. Activity
 

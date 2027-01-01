@@ -189,7 +189,7 @@ final class Bars {
             case 3 -> {
                 first = finds("Search chats");
                 second = waits("compose", "New message", () -> app.owner() != null, Shelf.UNCONFIRMED,
-                    () -> app.verifiedVisit(null, "Choose New message and check the recipient before sending"));
+                    reader.menus::newMessage);
             }
             case 4 -> second = kit.icon("gear", "Alerts", kit.p.ink, reader::alerts);
             default -> { }

@@ -4,8 +4,8 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Screens | 169 | 120 | 17 | 92 | 398 |
-| Flows | 42 | 44 | 5 | 29 | 120 |
+| Screens | 169 | 122 | 16 | 91 | 398 |
+| Flows | 42 | 46 | 5 | 27 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
 
@@ -39,6 +39,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 - [ ] Check the restricted states listed below with eligible site data. Prioritize populated notifications, paid access, message requests, publication controls and settings beyond email verification. Record only the structure. Confirm the selected item and available return path before adding a native state.
 - [ ] In Saved and Shelf check selection, category movement, duplicate imports, stop and resume, backup restore at capacity, missing originals, clearing and Undo. Compare notes and totals before and after restart. In Poster and Photo check saving a Note image, canceling the older file picker and interrupting a share. A failed export must never report success.
+- [ ] Choose Send as message on a Note and on an article. Check the first Chat visit prompt, a canceled picker, two chats with the same name, a removed thread, a full draft and a switch of account. Back should return to the original page. Nothing sends automatically.
 - [ ] In NoteDraft, Talk and ArticleDraft check a missing parent, interrupted typing, version restore, email text, cursor, counts, leaving settings and returning from the website. Keep an uncertain copy available. Check the destination manually before trying again.
 - [ ] Verify each partial row below against its missing outcome. Retain a handoff when the website owns the decision. Only change a row to done when the reader can complete the stated action and recover from cancellation or failure.
 
@@ -138,7 +139,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 37 | Who liked | Partial | Names people. The tab drops its number when a complete list contradicts it. The public list lacks follow status, so rows omit Follow. |
 | 38 | Share | Partial | No row of people to send it to. |
 | 39 | Link copied | Done |  |
-| 40 | Send as message | Blocked | Site control |
+| 40 | Send as message | Partial | Choose one existing chat. New people and delivery still require the site. |
 | 41 | Message sent | Blocked | Site control |
 | 42 | Embed code | Handoff | Open the site for the embed code. |
 | 43 | Save as image | Done |  |
@@ -176,7 +177,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 2.11 | Restack a note | Handoff | Finish on Substack. |
 | 2.12 | See who reacted | Partial | No Follow button in the row. |
 | 2.13 | Share a note | Partial | No recipient shortcuts in the share menu. |
-| 2.14 | Send something as a message | Blocked | Site control |
+| 2.14 | Send something as a message | Partial | Search chats, choose one and prepare a draft with the link. Paste and send on the site. |
 | 2.15 | Save a note as an image | Done |  |
 | 2.16 | Use the menu on someone's note | Partial | Mute, Block, Report and AI scan finish on Substack's page. |
 | 2.17 | Check a note for AI text | Blocked | Site control |
@@ -489,11 +490,11 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 09 | Message requests | Blocked | Chat access |
 | 10 | Search | Partial | Searches the names and last lines in the loaded list, not whole messages. |
 | 11 | Nothing found | Partial | Searches the names and last lines in the loaded list, not whole messages. |
-| 12 | New message | Partial | Opens Substack to choose the person. |
+| 12 | New message | Partial | Search existing conversations. New recipients still need the website. |
 | 13 | A request | Blocked | Chat access |
 | 14 | New, empty | Blocked | Chat access |
 | 15 | Direct message | Blocked | Chat access |
-| 16 | Writing | Handoff | Copy text and finish on the site. |
+| 16 | Writing | Partial | Edit a local message or add a link without replacing a draft. Paste it into the selected thread on the site. |
 | 17 | Sent | Blocked | Chat access |
 | 18 | Not sent | Blocked | Chat access |
 | 19 | Reaction added | Blocked | Chat access |
@@ -517,7 +518,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | Flow | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
 | 8.1 | Start a direct message | Blocked | Chat access |
-| 8.2 | Send a message | Blocked | Chat access |
+| 8.2 | Send a message | Partial | Draft and select one existing chat. Delivery and confirmation still need the website. |
 | 8.3 | Attach something | Blocked | Chat access |
 | 8.4 | Send a voice message | Blocked | Chat access |
 | 8.5 | React to or act on a message | Blocked | Chat access |

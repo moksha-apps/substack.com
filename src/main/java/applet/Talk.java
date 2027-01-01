@@ -360,7 +360,7 @@ final class Talk {
     /** The applet goes to the back. What was typed since the last pause is written now. */
     void flush() { if (editing()) flush.run(); }
 
-    void compose(String id, SharedPreferences drafts, String key, java.util.concurrent.Executor worker, Runnable failure) {
+    void compose(String id, SharedPreferences drafts, String key, java.util.concurrent.Executor worker, Runnable failure, String link) {
         JSONObject row = selected(id);
         if (row == null || editing()) return;
         Kit kit = reader.kit;
@@ -490,6 +490,27 @@ final class Talk {
                 .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
                 .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();
         };
+        if (chat && !link.isBlank()) {
+            if (input.length() == 0) {
+                input.setText(link);
+                input.setSelection(input.length());
+            } else if (!java.util.Arrays.asList(input.getText().toString().split("\\s+")).contains(link)) {
+                // Keep the earlier draft exactly as written until the person chooses to append the link.
+                LinearLayout attach = kit.column();
+                attach.addView(kit.note(link));
+                attach.addView(kit.button("Add link to this draft", Kit.Look.OUTLINED, () -> {
+                    if (!pen.acts(input)) return;
+                    if (input.length() + link.length() + (input.length() > 0 ? 2 : 0) > 5000) {
+                        status.setText("Make room for the whole link first. Your draft is unchanged.");
+                        return;
+                    }
+                    input.append((input.length() == 0 ? "" : "\n\n") + link);
+                    input.setSelection(input.length());
+                    attach.setVisibility(View.GONE);
+                }));
+                panel.addView(attach, 1);
+            }
+        }
         editor.show();
         if (held != null) input.postDelayed(save, 450);
         Keys.open(input, Motion.PAGE);
