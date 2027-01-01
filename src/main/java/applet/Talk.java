@@ -308,6 +308,7 @@ final class Talk {
     JSONObject selected(String id) {
         if (reader.page == null) return null;
         JSONArray rows = reader.rows();
+        if (rows == null || reader.previewing() || reader.opensCopy()) return null;
         boolean chat = reader.destination.equals("/chat") && MainActivity.chatThread(id);
         boolean closed = reader.page.optBoolean("closed");
         try {
@@ -315,7 +316,7 @@ final class Talk {
                 JSONObject match = null;
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject row = rows.optJSONObject(i);
-                    if (!id.equals(row.optString("target"))) continue;
+                    if (row == null || !id.equals(row.optString("target"))) continue;
                     if (match != null || row.optBoolean("closed") ||
                             !(chat ? "accountLink" : "reply").equals(row.optString("kind"))) return null;
                     match = row;
@@ -329,6 +330,7 @@ final class Talk {
                 String author = "", excerpt = "";
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject block = rows.optJSONObject(i);
+                    if (block == null) continue;
                     String kind = block.optString("kind");
                     if ("byline".equals(kind)) author = block.optString("author");
                     if (excerpt.isEmpty() && (kind.equals("title") || kind.equals("p") || kind.equals("item"))) excerpt = block.optString("text");
@@ -353,8 +355,10 @@ final class Talk {
 
     boolean hasDraft(String id) {
         String owner = app.owner();
-        return owner != null && Prefs.of(app, "replies-" + owner)
-            .contains(MainActivity.replyKey(reader.destination, id));
+        if (owner == null) return false;
+        SharedPreferences drafts = Prefs.of(app, "replies-" + owner);
+        String key = MainActivity.replyKey(reader.destination, id);
+        return drafts.contains(key) || drafts.contains(ReplyReview.marker(key));
     }
 
     /** The applet goes to the back. What was typed since the last pause is written now. */
@@ -398,28 +402,11 @@ final class Talk {
             .setMessage("Write your words here first. Then copy them and open Substack, where you paste them, add the photo and send.")
             .setNegativeButton("Keep writing", null).show()));
         panel.addView(tools);
-        Panel[] shown = new Panel[1];
         Runnable[] leave = new Runnable[1], after = new Runnable[1];
         java.util.function.Consumer<Runnable>[] keep = new java.util.function.Consumer[1];
-        TextView review = kit.button(chat ? "Copy and open chat" : "Copy and reply", null, Kit.Look.FILLED, true, () -> {
-            JSONObject live = selected(id);
-            if (live == null || !author.equals(live.optString("author", "Comment")) || !excerpt.equals(live.optString("text"))) {
-                status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
-                return;
-            }
-            keep[0].accept(() -> {
-                // The page can change while the phone writes.
-                JSONObject now = selected(id);
-                if (now == null || !author.equals(now.optString("author", "Comment")) || !excerpt.equals(now.optString("text"))) {
-                    status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
-                    return;
-                }
-                reader.menus.copy(input.getText().toString(), null);
-                app.reviewReply(id, shown[0]);
-            });
-        });
-        Panel editor = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE)
-            .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review)).setView(kit.scroll(panel))
+        ReplyReview review = new ReplyReview(reader, id, row, drafts, key, worker, input, status, then -> keep[0].accept(then));
+        Panel editor = reader.readerDialog().kind(Panel.Kind.PAGE)
+            .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review.button)).setView(kit.scroll(panel))
             .setBack(() -> { leave[0].run(); return true; }).create();
         reader.contents = editor;
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
@@ -449,6 +436,7 @@ final class Talk {
                     }
                     changed[0] = !saved;
                     status.setText(saved ? "Saved on this phone. Nothing sent." : "Couldn't save. The text is still here. Copy it, or try again.");
+                    if (saved && drafts.contains(ReplyReview.marker(key))) status.setText("Draft saved. Check the earlier copy before sending.");
                     if (saved && next != null) next.run();
                 });
             });
@@ -459,8 +447,6 @@ final class Talk {
             after[0] = then;
             save.run();
         };
-        Runnable enable = () -> Kit.enable(review, !input.getText().toString().isBlank());
-        enable.run();
         input.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -471,7 +457,7 @@ final class Talk {
                 changed[0] = true;
                 // Copying waited for the words as they were. New ones need a new tap.
                 after[0] = null;
-                enable.run();
+                review.changed();
                 input.removeCallbacks(save);
                 input.postDelayed(save, 450);
             }
@@ -486,8 +472,10 @@ final class Talk {
         leave[0] = () -> {
             if (input.getText().toString().isBlank()) { editor.dismiss(); return; }
             reader.readerDialog().setTitle(chat ? "Keep this message?" : "Keep this reply?")
-                .setMessage("It can wait on this phone until you come back.")
-                .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
+                .setMessage(drafts.contains(ReplyReview.marker(key))
+                    ? "Clearing the current text keeps the earlier copy until you review the conversation."
+                    : "It can wait on this phone until you come back.")
+                .setNegativeButton(drafts.contains(ReplyReview.marker(key)) ? "Clear current text" : "Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
                 .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();
         };
         if (chat && !link.isBlank()) {

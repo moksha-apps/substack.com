@@ -4,8 +4,8 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Screens | 169 | 123 | 15 | 91 | 398 |
-| Flows | 42 | 46 | 5 | 27 | 120 |
+| Screens | 169 | 126 | 12 | 91 | 398 |
+| Flows | 42 | 48 | 3 | 27 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
 
@@ -39,6 +39,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 - [ ] Check the restricted states listed below with eligible site data. Prioritize populated notifications, paid access, message requests, publication controls and settings beyond email verification. Record only the structure. Confirm the selected item and available return path before adding a native state.
 - [ ] In Saved and Shelf check selection, category movement, duplicate imports, stop and resume, backup restore at capacity, missing originals, clearing and Undo. Compare notes and totals before and after restart. In Poster and Photo check saving a Note image, canceling the older file picker and interrupting a share. A failed export must never report success.
+- [ ] Open a Note reply, comment and chat draft. Cancel Review and verify the clipboard stays unchanged. Change owner, edit while saving and interrupt before opening the site. Reopen the same target and check that earlier words and delivery uncertainty survive. Checking again must leave the clipboard untouched. Never send a live message during this check.
 - [ ] Choose Send as message on a Note and on an article. Check the first Chat visit prompt, a canceled picker, two chats with the same name, a removed thread, a full draft and a switch of account. Back should return to the original page. Nothing sends automatically.
 - [ ] In NoteDraft, Talk and ArticleDraft check a missing parent, interrupted typing, version restore, email text, cursor, counts, leaving settings and returning from the website. Keep an uncertain copy available. Check the destination manually before trying again.
 - [ ] Verify each partial row below against its missing outcome. Retain a handoff when the website owns the decision. Only change a row to done when the reader can complete the stated action and recover from cancellation or failure.
@@ -115,7 +116,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 13 | Signed out by the site | Done |  |
 | 14 | Applet needs an update | Blocked | Missing data. A changed page can't be told from a slow one. The applet shows that Substack didn't answer, and Site check shows details. |
 | 15 | Original page | Partial | Back returns from the site. The platform owns the browser bar. |
-| 16 | Note and replies | Handoff | Copy text and finish on the site. |
+| 16 | Note and replies | Partial | Read, sort and draft a reply here. Paste and send on Substack. |
 | 17 | Sort replies | Done |  |
 | 18 | No replies yet | Done |  |
 | 19 | Note is gone | Done |  |
@@ -123,8 +124,8 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 21 | Photo saved | Done |  |
 | 22 | Video note | Partial | The applet offers the website for video. |
 | 23 | Voted in a poll | Blocked | Site control |
-| 24 | Empty reply | Partial | Insert emoji and links locally. Copy and reply opens the site for photos and sending. |
-| 25 | Writing | Handoff | Copy text and finish on the site. |
+| 24 | Empty reply | Partial | Insert emoji and links locally. Review the draft before opening the site for photos and sending. |
+| 25 | Writing | Partial | Review the Note and your text here. Paste and send on Substack. |
 | 26 | With a photo | Blocked | Editor |
 | 27 | Leave the reply? | Partial | Choose whether to keep the draft. Attach the photo on Substack. |
 | 28 | Reply sent | Blocked | Editor |
@@ -172,7 +173,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 2.6 | Look at a photo and save it | Done |  |
 | 2.7 | Watch a video note | Partial | The applet offers the website for video. |
 | 2.8 | Vote in a poll | Blocked | Site control |
-| 2.9 | Reply to a note | Handoff | Copy text and finish on the site. |
+| 2.9 | Reply to a note | Partial | Draft, review and check earlier copies here. Paste and send on Substack. |
 | 2.10 | Like a note | Partial | A feed Note or its detail needs a matching permalink, state and control. Check both Like and Remove like on the phone. |
 | 2.11 | Restack a note | Handoff | Finish on Substack. |
 | 2.12 | See who reacted | Partial | No Follow button in the row. |
@@ -327,7 +328,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 62 | None yet | Done |  |
 | 63 | Comments are closed | Done |  |
 | 64 | Paid subscribers only | Done |  |
-| 65 | Write a comment | Handoff | Copy text and finish on the site. |
+| 65 | Write a comment | Partial | Review a local draft against its parent. Paste and send on Substack. |
 | 66 | Posted | Blocked | Editor |
 | 67 | Someone's comment | Partial | Mute and Report finish on Substack's page. |
 | 68 | Your comment | Partial | The menu is native. Edit and Delete finish on Substack's page. |
@@ -354,7 +355,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 5.17 | Like, restack and share a post | Partial | Share locally. Eligible feed posts and articles support Like. Restack still opens the site. |
 | 5.18 | See who reacted to a post | Partial | No Follow button in the row. |
 | 5.19 | Read and sort comments | Done |  |
-| 5.20 | Write a comment | Handoff | Copy text and finish on the site. |
+| 5.20 | Write a comment | Partial | The reader checks the target and retains an earlier copy for review. Paste and send on Substack. |
 | 5.21 | Act on a comment | Partial | Edit, Delete, Mute and Report finish on Substack's page. |
 
 ### 06 Podcasts
@@ -518,7 +519,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | Flow | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
 | 8.1 | Start a direct message | Blocked | Chat access |
-| 8.2 | Send a message | Partial | Draft and select one existing chat. Delivery and confirmation still need the website. |
+| 8.2 | Send a message | Partial | Choose a chat and review the recipient and text before copying. Delivery and confirmation still need the website. |
 | 8.3 | Attach something | Blocked | Chat access |
 | 8.4 | Send a voice message | Blocked | Chat access |
 | 8.5 | React to or act on a message | Blocked | Chat access |

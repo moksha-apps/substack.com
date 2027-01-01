@@ -33,7 +33,9 @@ For an article, use **Older versions** and **Keep this version** before a rewrit
 
 ## Conversations and playback
 
-Chat and Activity each ask once per owner before opening because the visit can mark items read. Choose **New message** to search existing conversations. From a Note or post, **Send as message** opens the same chooser. Select a chat and review a private draft with the link. If a draft already exists, choose whether to add the link. **Copy and open chat** keeps the draft here. Paste the text yourself in the intended thread. New recipients and delivery still use the website. If unsure whether something went through, check the website before trying again.
+Chat and Activity each ask once per owner before opening because the visit can mark items read. Choose **New message** to search existing conversations. From a Note or post, **Send as message** opens the same chooser. Select a chat and review a private draft with the link. If a draft already exists, choose whether to add the link. New recipients and delivery still use the website.
+
+In a message, reply or comment, choose **Review**. Check the recipient, original text and your draft. **Copy and open chat** or **Copy and open Substack** puts your words on the clipboard. Paste and send them yourself. If you return, **Check** shows the earlier words and lets you reopen the conversation without copying again. Choose **I checked the conversation** only after looking for your message. Your draft stays on this phone.
 
 Open **Podcasts** for the podcast inbox. **Find an episode** also leads there. An obsolete podcast landing page restores to Home. Press Play on an eligible public recording. Minimize keeps the episode available across tabs. Stop ends it. Use the full player to scrub, jump 15 seconds, set speed or sleep, and manage Up next. Download eligible episodes for offline listening. Leaving the applet or turning off the screen pauses playback. Press Play again to resume.
 

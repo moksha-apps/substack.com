@@ -2065,11 +2065,9 @@ public final class MainActivity extends ComponentActivity {
         if (selected == null || !current(ticket)) return;
         worker.execute(() -> main.execute(() -> {
             if (current(ticket) && sameComment(id, selected) && (picker == null || picker.accepts(id, selected)))
-                withReply(id, null, picker);
+                withReply(id, picker);
         }));
     }
-
-    void reviewReply(String id, Panel editor) { withReply(id, editor, null); }
 
     static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
     /** Where the private draft for one reply is kept. */
@@ -2081,7 +2079,7 @@ public final class MainActivity extends ComponentActivity {
 
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
-    private void withReply(String id, Panel editor, MessagePicker picker) {
+    private void withReply(String id, MessagePicker picker) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
@@ -2094,10 +2092,7 @@ public final class MainActivity extends ComponentActivity {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
             if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
             if (!sameComment(id, selected)) return;
-            if (editor != null) {
-                if (!editor.isShowing()) return;
-                site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
-            } else if (!heldBack()) {
+            if (!heldBack()) {
                 if (picker != null) {
                     if (!chat || !picker.accepts(id, selected)) return;
                     picker.close();

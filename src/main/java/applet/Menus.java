@@ -31,6 +31,15 @@ final class Menus {
         if (said != null) reader.notice(said);
     }
 
+    /** Suppress Android's clipboard preview for private drafts. */
+    void copyPrivate(String words) {
+        ClipData clip = ClipData.newPlainText("Substack", words);
+        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+        app.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+    }
+
     // Opening sections
 
     /** Chat and Activity can mark things as read, so they ask once for each account. */
