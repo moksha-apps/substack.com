@@ -287,8 +287,17 @@ final class Cards {
         LinearLayout text = kit.column();
         text.setPadding(kit.dp(12), kit.dp(11), kit.dp(12), kit.dp(11));
         Publication pub = Publication.from(link);
-        if (pub != null) text.addView(Kit.clamp(kit.text(pub.host, 12.5f, 500, kit.p.muted), 1));
+        String publication = row.optString("articlePublication", pub == null ? "" : pub.host);
+        int minutes = row.optInt("articleMinutes");
+        String detail = join(publication, minutes > 0 ? minutes + " min read" : "");
+        if (!detail.isEmpty()) text.addView(Kit.clamp(kit.text(detail, 12.5f, 500, kit.p.muted), 1));
         text.addView(Kit.clamp(kit.text(title.isEmpty() ? "Read article" : title, 16, 700, kit.p.heading), 3));
+        String deck = row.optString("articleDeck");
+        if (!deck.isBlank() && !deck.equals(title)) {
+            TextView subtitle = Kit.clamp(kit.text(deck, 14, 400, kit.p.muted), 2);
+            subtitle.setPadding(0, kit.dp(4), 0, 0);
+            text.addView(subtitle);
+        }
         card.addView(text);
         if (Library.allowed(link)) {
             card.addView(kit.hairline());

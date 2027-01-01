@@ -130,13 +130,26 @@ function readBlock(block: Element, kind: string, prefix = '') {
   return { kind, text, rich, ...(anchors.length ? {anchors} : {}) };
 }
 
+/** A quote belongs to its own row, even when the enclosing Note has no words or pictures. */
+function belongsTo(card: Element, child: Element) {
+  return child.closest('[data-entity-key]') === card.closest('[data-entity-key]');
+}
+
+function noteBody(card: Element) {
+  for (const selector of ['.FeedProseMirror', '[class*="feedCommentBody-"]']) {
+    const found = [...card.querySelectorAll<HTMLElement>(selector)].find(body =>
+      belongsTo(card, body) && !body.querySelector('[data-entity-key]') && onView(body));
+    if (found) return found;
+  }
+}
+
 function artwork(container: Element) {
   for (const image of container.querySelectorAll('img')) {
     const src = image.currentSrc || image.src;
     if (!src.startsWith('https://substackcdn.com/image/fetch/') || src.includes('?') || src.length > 1800) continue;
     if ((image.width && image.width < 90) || image.closest('a[href^="/@"]')) continue;
     // A picture in a note inside this one belongs to that note.
-    if (container.matches('[data-entity-key]') && image.closest('[data-entity-key]') !== container) continue;
+    if (!belongsTo(container, image)) continue;
     return { src, alt: image.alt.slice(0, 200), ratio: image.naturalWidth ? image.naturalHeight / image.naturalWidth : 0.58 };
   }
   return {};
@@ -149,7 +162,7 @@ function artwork(container: Element) {
  */
 function attachedPost(item: Element) {
   const links = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"]')].filter(link =>
-    link.closest('[data-entity-key]') === item && !link.closest('.FeedProseMirror') && publicationPost(link));
+    belongsTo(item, link) && !link.closest('.FeedProseMirror') && publicationPost(link) && onView(link));
   const posts = new Set(links.map(publicationPost));
   return {links, address: posts.size === 1 ? [...posts][0] : ''};
 }
@@ -302,7 +315,8 @@ const profilePath = /^\/(?:@[\w.-]+|profile\/\d+-[\w-]+)$/;
 
 function byline(card: Element, path: string): Partial<ReturnType<typeof identity>> {
   const link = [...card.querySelectorAll<HTMLAnchorElement>('a[href]')].find(a =>
-    a.origin === 'https://substack.com' && profilePath.test(a.pathname) && path.startsWith(a.pathname + '/note/') && a.textContent?.trim());
+    a.origin === 'https://substack.com' && profilePath.test(a.pathname) && path.startsWith(a.pathname + '/note/') &&
+    belongsTo(card, a) && !a.closest('.FeedProseMirror') && a.textContent?.trim());
   return link ? identity(link, card) : {};
 }
 
@@ -326,7 +340,7 @@ function episodeSeconds(text: string) {
 }
 
 function timestamp(card: Element) {
-  const times = card.querySelectorAll<HTMLTimeElement>('time[datetime]');
+  const times = [...card.querySelectorAll<HTMLTimeElement>('time[datetime]')].filter(time => belongsTo(card, time));
   if (times.length !== 1 || !times[0].getClientRects().length) return {};
   const stamp = Date.parse(times[0].dateTime);
   return {when: times[0].innerText.trim().slice(0, 22), stamp: Number.isFinite(stamp) ? stamp : 0};
@@ -335,7 +349,7 @@ function timestamp(card: Element) {
 function identity(link: HTMLAnchorElement, card: Element) {
   const author = link.textContent!.trim().slice(0, 150);
   const image = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]'))
-    .find(a => a.origin === link.origin && a.pathname === link.pathname && a.querySelector('img'))?.querySelector('img');
+    .find(a => a.origin === link.origin && a.pathname === link.pathname && belongsTo(card, a) && a.querySelector('img'))?.querySelector('img');
   const source = image?.currentSrc || image?.src || '';
   const avatar = /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? source : '';
   return {author, profile: link.pathname, avatar, ...timestamp(card)};
@@ -344,17 +358,19 @@ function identity(link: HTMLAnchorElement, card: Element) {
 function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {
   const links = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(a =>
     a.origin === 'https://substack.com' && profilePath.test(a.pathname) && !a.closest('.FeedProseMirror,.body.markup') &&
-    a.textContent?.trim() && a.getClientRects().length);
+    belongsTo(card, a) && a.textContent?.trim() && a.getClientRects().length);
   return links.length && links.every(a => a.pathname === links[0].pathname) ? identity(links[0], card) : {};
 }
 
-function pollPreview(container: Element) {
+function pollPreview(container: Element, entity?: Element | null) {
   const groups = [...container.querySelectorAll<HTMLElement>('[data-testid="poll"],[role="radiogroup"][aria-label*="poll" i]')]
-    .filter(group => group.getClientRects().length && !group.closest('[hidden],[inert],[aria-hidden="true"]'));
+    .filter(group => (entity === undefined || group.closest('[data-entity-key]') === entity) &&
+      group.getClientRects().length && !group.closest('[hidden],[inert],[aria-hidden="true"]'));
   if (groups.length !== 1) return undefined;
   const group = groups[0];
   const choices = [...group.querySelectorAll<HTMLElement>('[role="radio"],[data-testid="poll-option"]')]
-    .filter(item => item.getClientRects().length && !item.closest('[hidden],[inert],[aria-hidden="true"]'));
+    .filter(item => (entity === undefined || item.closest('[data-entity-key]') === entity) &&
+      item.getClientRects().length && !item.closest('[hidden],[inert],[aria-hidden="true"]'));
   if (choices.length < 2 || choices.length > 12) return undefined;
   const options = choices.map(choice => choice.innerText.trim().slice(0,180));
   if (options.some(label => !label) || new Set(options).size !== options.length) return undefined;
@@ -423,10 +439,11 @@ function discussion(doc: Document, path: string, rows: object[]) {
     [...el.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].some(a =>
       a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.split("/").pop() === path.split("/").pop()));
   if (!header || !header.parentElement) return;
-  const body = header.querySelector('.FeedProseMirror') ?? header.querySelector('[class*="feedCommentBody-"]');
+  const body = noteBody(header);
   const image = artwork(header);
-  const poll = pollPreview(header);
-  if (!body && !image.src && !poll && !header.querySelector('video,iframe,audio')) return;
+  const poll = pollPreview(header, header.closest('[data-entity-key]'));
+  const media = [...header.querySelectorAll('video,iframe,audio')].some(el => belongsTo(header, el));
+  if (!body && !image.src && !poll && !media) return;
   rows.push({ kind: 'byline', ...byline(header, path) });
   for (const block of body?.children ?? []) {
     if (block.matches('ul,ol')) {
@@ -437,7 +454,7 @@ function discussion(doc: Document, path: string, rows: object[]) {
       if (row.text) rows.push(row);
     }
   }
-  if (image.src || header.querySelector('video,iframe,audio')) {
+  if (image.src || media) {
     rows.push({ kind: 'embed', ...image, text: 'View media on Substack' });
   }
   if (poll) rows.push(poll);
@@ -474,26 +491,26 @@ function discussion(doc: Document, path: string, rows: object[]) {
 
 const inboxRoutes = new Map<string, string>();
 
+/** Require a canonical address and a post number from the same record. Conflicting pairs stay unresolved. */
+function indexPost(address: unknown, id: unknown) {
+  if (typeof address !== 'string' || address.length > 2048 ||
+      !(typeof id === 'string' || Number.isSafeInteger(id)) || !/^[1-9]\d*$/.test(String(id))) return;
+  try {
+    const url = new URL(address);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        !/^\/p\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(url.pathname)) return;
+    const key = url.origin + url.pathname, path = '/home/post/p-' + id;
+    if (inboxRoutes.has(key) || inboxRoutes.size < 256)
+      inboxRoutes.set(key, (inboxRoutes.get(key) ?? path) === path ? path : '');
+  } catch { /* Ignore an unusable link. */ }
+}
+
 function indexInbox(body: string) {
   // Use only a post's own canonical URL and numeric ID, never an enclosing publication ID.
   let remaining = 3000;
   function visit(record: unknown, depth: number) {
     if (!record || typeof record !== 'object' || depth > 7 || --remaining < 0) return;
-    if ('canonical_url' in record && typeof record.canonical_url === 'string' && 'id' in record) {
-      const id = record.id;
-      if ((typeof id === 'string' || Number.isSafeInteger(id)) && /^\d+$/.test(String(id))) {
-        try {
-          const url = new URL(record.canonical_url);
-          if (url.protocol === 'https:' && !url.username && !url.password && /^\/p\/[^/]+$/.test(url.pathname)) {
-            const key = url.origin + url.pathname;
-            const path = '/home/post/p-' + id;
-            // An address that two posts claim stays known as such, also when there is no room for new ones.
-            if (inboxRoutes.has(key) || inboxRoutes.size < 256)
-              inboxRoutes.set(key, (inboxRoutes.get(key) ?? path) === path ? path : '');
-          }
-        } catch { /* Ignore an unusable link. */ }
-      }
-    }
+    if ('canonical_url' in record && 'id' in record) indexPost(record.canonical_url, record.id);
     for (const child of Object.values(record)) {
       if (remaining < 0) break;
       visit(child, depth + 1);
@@ -616,7 +633,7 @@ let reader = '', readerSince = 0;
 function bindReader(account: string | null) {
   if (!account || account === reader) return;
   if (reader) {
-    for (const store of [facts, people, handles, publications, memberships]) store.clear();
+    for (const store of [facts, people, handles, publications, memberships, inboxRoutes]) store.clear();
     blocks = listing = undefined;
     readerSince = Date.now();
   }
@@ -711,6 +728,7 @@ function recordingOf(post: Json) {
 }
 
 function learnPost(post: Json, near: Json | undefined) {
+  indexPost(post.canonical_url, post.id);
   // Another publication's name or word never stands in for this one's.
   const {place: mine, clash} = ownPublication(post, near);
   const writer = Array.isArray(post.publishedBylines) ? post.publishedBylines[0] : undefined;
@@ -857,6 +875,17 @@ function readFacts(doc: Document) {
 
 const entity = (target: unknown) => typeof target === 'string'
   ? target.match(/^\/(?:home|inbox)\/post\/(?:p-)?(\d+)$/)?.[1].replace(/^/, 'p-') ?? target.match(/\/note\/(c-\d+)$/)?.[1] ?? '' : '';
+
+/** An attached article gets its own metadata only when the publication URL names one known post. */
+function attachment(linked: ReturnType<typeof attachedPost>) {
+  const article = linked.address, path = inboxRoutes.get(article);
+  const known = path ? facts.get(entity(path)) : undefined;
+  const label = linked.links.find(link => !link.querySelector('[data-entity-key]') && link.innerText.trim());
+  const title = label?.innerText.trim().split('\n', 1)[0] ?? '';
+  return {article, articleTitle: known?.headline ?? title.slice(0, 160),
+    ...(path ? {articlePath: path, articlePublication: known?.pub, articleDeck: known?.deck, articleMinutes: known?.minutes}
+      : path === '' ? {articleDisputed: true} : {})};
+}
 
 function enrich(row: Json) {
   const fact = facts.get(entity(row.target));
@@ -1367,28 +1396,33 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
       const key = item.dataset.entityKey || '';
       // One that isn't shown can belong to the list before, and mustn't stand in for the same card further down.
       if (!/^[cp]-\d+$/.test(key) || seen.has(key) || !onView(item)) continue;
-      seen.add(key);
       const post = key.startsWith('p-');
       const link = [...item.querySelectorAll<HTMLAnchorElement>('a[href*="/note/"]')].find(a =>
-        a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.endsWith('/' + key));
+        a.origin === 'https://substack.com' && notePath.test(a.pathname) && a.pathname.endsWith('/' + key) && belongsTo(item, a));
       const target = post ? '/home/post/' + key : link?.pathname;
       if (!target) continue;
       const attribution = post ? postIdentity(item) : byline(item, target);
       const author = attribution.author;
-      const preview = post ? item.querySelector<HTMLAnchorElement>('a[href*="/p/"]') : null;
-      const inside = post ? undefined : attachedPost(item);
-      const card = post ? (preview?.textContent?.trim() ? preview : item) : item.querySelector<HTMLElement>('.FeedProseMirror') || item;
-      const lines = (card.innerText || card.textContent || '').split('\n').map(s => s.trim())
-        .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s)) || [];
-      // Beside several posts nobody knows what a picture belongs to.
-      const image = inside?.links.length ? inside.address ? inside.links.map(artwork).find(found => found.src) ?? {} : {} : artwork(preview || item);
-      const poll = post ? undefined : pollPreview(item);
-      if (!lines.length && poll) lines.push("Poll");
-      if (!lines.length && image.src) lines.push(image.alt || 'View image');
-      if (!lines.length && inside?.links.length) lines.push(inside.address ? 'View post' : 'View note');
-      const attached = inside?.address ? {article: inside.address,
-        articleTitle: (inside.links.map(link => link.innerText.trim()).find(Boolean) ?? '').slice(0,160)} : {};
-      if (lines.length) data.rows.push({...attached, ...image, poll: !!poll, ...(poll ? {choices: poll.options, ended: poll.closed} : {}), source: post ? publicationPost(preview) : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key), target, text: lines.join('\n').slice(0,600)});
+      const linked = attachedPost(item);
+      const preview = post && linked.address ? linked.links.find(link => link.textContent?.trim()) : undefined;
+      const own = post ? preview : noteBody(item);
+      const card = own ?? item;
+      const nested = !!card.querySelector('[data-entity-key]');
+      // A textless outer card must not borrow the nested author's body or the attached article's title.
+      const text = nested || !post && !own && linked.links.length ? '' : card.innerText || card.textContent || '';
+      const lines = text.split('\n').map(s => s.trim())
+        .filter(s => s && s !== author && !/^(Subscribe|Follow|\d+[smhdw]?|[\d,.]+[KM]?)$/.test(s));
+      const image = linked.links.length ? linked.address ? linked.links.map(artwork).find(found => found.src) ?? {} : {} : artwork(item);
+      const poll = post ? undefined : pollPreview(item, item);
+      if (!lines.length && poll) lines.push('Poll');
+      if (!lines.length && image.src && !linked.links.length) lines.push(image.alt || 'View image');
+      if (!lines.length && (nested || linked.links.length)) lines.push(post ? 'View post' : 'View note');
+      if (!lines.length) continue;
+      seen.add(key);
+      const attached = !post && linked.address ? attachment(linked) : {};
+      data.rows.push({...attached, ...image, poll: !!poll, ...(poll ? {choices: poll.options, ended: poll.closed} : {}),
+        source: post ? linked.address : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key),
+        target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
@@ -1599,7 +1633,8 @@ startAgent(definePageModule({
       const route = location.pathname;
       page.net.tap(['/api/v1/inbox/', '/api/vn/inbox/'], response => {
         if (location.pathname !== route || response.status !== 200 || response.method !== 'GET') return;
-        if (new URL(response.url).origin === 'https://substack.com') indexInbox(response.body);
+        if (Number(response.sentAt) >= readerSince && new URL(response.url).origin === 'https://substack.com' &&
+            response.body.length <= 2000000) indexInbox(response.body);
       });
     }
   },
@@ -1789,8 +1824,16 @@ startAgent(definePageModule({
         }
         here.heard.add(follow);
         const article = here.first.startsWith('post:');
+        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post';
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
+          // A hidden topic card can become the first visible occurrence of a key without changing its text.
+          // Ignore unrelated style animation, especially the player clock on article pages.
+          if (!changes.some(change => {
+            if (change.attributeName !== 'style' && change.attributeName !== 'class') return true;
+            const node = change.target;
+            return node instanceof Element && (node.closest(visibility) || node.querySelector(visibility));
+          })) return;
           // A running player updates its clock even when the article stays still.
           // Keep structural updates and navigation rail changes for account proof.
           if (article && !here.away && place(document.location) === here.first &&
@@ -1806,7 +1849,13 @@ startAgent(definePageModule({
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: ['href', 'id', 'type', 'src', 'srcset', 'data-entity-key', 'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled', 'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id', 'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall', 'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed', 'hidden', 'inert', 'aria-hidden'] });
+          attributes: true, attributeFilter: [
+            'href', 'id', 'type', 'src', 'srcset', 'alt', 'datetime', 'role', 'class', 'style', 'data-entity-key',
+            'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled',
+            'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id',
+            'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall',
+            'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed', 'hidden', 'inert', 'aria-hidden',
+          ] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
           window.clearTimeout(timer);

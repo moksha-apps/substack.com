@@ -16,7 +16,7 @@ Lists distinguish loading, an explicit empty result, no matches after filtering 
 
 Switch between For you and Following. Filter to Notes, posts or locally hidden items. The new-items control brings waiting entries into view without forcing a jump as they arrive. Following can show an end marker. A quiet feed cannot establish that the reader follows nobody. Browse suggested writers, dismiss a suggestion or open the longer list. Follow takes place on Substack.
 
-Tap a byline for a profile, a Note for its discussion or an embedded post for that story. Its bookmark belongs to the post. Hold a card for options. Hide removes it locally and offers Undo. Open photos to zoom and save. Video opens on the site. Poll choices can appear in the feed. Votes and results belong to Substack.
+Tap a byline for a profile, a Note for its discussion or an embedded post for that story. Its bookmark belongs to the post. A matched article can show its own publication, subtitle and estimated reading time. A nested Note keeps its own words, pictures and poll choices. Hold a card for options. Hide removes it locally and offers Undo. Open photos to zoom and save. Video opens on the site. Poll choices can appear in the feed. Votes and results belong to Substack.
 
 Open replies, sort by Top, Newest or Oldest and follow nested conversations. A missing Note and a Note with no replies have different states. Start a local reply of up to 5,000 characters, add emoji or a link and choose whether to keep unfinished text on exit. Copy the words and finish attachments and submission on the site. Check the thread before retrying.
 

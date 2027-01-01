@@ -24,8 +24,8 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 - [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
 
 - [ ] On a phone, scroll Explore until the Rising strip loads after Bestsellers. Open the full board, change topic and return after a failed list and after retry. Compare both lists with the selected topic. Topics and Ranking now request `trending` for the `/rising` page. The earlier strip failed and the final walk did not cover it.
-- [ ] In page.ts, change only a class or inline style on a topic card or tab. Extraction skips hidden cards, but CSS-only visibility changes can leave stale rows until another observed change. Finish when hiding or revealing a row updates it without an unrelated change or duplicate key.
-- [ ] Keep a textless outer Note from showing a nested Note's words or artwork. Check the owning entity for prose and images as well as the post link in page.ts and Cards. The embedded Save must still point to its own post.
+- [ ] On a live topic, check that a class or inline style change on a card or tab updates visibility without an unrelated change or duplicate key. The adapter observes these changes and navigation role changes.
+- [ ] Verify a textless outer Note with a nested Note on a phone. The adapter checks ownership of words, artwork, polls, bylines and links. Check the embedded Save still targets the post and a disputed publication URL never opens an unrelated article.
 - [ ] Check the article preview with more than 1,200 style ranges in a combined text run. Excess styles fall back to plain text. Test the 100-divider boundary between pictures, long scrolling, counts and copying in DraftText and ArticlePreview. Preserve the words and show where formatting stops.
 - [ ] Walk the final build through Activity, article, search and playback. None was seen on that build. Compare Back, search replacement and scroll anchors after reordering or losing a lead image or block. Check a populated Paid podcast list and a verified empty one. Keep uncertain results distinct from empty lists. Check large text, all themes, TalkBack, animation removal, keyboard focus, dark artwork, offline notices and page transitions.
 - [ ] In Player, Playback, Stream, Words and Sequence check buffering, a slow start, cancel before sound, pause, seek, speed, sleep, captions, transcript search and line seeking, queue changes with the player open and closed, and late artwork. Check a call, focus loss, unplug, screen lock, leaving and returning. Verify audible silence and a deliberate restart. Check the playing row with no waiting entries and when proof hides the queue. Repeat with a download offline, loss of unmetered access and an expired redirect. Never expose a private recording.
@@ -98,7 +98,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 
 | Screen | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
-| 01 | For you | Partial | Embedded posts lack publication, subtitle and reading time. No inline Follow. |
+| 01 | For you | Partial | Embedded posts show details when the site pairs an address with the article. No inline Follow. |
 | 02 | Choose a feed | Done |  |
 | 03 | Following | Partial | A poll shows its choices in the feed. Votes and days left aren't shown, and voting happens on Substack. |
 | 04 | New notes waiting | Done |  |
@@ -202,10 +202,10 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 11 | Typing | Partial | Suggestions fill the field for review. Matching subscriptions depend on a previous list visit. |
 | 12 | Clear recent? | Done |  |
 | 13 | Searching | Done |  |
-| 14 | Top | Partial | Embedded cards lack publication, subtitle and reading time. |
+| 14 | Top | Partial | Embedded cards need a matched post for publication, subtitle and reading time. |
 | 15 | Posts | Done |  |
 | 16 | Filter posts | Done |  |
-| 17 | Notes | Partial | Embedded cards omit details. Follow uses the site. |
+| 17 | Notes | Partial | Follow uses the site. Embedded cards need a matched post for details. |
 | 18 | Publications | Partial | Subscribe opens the publication's page. Subscribed shows only once your subscriptions list was read. |
 | 19 | People | Partial | Follow opens the person's page on Substack. |
 | 20 | Podcasts | Partial | Show results only. No separate episode results. |

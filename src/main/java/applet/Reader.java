@@ -1798,8 +1798,12 @@ final class Reader {
         learnMe(data);
         keep(data);
         // The page gives a numbered post its publication's address only when Substack's answer had both.
-        if (data.optString("path").startsWith("/inbox")) for (int i = 0; i < rows.length(); i++) {
+        boolean inbox = data.optString("path").startsWith("/inbox");
+        for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
+            if (row.optBoolean("articleDisputed")) dispute(row.optString("article"));
+            else if (row.has("articlePath")) address(row.optString("articlePath"), row.optString("article"));
+            if (!inbox) continue;
             if (row.optBoolean("disputed")) dispute(numbered(Shelf.link(row)));
             else if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
         }
