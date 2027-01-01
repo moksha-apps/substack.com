@@ -2,7 +2,39 @@
 
 These results apply to the named builds and environments. A website visit establishes only what was visible on the site. Check [site behavior](site.md) for integration details and [open work](../TODO.md) before relying on a result.
 
-## Final phone check on December 30, 2026
+## Phone checks on January 1, 2027
+
+A Samsung SM-M307F on Android 11 ran the default Dev APK. In-place upgrades retained the account. The December design supplied the reference because the phone had no native Substack client. The protected reader stayed protected. These observations use the Android accessibility tree and frame counters. They do not certify visual spacing, video or audio quality.
+
+| Revision | Observed on the phone |
+| --- | --- |
+| `e0bce29` | Home, Inbox and the first article loaded. Back returned to the same five visible Inbox entries. Search reached Posts and Notes. |
+| `21128ad` | A cold launch offered sign-in before the existing account returned. |
+| `6e5f745` | The initial screen hid sign-in during the account check, then showed signed-in Home. A live article offered Listen and Save. Back restored the five visible Inbox rows. |
+| `3e3c604` | Two Home scrolls revealed three native Like actions. Tapping the first showed who could see a like. Cancel restored the original feed and count. No like was sent. |
+| `614fb3b` | Share offered Copy link, Quote in a note, Send as message and Save as image. Send as message reached the local picker, then a retry state. Back returned Home. No recipient was selected. The Share snapshot also exposed covered Home controls. |
+| `4aa85fc` | The Share sheet exposed nine nodes, with no covered Home, Like or Save controls. Search exposed its scopes and hid the feed. The first Back dismissed the keyboard. The next restored the same Home cards. A live Inbox article offered Listen, Save and Share. Its heart was labeled Like on Substack. Back restored all five visible Inbox rows. |
+
+### Frame timing
+
+Each run began on settled Home. Open Inbox All, open the first story, go Back and return Home. The counts are differences in Android's cumulative `gfxinfo` counters around that journey. The counters were read without resetting them. The diagnostic setting was not recorded. The live content and network changed between runs. A visible row match does not establish a pixel offset.
+
+| Dev revision | First run, janky frames / rendered | Repeat, janky frames / rendered |
+| --- | ---: | ---: |
+| `e0bce29` | 187 / 613 (30.5%) | No repeat |
+| `6e5f745` | 198 / 630 (31.4%) | 207 / 670 (30.9%) |
+| `35756a4` | 205 / 612 (33.5%) | 249 / 594 (41.9%) |
+| `614fb3b` | 175 / 367 (47.7%) | 208 / 510 (40.8%) |
+
+Fewer frames were drawn in the last two runs and a greater share were late. These measurements include browser work and animations. They do not measure time to the first live row or isolate a cause. The samples show no consistent speed improvement. Repeat the same journey after the later filter, paragraph and image changes.
+
+### Build checks and limits
+
+At `c73f6c6`, default Dev prepare, check, build and Android lint passed with a local SDK export that includes replaceable reads and expandable linked discussions. Strict TypeScript passed against the installed declarations. The existing adapter suite passed 5 of 23 checks on both the original and updated code. The same 18 cases failed. The old fixtures lack the current navigation proof. Seven Java programs passed with assertions enabled. `EpisodeProgressTest` still stopped at line 17 on the known wording mismatch. No test files changed.
+
+The Chat refresh, author-link routing, article header matching and rendering changes after `4aa85fc` need a new phone run. Verify resumed private replies, interrupted copies and two-account isolation with controlled drafts. Neither starting a website visit nor canceling a confirmation proves that a write works. No message, publication, purchase, follow or reaction was submitted during these checks.
+
+## Phone check on December 30, 2026
 
 The Dev build at `cb9f57d` installed in place. Android reported display in 1,450 ms. This measures the activity appearing, not first live text. Home, Inbox, Podcasts and Chat loaded while signed in. Chat asked before the first visit. No crash occurred during that walk.
 
@@ -31,7 +63,7 @@ Source changes address the Rising, queue and navigation failures on `498af85`. R
 
 Source review covered the failed Bestsellers return, the stricter menu rule and hidden topic cards. Host samples covered absent and conflicting menus, both observed profile shapes and returning to a failed list. Layout renders used synthetic data. They cannot establish live account proof, audible output or touch behavior.
 
-The checked-in adapter suite has 5 passes and 18 failures across 23 cases. A separate run with only the mock navigation corrected passed all 23. The Java progress test stops at line 17. Source comparison also shows a stale expectation at line 27. See [the decisions and device checklist](../TODO.md). No test changes are included here.
+The checked-in adapter suite has 5 passes and 18 failures across 23 cases. A prior run with only the mock navigation corrected passed all 23. That result predates the January changes. The Java progress test stops at line 17. Source comparison also shows a stale expectation at line 27. See [the decisions and device checklist](../TODO.md). No test changes are included here.
 
 ## Historical checks
 
