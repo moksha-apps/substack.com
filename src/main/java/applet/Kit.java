@@ -318,16 +318,23 @@ final class Kit {
         chip.setGravity(Gravity.CENTER);
         chip.setMinHeight(dp(48));
         chip.setPadding(dp(13), dp(6), dp(drop ? 9 : 13), dp(6));
-        slim(chip, touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        markChip(chip, on);
         if (drop) {
             chip.setCompoundDrawables(null, null, new Glyph("cd", on ? p.onAccent : p.muted, dp(15)), null);
             chip.setCompoundDrawablePadding(dp(5));
         }
-        chip.setSelected(on);
         chip.setFocusable(true);
         role(chip, Button.class);
         chip.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return Motion.press(chip);
+    }
+
+    /** Keep the focused chip and scroll position when the selected search scope changes. */
+    void markChip(TextView chip, boolean on) {
+        chip.setTypeface(face(on ? 700 : 500));
+        chip.setTextColor(on ? p.onAccent : p.ink);
+        slim(chip, touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        chip.setSelected(on);
     }
 
     HorizontalScrollView chips(View... chips) {
@@ -648,58 +655,62 @@ final class Kit {
         return page;
     }
 
-    /** Placeholders with the shape of the rows that replace them. */
-    LinearLayout skeleton(int rows, boolean circle, boolean cover) {
-        LinearLayout page = column();
-        page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        for (int i = 0; i < rows; i++) {
-            LinearLayout line = row();
-            line.setGravity(Gravity.TOP);
-            line.setPadding(dp(16), dp(16), dp(16), dp(16));
-            line.setBackground(ruled(Color.TRANSPARENT));
-            if (circle) bone(line, dp(40), dp(40), 20, dp(12));
-            LinearLayout bars = column();
-            bone(bars, dp(i % 2 == 0 ? 130 : 96), dp(12), 2, 0);
-            bone(bars, -1, dp(12), 2, 0);
-            bone(bars, dp(i % 2 == 0 ? 190 : 150), dp(12), 2, 0);
-            line.addView(bars, new LinearLayout.LayoutParams(0, -2, 1));
-            if (cover) bone(line, dp(70), dp(70), 3, 0);
-            page.addView(line);
-        }
-        Motion.breathe(page);
-        return page;
-    }
+    View skeleton(int rows, boolean circle, boolean cover) { return new Placeholders(rows, circle, cover, false); }
 
-    /** Shapes for a feed or a post: a wide picture, then a face with two lines. */
-    LinearLayout covers(int rows) {
-        LinearLayout page = column();
-        page.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        for (int i = 0; i < rows; i++) {
-            View cover = new View(context);
-            cover.setBackgroundColor(p.fog);
-            page.addView(cover, -1, dp(210));
-            LinearLayout line = row();
-            line.setGravity(Gravity.TOP);
-            line.setPadding(dp(16), dp(12), dp(53), dp(26));
-            bone(line, dp(38), dp(38), 19, dp(12));
-            LinearLayout bars = column();
-            bone(bars, -1, dp(12), 2, 0);
-            bone(bars, dp(169), dp(10), 2, 0);
-            line.addView(bars, new LinearLayout.LayoutParams(0, -2, 1));
-            page.addView(line);
-        }
-        Motion.breathe(page);
-        return page;
-    }
+    View covers(int rows) { return new Placeholders(rows, true, false, true); }
 
-    private void bone(LinearLayout parent, int width, int height, int radius, int end) {
-        View bone = new View(context);
-        bone.setBackground(shape(p.fog, radius));
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(width, height);
-        params.setMarginEnd(end);
-        if (parent.getOrientation() == LinearLayout.VERTICAL) params.bottomMargin = dp(10);
-        else if (end == 0) params.setMarginStart(dp(14));
-        parent.addView(bone, params);
+    /** The anonymous loading rows measure and draw as one view, even when switching tabs quickly. */
+    private final class Placeholders extends View {
+        private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int rows, height;
+        private final boolean circle, cover, wide;
+        private final float density = context.getResources().getDisplayMetrics().density;
+
+        Placeholders(int rows, boolean circle, boolean cover, boolean wide) {
+            super(Kit.this.context);
+            this.rows = rows;
+            this.circle = circle;
+            this.cover = cover;
+            this.wide = wide;
+            height = wide ? 290 : cover ? 102 : 79;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            setMeasuredDimension(getDefaultSize(dp(320), widthSpec), resolveSize(dp(height * rows), heightSpec));
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float width = getWidth() / density;
+            int saved = canvas.save();
+            canvas.scale(density, density);
+            if (getLayoutDirection() == LAYOUT_DIRECTION_RTL) canvas.scale(-1, 1, width / 2, 0);
+            for (int i = 0; i < rows && i * height < getHeight() / density; i++) {
+                brush.setColor(p.fog);
+                if (wide) {
+                    canvas.drawRect(0, 0, width, 210, brush);
+                    canvas.drawCircle(35, 241, 19, brush);
+                    bar(canvas, 66, 222, width - 53, 12);
+                    bar(canvas, 66, 243, Math.min(width - 16, 235), 10);
+                } else {
+                    float top = cover ? 16 : 14, start = circle ? 68 : 16, room = width - start - (cover ? 100 : 16);
+                    if (circle) canvas.drawCircle(36, top + 20, 20, brush);
+                    if (cover && width >= 176) canvas.drawRoundRect(width - 86, top, width - 16, top + 70, 3, 3, brush);
+                    int variant = i % 3;
+                    bar(canvas, start, top, start + room * (variant == 1 ? .38f : variant == 2 ? .61f : .52f), 12);
+                    bar(canvas, start, top + 21, start + room * (variant == 1 ? .80f : variant == 2 ? .96f : .92f), 10);
+                    bar(canvas, start, top + 40, start + room * (variant == 1 ? .71f : variant == 2 ? .40f : .64f), 10);
+                    brush.setColor(p.line);
+                    canvas.drawRect(0, height - 1, width, height, brush);
+                }
+                canvas.translate(0, height);
+            }
+            canvas.restoreToCount(saved);
+        }
+
+        private void bar(Canvas canvas, float left, float top, float right, float tall) {
+            if (right > left) canvas.drawRoundRect(left, top, right, top + tall, 2, 2, brush);
+        }
     }
 
     /** Text tabs with one mark that glides between them. */

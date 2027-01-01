@@ -146,7 +146,6 @@ final class Reader {
         menus = new Menus(this, app);
         you = new You(this, app);
         palette(prefs.getString("theme", THEMES[0]));
-        welcome();
     }
 
     // Look
@@ -404,6 +403,12 @@ final class Reader {
         disputed.add(link);
     }
 
+    /** A link already paired with its post can open without asking the publication again. */
+    String postPath(String url) {
+        String address = proven() ? addresses.get(url) : null;
+        return address != null && NUMBERED.matcher(address).matches() ? address.substring("https://substack.com".length()) : null;
+    }
+
     /** Pairs only come and go whole, so no half of one is left to lead to the wrong post. */
     private void unpair(String link) {
         String other = addresses.remove(link);
@@ -640,8 +645,13 @@ final class Reader {
             String time = destination.equals("/inbox/history") ? "readAt" : "stamp";
             matches.sort((a, b) -> Long.compare(b.optLong(time), a.optLong(time)));
         }
-        if (destination.equals("/activity") || marksNew() && prefs.getBoolean("unreadFirst", false))
-            matches.sort((a, b) -> Boolean.compare(fresh(b), fresh(a)));
+        if (destination.equals("/activity") || marksNew() && prefs.getBoolean("unreadFirst", false)) {
+            // Looking up a read mark checks several URL forms. Do it once per item and keep both groups stable.
+            ArrayList<JSONObject> unread = new ArrayList<>(matches.size()), read = new ArrayList<>();
+            for (JSONObject row : matches) (fresh(row) ? unread : read).add(row);
+            unread.addAll(read);
+            matches = unread;
+        }
         if (MainActivity.isPodcastList(destination)) {
             if (prefs.getBoolean("hidePlayed", false)) matches.removeIf(this::played);
             if (prefs.getBoolean("oldestFirst", false)) Collections.reverse(matches);
@@ -1153,7 +1163,7 @@ final class Reader {
         listPath = path;
         pendingPosition = -1;
         bars.draw();
-        stage.show(one.sheet);
+        showRows(one.sheet);
         settleMore();
         countDrafts();
         app.restoreExpansion();
@@ -1243,7 +1253,7 @@ final class Reader {
         visibleRows = null;
         confirmed = preview = false;
         refreshing(false);
-        dock.removeAllViews();
+        if (dock.getChildCount() != 0) dock.removeAllViews();
     }
 
     /** Ends a move now, so the page that was open is off the screen. */
@@ -1392,6 +1402,10 @@ final class Reader {
             String now = System.identityHashCode(kit) + destination;
             if (shapes != null && now.equals(shapesFor) && stage.holds(shapes)) return;
             shapesFor = now;
+            // A new tab is already selected in the bars. Avoid overlapping two full-screen layers while
+            // the browser is laying out its next document. Details still keep their push and Back motion.
+            if (stage.prepared() == Stage.Move.NEXT || stage.prepared() == Stage.Move.PREVIOUS)
+                stage.prepare(Stage.Move.NONE, null);
             stage.show(shapes = waiting());
             return;
         }
@@ -1498,11 +1512,12 @@ final class Reader {
         boolean post = article && !note;
         if (post || Topics.feed(destination)) {
             box.addView(kit.covers(post ? 2 : 3), -1, -2);
-            return kit.scroll(box);
+            return box;
         }
-        if (destination.equals("/explore")) topics.finder(box);
-        box.addView(kit.skeleton(article ? 5 : 7, true, destination.startsWith("/inbox")), -1, -2);
-        return kit.scroll(box);
+        boolean explore = destination.equals("/explore");
+        if (explore) topics.finder(box);
+        box.addView(kit.skeleton(article ? 5 : 7, true, false), -1, -2);
+        return explore ? kit.scroll(box) : box;
     }
 
     void welcome() {
@@ -1621,7 +1636,7 @@ final class Reader {
     /** What the list says when a tab, a filter or a search leaves nothing of what is loaded. */
     private void fillBlank() {
         if (blank == null) return;
-        blank.removeAllViews();
+        if (blank.getChildCount() != 0) blank.removeAllViews();
         if (article || visibleRows == null || rows() == null) return;
         // Substack's page holds only the latest, so a search on a profile can't promise more than that.
         boolean searched = !localQuery.isEmpty() && MainActivity.isProfile(destination) && !subscriptions();
@@ -1793,8 +1808,12 @@ final class Reader {
         learnMe(data);
         keep(data);
         // The page gives a numbered post its publication's address only when Substack's answer had both.
-        if (data.optString("path").startsWith("/inbox")) for (int i = 0; i < rows.length(); i++) {
+        boolean inbox = data.optString("path").startsWith("/inbox");
+        for (int i = 0; i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
+            if (row.optBoolean("articleDisputed")) dispute(row.optString("article"));
+            else if (row.has("articlePath")) address(row.optString("articlePath"), row.optString("article"));
+            if (!inbox) continue;
             if (row.optBoolean("disputed")) dispute(numbered(Shelf.link(row)));
             else if (row.optString("target").startsWith("/home/post/")) address(row.optString("target"), row.optString("source"));
         }
@@ -1854,19 +1873,30 @@ final class Reader {
         if (story.matchRow >= 0) story.relocate(page.optJSONArray("rows"), rows);
         boolean restore = !scrolling && list.getChildCount() > 0;
         if (restore) rememberAnchor();
+        JSONArray previous = visibleRows;
+        int started = begun;
         turn(data);
-        boolean none = visibleRows == null || visibleRows.length() == 0;
-        filterRows();
+        boolean none = previous == null || previous.length() == 0;
+        // Reuse the exact list already checked for movement. A held update can have joined rows,
+        // and a profile's filter may depend on the new page's account marker.
+        if (next != null && !held && !MainActivity.isProfile(path)) {
+            visibleRows = next.rows;
+            begun = next.begun;
+        } else filterRows();
         if (none && picks != null) picksStay = begun > 0;
+        // Filtered-out rows and metadata can change without affecting any card. In that case preserve
+        // the visible list, focus and scroll offset. Changed rows still use the usual anchor restoration.
+        boolean redraw = article || none || started != begun || !alike(previous, visibleRows) || stale();
+        if (!redraw) visibleRows = previous;
         bars.draw();
-        if (restore) resolveAnchor(path);
+        if (redraw && restore) resolveAnchor(path);
         fillEpisodes();
         fillPicks();
         settleMore();
         app.restoreExpansion();
-        adapter.notifyDataSetChanged();
+        if (redraw) adapter.notifyDataSetChanged();
         talk.update();
-        restoreListPosition();
+        if (redraw) restoreListPosition();
         dock();
         if (article) begin(path);
     }
@@ -2040,6 +2070,12 @@ final class Reader {
         Motion.fadeIn(list);
     }
 
+    /** A page arrives once. Its first live rows replace the placeholders without a second fade. */
+    private void showRows(View sheet) {
+        if (shapes != null && stage.holds(shapes)) stage.prepare(Stage.Move.NONE, null);
+        stage.show(sheet);
+    }
+
     private void build(String path) {
         ListView view = list = new ListView(app);
         view.setItemsCanFocus(true);
@@ -2067,7 +2103,7 @@ final class Reader {
         foot.addView(more, wide);
         TextView drafts = kit.mono("", kit.p.muted);
         boolean mineToo = own() && path.endsWith("/posts");
-        if (mineToo) foot.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(drafts), () -> { if (confirmed()) app.showDrafts(1); }));
+        if (mineToo) foot.addView(kit.line("draft", "Drafts", "Notes, articles and replies on this phone", kit.count(drafts), () -> { if (confirmed()) app.showDrafts(1); }));
         view.addFooterView(foot, null, false);
         app.restoreExpansion();
         boolean words = article;
@@ -2112,7 +2148,7 @@ final class Reader {
                 foot.setPadding(0, dp(10), 0, pill.getMeasuredHeight() + dp(26));
             }
         }
-        stage.show(sheet);
+        showRows(sheet);
         view.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView of, int state) {
                 if (of != list) return;
@@ -2281,7 +2317,7 @@ final class Reader {
 
     /** The bar under an open article or note. */
     private void dock() {
-        dock.removeAllViews();
+        if (dock.getChildCount() != 0) dock.removeAllViews();
         if (!article || page == null) return;
         LinearLayout bar = kit.column();
         bar.addView(kit.hairline());
@@ -2334,8 +2370,8 @@ final class Reader {
 
     // Likes and restacks
 
-    /** The person chooses it on Substack, at this very item. */
     void there(Reaction kind, JSONObject row) {
+        if (kind == Reaction.LIKE && app.likes.choose(row)) return;
         app.verifiedVisit(row.optString("target"), "Choose " + (kind == Reaction.LIKE ? "Like" : "Restack") + " here, then close");
     }
 

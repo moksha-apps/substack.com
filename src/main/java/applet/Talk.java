@@ -28,7 +28,7 @@ final class Talk {
     private final List<JSONObject> ordered = new ArrayList<>();
     /** The whole public thread, or null until it has been read. */
     private List<JSONObject> everyone;
-    private String allowed = "", writer = "";
+    private String allowed = "";
     private LinearLayout foot;
     private TextView sorter;
     private Runnable flush;
@@ -88,7 +88,7 @@ final class Talk {
             public int getCount() { return ordered.size(); }
             public JSONObject getItem(int i) { return ordered.get(i); }
             public long getItemId(int i) { return i; }
-            public View getView(int i, View old, ViewGroup parent) { return comment(getItem(i)); }
+            public View getView(int i, View old, ViewGroup parent) { return comment(getItem(i), null); }
         };
         list.setAdapter(adapter);
         whole.addView(list, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -107,63 +107,25 @@ final class Talk {
         everyone = null;
         allowed = "";
         discussion = opened;
+        Call call = new Call();
         opened.setOnDismissListener(() -> {
+            call.end();
             if (discussion == opened) { discussion = null; adapter = null; }
         });
         opened.show();
         update();
         if (!reader.page.has("comments")) app.openComments();
-        readAll(opened);
+        Discussion.read(reader.destination, call, permissions -> {
+            if (discussion == opened) { allowed = permissions; update(); }
+        }, comments -> {
+            if (discussion == opened && comments != null) { everyone = comments; update(); }
+        });
         whole.postDelayed(() -> {
             if (discussion != opened) return;
             settled = true;
             unavailable();
             update();
         }, 9000);
-    }
-
-    /** The page lists the first comments. The public list has the whole thread, faces and counts. */
-    private void readAll(Panel opened) {
-        String key = Reaction.key(reader.destination);
-        if (key == null || !key.startsWith("p-")) return;
-        String id = key.substring(2);
-        Wire.read("https://substack.com/api/v1/posts/by-id/" + id, reply -> {
-            if (discussion != opened || reply.data() == null) return;
-            JSONObject post = reply.data().optJSONObject("post"), pub = reply.data().optJSONObject("publication");
-            if (post == null || pub == null) return;
-            allowed = Place.text(post, "write_comment_permissions");
-            writer = Place.text(pub, "author_id");
-            update();
-            String own = Place.text(pub, "custom_domain"), sub = Place.text(pub, "subdomain");
-            String host = !own.isEmpty() ? own : sub + ".substack.com";
-            if (!host.matches("[a-z0-9-]+(?:\\.[a-z0-9-]+)+")) return;
-            Wire.read("https://" + host + "/api/v1/post/" + id + "/comments?all_comments=true&sort=best_first", comments -> {
-                JSONArray found = comments.data() == null ? null : comments.data().optJSONArray("comments");
-                if (discussion != opened || found == null) return;
-                everyone = new ArrayList<>();
-                flatten(found, 0, "");
-                update();
-            });
-        });
-    }
-
-    private void flatten(JSONArray found, int depth, String parent) {
-        for (int i = 0; i < found.length() && everyone.size() < 2000; i++) {
-            JSONObject from = found.optJSONObject(i);
-            if (from == null || from.optLong("id") <= 0) continue;
-            JSONObject row = Crowd.note(from);
-            boolean gone = from.optBoolean("deleted") || Place.text(from, "body").isEmpty();
-            if (gone) Place.put(row, "text", "This comment was removed.");
-            Place.put(row, "gone", gone);
-            Place.put(row, "depth", depth);
-            Place.put(row, "parent", parent);
-            Place.put(row, "pinned", from.optLong("pinned_by_user_id") > 0);
-            Place.put(row, "writer", !writer.isEmpty() && writer.equals(Place.text(from, "user_id")));
-            JSONArray children = from.optJSONArray("children");
-            if (gone && (children == null || children.length() == 0)) continue;
-            everyone.add(row);
-            if (children != null) flatten(children, depth + 1, row.optString("author"));
-        }
     }
 
     private void sort() {
@@ -246,11 +208,12 @@ final class Talk {
         box.addView(field, -1, -2);
     }
 
-    private View comment(JSONObject row) {
+    /** A preview stays read-only. Opening the full conversation brings replies and menus back. */
+    View comment(JSONObject row, Runnable open) {
         Kit kit = reader.kit;
         int depth = Math.min(4, row.optInt("depth")), step = kit.dp(18);
         String id = row.optString("id"), author = row.optString("author", "Reader");
-        boolean live = selected(id) != null, gone = row.optBoolean("gone");
+        boolean live = open == null && selected(id) != null, gone = row.optBoolean("gone");
         LinearLayout box = kit.column();
         box.setPaddingRelative(kit.dp(16) + depth * step, kit.dp(13), kit.dp(4), gone ? kit.dp(13) : kit.dp(2));
         // One line for each comment above this one in the thread.
@@ -277,20 +240,26 @@ final class Talk {
         String about = Cards.join(row.optBoolean("pinned") ? "Pinned" : "", row.optBoolean("writer") ? "Writer" : "", ago(row.optLong("stamp"), System.currentTimeMillis()));
         if (!about.isEmpty()) names.addView(kit.roomy(kit.text(about, 13, 400, kit.p.muted), 1));
         who.addView(names, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!row.optString("profile").isEmpty()) {
+        if (open == null && !row.optString("profile").isEmpty()) {
             who.setContentDescription(Cards.join(author, about, "Open profile"));
             kit.tap(who, () -> reader.cards.openPerson(row, null));
         }
         top.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
-        if (id.matches("comment-[0-9]{1,24}"))
+        if (open == null && id.matches("comment-[0-9]{1,24}"))
             top.addView(kit.icon("dots", "More for this comment", kit.p.muted, () -> menu(row, live)), kit.dp(48), kit.dp(48));
         box.addView(top);
         TextView body = kit.text(row.optString("text"), Math.max(15, reader.size - 3), 400, kit.p.ink);
         body.setLineSpacing(0, Story.LEADING[reader.spacing]);
         body.setPadding(0, kit.dp(6), kit.dp(12), kit.dp(live || row.has("likes") ? 4 : 12));
-        body.setTextIsSelectable(true);
+        if (open == null) body.setTextIsSelectable(true);
+        else Kit.clamp(body, 5);
         box.addView(body);
-        // Likes and restacks open the comment on Substack.
+        if (open != null) {
+            box.setPaddingRelative(box.getPaddingStart(), box.getPaddingTop(), box.getPaddingEnd(), kit.dp(10));
+            kit.tap(box, open);
+            return box;
+        }
+        // Only an identified live Note reply can offer its own Like action.
         if (live && row.has("target")) box.addView(reader.cards.actions(row, true));
         else if (row.has("target")) {
             LinearLayout line = kit.row();
@@ -339,6 +308,7 @@ final class Talk {
     JSONObject selected(String id) {
         if (reader.page == null) return null;
         JSONArray rows = reader.rows();
+        if (rows == null || reader.previewing() || reader.opensCopy()) return null;
         boolean chat = reader.destination.equals("/chat") && MainActivity.chatThread(id);
         boolean closed = reader.page.optBoolean("closed");
         try {
@@ -346,7 +316,7 @@ final class Talk {
                 JSONObject match = null;
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject row = rows.optJSONObject(i);
-                    if (!id.equals(row.optString("target"))) continue;
+                    if (row == null || !id.equals(row.optString("target"))) continue;
                     if (match != null || row.optBoolean("closed") ||
                             !(chat ? "accountLink" : "reply").equals(row.optString("kind"))) return null;
                     match = row;
@@ -360,6 +330,7 @@ final class Talk {
                 String author = "", excerpt = "";
                 for (int i = 0; i < rows.length(); i++) {
                     JSONObject block = rows.optJSONObject(i);
+                    if (block == null) continue;
                     String kind = block.optString("kind");
                     if ("byline".equals(kind)) author = block.optString("author");
                     if (excerpt.isEmpty() && (kind.equals("title") || kind.equals("p") || kind.equals("item"))) excerpt = block.optString("text");
@@ -384,19 +355,23 @@ final class Talk {
 
     boolean hasDraft(String id) {
         String owner = app.owner();
-        return owner != null && Prefs.of(app, "replies-" + owner)
-            .contains(MainActivity.replyKey(reader.destination, id));
+        if (owner == null) return false;
+        SharedPreferences drafts = Prefs.of(app, "replies-" + owner);
+        String key = MainActivity.replyKey(reader.destination, id);
+        return drafts.contains(key) || drafts.contains(ReplyReview.marker(key)) || Prefs.held(drafts, key) != null;
     }
 
     /** The applet goes to the back. What was typed since the last pause is written now. */
     void flush() { if (editing()) flush.run(); }
 
-    void compose(String id, SharedPreferences drafts, String key, java.util.concurrent.Executor worker, Runnable failure) {
+    void compose(String id, SharedPreferences drafts, String key, java.util.concurrent.Executor worker, Runnable failure, String link) {
         JSONObject row = selected(id);
         if (row == null || editing()) return;
         Kit kit = reader.kit;
         String author = row.optString("author", "Comment"), excerpt = row.optString("text");
         boolean chat = MainActivity.chatThread(id);
+        ReplyDraft.Address original = new ReplyDraft.Address(reader.destination, id, author);
+        String draftOwner = app.owner();
         LinearLayout panel = kit.column();
         panel.setPadding(reader.dp(20), reader.dp(14), reader.dp(20), reader.dp(12));
         LinearLayout quoted = kit.column();
@@ -429,28 +404,11 @@ final class Talk {
             .setMessage("Write your words here first. Then copy them and open Substack, where you paste them, add the photo and send.")
             .setNegativeButton("Keep writing", null).show()));
         panel.addView(tools);
-        Panel[] shown = new Panel[1];
         Runnable[] leave = new Runnable[1], after = new Runnable[1];
         java.util.function.Consumer<Runnable>[] keep = new java.util.function.Consumer[1];
-        TextView review = kit.button(chat ? "Copy and open chat" : "Copy and reply", null, Kit.Look.FILLED, true, () -> {
-            JSONObject live = selected(id);
-            if (live == null || !author.equals(live.optString("author", "Comment")) || !excerpt.equals(live.optString("text"))) {
-                status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
-                return;
-            }
-            keep[0].accept(() -> {
-                // The page can change while the phone writes.
-                JSONObject now = selected(id);
-                if (now == null || !author.equals(now.optString("author", "Comment")) || !excerpt.equals(now.optString("text"))) {
-                    status.setText("The original changed. Close this and read the conversation again. Your draft is kept.");
-                    return;
-                }
-                reader.menus.copy(input.getText().toString(), null);
-                app.reviewReply(id, shown[0]);
-            });
-        });
-        Panel editor = shown[0] = reader.readerDialog().kind(Panel.Kind.PAGE)
-            .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review)).setView(kit.scroll(panel))
+        ReplyReview review = new ReplyReview(reader, id, row, drafts, key, worker, input, status, then -> keep[0].accept(then));
+        Panel editor = reader.readerDialog().kind(Panel.Kind.PAGE)
+            .header(kit.header(chat ? "Message" : "Reply", () -> leave[0].run(), review.button)).setView(kit.scroll(panel))
             .setBack(() -> { leave[0].run(); return true; }).create();
         reader.contents = editor;
         // Capture the original store. A proof change dismisses the editor and cannot redirect a save.
@@ -467,10 +425,10 @@ final class Talk {
             String value = taken[0];
             int version = revision[0];
             worker.execute(() -> {
-                SharedPreferences.Editor write = Prefs.spare(drafts, drafts.edit(), key);
-                boolean saved = Prefs.settle(drafts, key, value, (value.isEmpty() ? write.remove(key) : write.putString(key, value)).commit());
+                boolean saved = draftOwner != null && !app.shut(draftOwner) && ReplyDraft.store(drafts, key, original, value);
                 app.runOnUiThread(() -> {
                     if (revision[0] != version) return;
+                    if (saved && draftOwner.equals(app.owner())) reader.countDrafts();
                     saving[0] = false;
                     Runnable next = after[0];
                     after[0] = null;
@@ -480,6 +438,7 @@ final class Talk {
                     }
                     changed[0] = !saved;
                     status.setText(saved ? "Saved on this phone. Nothing sent." : "Couldn't save. The text is still here. Copy it, or try again.");
+                    if (saved && drafts.contains(ReplyReview.marker(key))) status.setText("Draft saved. Check the earlier copy before sending.");
                     if (saved && next != null) next.run();
                 });
             });
@@ -490,8 +449,6 @@ final class Talk {
             after[0] = then;
             save.run();
         };
-        Runnable enable = () -> Kit.enable(review, !input.getText().toString().isBlank());
-        enable.run();
         input.addTextChangedListener(new android.text.TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int count) { }
@@ -502,7 +459,7 @@ final class Talk {
                 changed[0] = true;
                 // Copying waited for the words as they were. New ones need a new tap.
                 after[0] = null;
-                enable.run();
+                review.changed();
                 input.removeCallbacks(save);
                 input.postDelayed(save, 450);
             }
@@ -517,10 +474,33 @@ final class Talk {
         leave[0] = () -> {
             if (input.getText().toString().isBlank()) { editor.dismiss(); return; }
             reader.readerDialog().setTitle(chat ? "Keep this message?" : "Keep this reply?")
-                .setMessage("It can wait on this phone until you come back.")
-                .setNegativeButton("Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
+                .setMessage(drafts.contains(ReplyReview.marker(key))
+                    ? "Clearing the current text keeps the earlier copy until you review the conversation."
+                    : "It can wait on this phone until you come back.")
+                .setNegativeButton(drafts.contains(ReplyReview.marker(key)) ? "Clear current text" : "Delete", (d, which) -> { input.setText(""); editor.dismiss(); })
                 .setPositiveButton("Keep draft", (d, which) -> keep[0].accept(editor::dismiss)).show();
         };
+        if (chat && !link.isBlank()) {
+            if (input.length() == 0) {
+                input.setText(link);
+                input.setSelection(input.length());
+            } else if (!java.util.Arrays.asList(input.getText().toString().split("\\s+")).contains(link)) {
+                // Keep the earlier draft exactly as written until the person chooses to append the link.
+                LinearLayout attach = kit.column();
+                attach.addView(kit.note(link));
+                attach.addView(kit.button("Add link to this draft", Kit.Look.OUTLINED, () -> {
+                    if (!pen.acts(input)) return;
+                    if (input.length() + link.length() + (input.length() > 0 ? 2 : 0) > 5000) {
+                        status.setText("Make room for the whole link first. Your draft is unchanged.");
+                        return;
+                    }
+                    input.append((input.length() == 0 ? "" : "\n\n") + link);
+                    input.setSelection(input.length());
+                    attach.setVisibility(View.GONE);
+                }));
+                panel.addView(attach, 1);
+            }
+        }
         editor.show();
         if (held != null) input.postDelayed(save, 450);
         Keys.open(input, Motion.PAGE);

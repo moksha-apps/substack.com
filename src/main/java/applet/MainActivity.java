@@ -15,6 +15,7 @@ import androidx.activity.OnBackPressedCallback;
 import computer.nirvana.moksha.client.SessionSignal;
 import computer.nirvana.moksha.javasdk.Feed;
 import computer.nirvana.moksha.javasdk.Item;
+import computer.nirvana.moksha.javasdk.LatestRead;
 import computer.nirvana.moksha.javasdk.Rows;
 import computer.nirvana.moksha.javasdk.Session;
 import computer.nirvana.moksha.javasdk.Subscription;
@@ -35,6 +36,7 @@ public final class MainActivity extends ComponentActivity {
     final Executor main = handler::post;
     /** One line for every window, so a write or a removal of a closed one ends before the next begins. */
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    final Likes likes = new Likes(this, worker);
     FrameLayout root;
     Reader reader;
     Shelf shelf;
@@ -431,7 +433,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** Back is also there to end a Play that is still being prepared, on Home too. */
-    void way() { back.setEnabled(deeper || playback != null && playback.pending()); }
+    void way() { back.setEnabled(deeper || postLink != null || playback != null && playback.pending()); }
 
     /** The page that was open when a swipe for Back began, or -1. */
     private long swiped = -1;
@@ -446,6 +448,7 @@ public final class MainActivity extends ComponentActivity {
             boolean stray = swiped >= 0 && (swiped != generation || Panel.up());
             swiped = -1;
             if (stray) return; // It began before the proof ended, or before a panel came in front.
+            if (postLink != null) { cancelPostLink(); return; }
             if (!deeper && !playback.pending()) { // Home had only a Play to end, and that is over.
                 way();
                 getOnBackPressedDispatcher().onBackPressed();
@@ -479,13 +482,14 @@ public final class MainActivity extends ComponentActivity {
         SharedPreferences prefs = prefs();
         slot = Accounts.selected(this, prefs);
         getOnBackPressedDispatcher().addCallback(this, back);
-        root = new FrameLayout(this);
+        root = new Panel.Host(this);
         reader = new Reader(this, prefs);
         playback = new Playback(this, reader);
         if (slot == 0) {
             // No account is open, so nothing below may read, write or connect.
             switching = true;
             setup = Accounts.untouched(this, prefs);
+            if (setup) reader.welcome();
             setContentView(root);
             root.addView(setup ? reader.screen : Accounts.chooser(this, reader, prefs));
             Halt.on(this, reader.kit, playback::stops);
@@ -506,11 +510,13 @@ public final class MainActivity extends ComponentActivity {
                     while (isDetail(path)) path = history.isEmpty() ? "/" : history.removeLast();
                 }
             }
-            way(!path.equals("/"));
+            way(!path.equals("/") || !history.isEmpty());
             reader.destination(path);
             if (path.equals(before) || !reopen.isEmpty()) reader.restorePosition(saved, path);
             dirty = true;
         }
+        // An existing profile may still be signed in. Show no private labels or sign-in prompts during the check.
+        reader.message("Opening Substack…", false);
         root.addView(reader.screen);
         setContentView(root);
         Halt.on(this, reader.kit, playback::stops);
@@ -649,7 +655,7 @@ public final class MainActivity extends ComponentActivity {
         mounted = null;
         if (visit != null && started) site(visit);
         else if (next != null) next.run();
-        else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
+        else if (started && !dirty && path.equals("/") && (reader.waitingForFirstPage() || reader.showingWelcome()))
             prove(generation, SystemClock.elapsedRealtime() + 14000);
         else read(false);
     }
@@ -686,7 +692,7 @@ public final class MainActivity extends ComponentActivity {
                 CompletableFuture<Boolean> load = asked;
                 // The load of a page move takes back the proof of the page before it, once and however late that is heard.
                 // What sounds has its ten seconds since the move, and the next page answers.
-                boolean own = parting && !lost && !stopping && load != null && load.isDone();
+                boolean own = parting && !lost && !stopping && accepted(load);
                 if (own) { parting = false; return; }
                 epoch = null;
                 if (lost || stopping || load == null || load.isDone()) withdrawn(lost, stopping);
@@ -695,7 +701,7 @@ public final class MainActivity extends ComponentActivity {
                 else handler.postAtFrontOfQueue(() -> {
                     if (load != asked) return;
                     parting = false;
-                    if (!load.isDone()) withdrawn(false, false);
+                    if (!accepted(load)) withdrawn(false, false);
                 });
                 return;
             }
@@ -710,6 +716,14 @@ public final class MainActivity extends ComponentActivity {
 
     /** The load that a page move asked for. The browser starts it a moment later. */
     private CompletableFuture<Boolean> asked;
+    private final LatestRead<Boolean> pages = new LatestRead<>();
+    /** The exact page still in the browser while a tab change is waiting to start. */
+    private String pendingFrom;
+
+    /** Cancellation also completes a future. It cannot explain why a verified document went away. */
+    private static boolean accepted(CompletableFuture<Boolean> load) {
+        return load != null && load.isDone() && !load.isCompletedExceptionally() && Boolean.TRUE.equals(load.getNow(false));
+    }
 
     /** The proof was taken away, and not by the page move itself. What moves is finished and what sounds ends at once. */
     private void withdrawn(boolean lost, boolean stopping) {
@@ -821,6 +835,9 @@ public final class MainActivity extends ComponentActivity {
 
     /** Ends every request for the page that was open. */
     private void retire() {
+        pendingFrom = null;
+        pages.withdraw();
+        cancelPostLink();
         release();
         commentsBusy = waitingForComments = false;
         composeOnHome = quoted = null;
@@ -836,6 +853,12 @@ public final class MainActivity extends ComponentActivity {
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
+        pendingMessage = null;
+        if (activePicker != null) activePicker.close();
+        activePicker = null;
+        pendingReply = null;
+        likes.release();
+        if (linked != null) linked.revoke();
         unsettle();
         reader.screen.letGo();
         expanding = retryExpansion = false;
@@ -872,6 +895,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void link(String url) {
+        cancelPostLink();
         android.net.Uri uri = android.net.Uri.parse(url);
         if (session == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return;
         if ("substack.com".equals(uri.getEncodedAuthority())) {
@@ -886,33 +910,64 @@ public final class MainActivity extends ComponentActivity {
                 else reader.menus.readLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
                 return;
             }
-            if (uri.getFragment() != null && samePage(path, route)) {
-                if (!reader.story.jumpTo(uri.getFragment())) site(null);
+            if (uri.getFragment() != null && ReaderLink.trackingOnly(uri) && samePage(path, route)
+                    && reader.story.jumpTo(uri.getFragment())) return;
+            String local = ReaderLink.route(uri);
+            if (local != null) follow(local);
+            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery())
+                + (uri.getEncodedFragment() == null ? "" : "#" + uri.getEncodedFragment()));
+            return;
+        }
+        String plain = uri.buildUpon().clearQuery().fragment(null).build().toString();
+        if (ReaderLink.trackingOnly(uri)) {
+            String known = reader.postPath(plain);
+            if (known != null && uri.getFragment() == null) { follow(known); return; }
+            if (known != null && samePage(path, known) && reader.story.jumpTo(uri.getFragment())) return;
+            if (uri.getFragment() != null) { outside(url); return; }
+            Publication pub = Publication.root("https://" + uri.getEncodedAuthority() + "/");
+            String route = uri.getEncodedPath();
+            if (pub != null && pub.hosted && !pub.host.equals("support.substack.com")) {
+                if ("".equals(route) || "/".equals(route)) { reader.places.open(pub, "", ""); return; }
+                if ("/archive".equals(route) || "/archive/".equals(route)) { reader.places.archive(pub, "", ""); return; }
+            }
+            if (route != null && route.startsWith("/p/") && Publication.from(plain) != null) {
+                post(url, uri);
                 return;
             }
-            String plain = Topics.plain(route);
-            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(plain))) navigate(plain);
-            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
-        } else if (uri.getHost().endsWith(".substack.com") && !uri.getHost().equals("support.substack.com") && Publication.root(url) != null)
-            reader.places.open(Publication.root(url), "", "");
-        else if (uri.getPath() != null && uri.getPath().matches("/p/[a-zA-Z0-9_.-]+")) post(url, uri);
-        else outside(url);
+        }
+        outside(url);
+    }
+
+    /** Unlike selecting a tab, opening a link keeps the page the reader came from. */
+    private void follow(String target) {
+        if (samePage(path, target)) { reader.notice("You’re on this page"); return; }
+        navigate(target, true);
+    }
+
+    private Call postLink;
+
+    private void cancelPostLink() {
+        if (postLink == null) return;
+        postLink.end();
+        postLink = null;
+        way();
     }
 
     /** A post's own address does not say which reader page holds it, so the publication is asked. */
     private void post(String url, android.net.Uri uri) {
         long ticket = generation;
-        boolean[] settled = {false};
+        Call call = postLink = new Call();
+        way();
         java.util.function.Consumer<String> open = route -> {
-            if (settled[0]) return;
-            settled[0] = true;
-            if (!current(ticket)) return;
+            if (postLink != call) return;
+            cancelPostLink();
+            if (!current(ticket) || !inFront() || Panel.up()) return;
             if (route == null) { outside(url); return; }
             reader.address(route, "https://" + uri.getHost() + uri.getEncodedPath());
-            navigate(route);
+            follow(route);
         };
         handler.postDelayed(() -> open.accept(null), 2500);
-        Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), reply -> {
+        Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), call, reply -> {
             JSONObject post = reply.data();
             open.accept(post == null || post.optLong("id") <= 0 || post.optLong("publication_id") <= 0 ? null : "/home/post/p-" + post.optLong("id"));
         });
@@ -920,24 +975,32 @@ public final class MainActivity extends ComponentActivity {
 
     /** Opens a page in a session of its own, over the reader. */
     void outside(String url) {
+        cancelPostLink();
         if (session == null || !url.startsWith("https://")) return;
         playback.leaving(); // The page may sound, and it covers the player.
         reader.leaving();
-        Session client = session;
+        long ticket = generation;
         playback.silent(quiet -> {
-            if (isDestroyed() || session != client) return;
+            if (!current(ticket) || !inFront()) return;
             if (quiet) openOutside(url); else playback.unmuted(() -> outside(url));
         });
     }
 
+    LinkedPost linked;
+
     private void openOutside(String url) {
         playback.outside(1);
-        session.openLink("main", url, reader.outsideSheet())
-            .whenCompleteAsync((shown, error) -> {
-                playback.outside(-1);
-                if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
-                    reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
-            }, main);
+        if (linked != null) linked.revoke();
+        LinkedPost source = linked = LinkedPost.forArticle(reader);
+        int readingSize = reader.prefs.getBoolean("outsideReader", false) ? Math.max(16, Math.min(30, reader.size)) : 0;
+        CompletableFuture<Boolean> opened = session.openLink("main", url, reader.outsideSheet(), source, readingSize);
+        opened.whenCompleteAsync((shown, error) -> {
+            playback.outside(-1);
+            if (source != null && (error != null || !Boolean.TRUE.equals(shown) || !source.getView().isAttachedToWindow()))
+                source.revoke();
+            if (!isDestroyed() && (error != null || !Boolean.TRUE.equals(shown)))
+                reader.notice("This browser can’t open a separate session. Check Moksha Settings.");
+        }, main);
     }
 
     static boolean isDetail(String route) {
@@ -961,7 +1024,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** The pages a saved state may bring back. Searches, messages, activity and anything unknown start at Home. */
-    private static boolean returnable(String route) {
+    static boolean returnable(String route) {
         return route != null && (Topics.feed(route) || Topics.branch(route) || isDetail(route) || isProfile(route) || isPodcastList(route)
             || java.util.Arrays.asList(Bars.INBOX).contains(route) || java.util.Arrays.asList(Bars.PODCASTS).contains(route));
     }
@@ -970,9 +1033,38 @@ public final class MainActivity extends ComponentActivity {
         return "/chat".equals(target) || "/activity".equals(target);
     }
 
-    void openConfirmed(String target) {
+    private MessagePicker pendingMessage;
+    MessagePicker activePicker;
+
+    /** Only an explicit retry may visit Chat again. Preserve the original share, if any. */
+    void retryPicker(String shared) {
+        long ticket = generation;
+        String owner = observedScope;
+        if (owner == null || !"/chat".equals(path) || !current(ticket)) return;
+        reader.menus.confirmSection("/chat", () -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            openConfirmed("/chat", shared);
+            if (shared == null && current(generation) && "/chat".equals(path)) pendingMessage = new MessagePicker(this, owner, null);
+        });
+    }
+
+    void openConfirmed(String target, String shared) { openConfirmed(target, shared, false); }
+
+    private void openConfirmed(String target, String shared, boolean reply) {
         if (!sensitive(target) || !started || switching || website || session == null) return;
-        history.clear();
+        String sourceOwner = observedScope;
+        if (shared == null && !reply) history.clear();
+        else {
+            if (!target.equals("/chat") || (shared != null && (!isDetail(shared) || shared.length() > 2048)) || sourceOwner == null ||
+                    !reader.proven() || !inFront() || !current(generation) || reader.previewing()) {
+                reader.notice(Shelf.UNCONFIRMED);
+                return;
+            }
+            if (!sensitive(path)) {
+                if (history.size() == 24) history.removeFirst();
+                history.addLast(path);
+            }
+        }
         away = due = null;
         trip = null;
         closeDownloads();
@@ -981,26 +1073,30 @@ public final class MainActivity extends ComponentActivity {
         way(true);
         proofAttempts = recoveryAttempts = 0;
         read(true, true);
+        if (shared != null && target.equals(path) && current(generation))
+            pendingMessage = new MessagePicker(this, sourceOwner, shared);
     }
 
-    void navigate(String target) {
+    void navigate(String target) { navigate(target, false); }
+
+    private void navigate(String target, boolean linked) {
         reader.hush();
         if (sensitive(target)) { reader.openSection(target); return; }
         reopen = "";
         trip = null;
         due = null;
-        if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
+        if (linked || isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1])
                 || Topics.beside(path, target);
-            if (!tab && !target.equals(path) && !sensitive(path)) {
+            if ((linked || !tab) && !target.equals(path) && !sensitive(path)) {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
         } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.close(); }
         reader.places.leave(target);
         reader.topics.leave(path);
-        reader.arrive(direction(target), target, path);
+        reader.arrive(linked ? Stage.Move.PUSH : direction(target), target, path);
         display(target);
     }
 
@@ -1026,9 +1122,14 @@ public final class MainActivity extends ComponentActivity {
         reader.hush();
         closeDownloads(); // The person goes to another page.
         proofAttempts = recoveryAttempts = 0;
+        // A quick tap back can reuse the document only before the first request reaches the browser.
+        String from = !dirty && observedScope != null && epoch != null && move == null && !sensitive(path)
+            && !reader.previewing() ? path : pendingFrom;
+        boolean stayed = target.equals(from) && standing() && move == null && !sensitive(target) && keptRoute == null;
         path = target;
-        way(!path.equals("/"));
-        read(true);
+        way(!path.equals("/") || !history.isEmpty());
+        if (stayed) dirty = false;
+        read(!stayed, false, stayed ? null : from);
     }
 
     /** Loads a page without leaving the one that is open: Back and the pages behind it stay as they were. */
@@ -1140,7 +1241,9 @@ public final class MainActivity extends ComponentActivity {
 
     private void read(boolean load) { read(load, false); }
 
-    private void read(boolean load, boolean confirmedVisit) {
+    private void read(boolean load, boolean confirmedVisit) { read(load, confirmedVisit, null); }
+
+    private void read(boolean load, boolean confirmedVisit, String from) {
         dirty |= load;
         if (!started || website || switching || session == null) return;
         // A new load may mark items read. A previous visit never authorizes recovery or replay.
@@ -1170,35 +1273,47 @@ public final class MainActivity extends ComponentActivity {
         keptRoute = null;
         if ((offline() || out || kept) && isDetail(path) && openKept() && reader.openCopy()) return;
         if (out && path.equals("/")) drawOut();
-        else if (path.equals("/") && lastOwner == null && !signing) reader.welcome(); // Home follows a sign-in directly.
-        else {
-            reader.message("Opening Substack…", false);
-        }
+        else reader.message("Opening Substack…", false);
         boolean loads = arriving = dirty;
         if (loads) strayed = false;
+        String target = path;
+        pendingFrom = from;
         // No page of Substack's loads or is read before the browser said that it is silent.
         playback.silent(quiet -> {
             if (!current(ticket)) return;
-            if (!quiet) { fail(ticket); return; }
-            if (loads && move == null) move = new Move(here);
-            Move before = move;
-            if (loads) {
-                // The page that is there now names itself first, so it is known when it answers once more after the load began.
-                // Only what an earlier press asked for can be there already, and not the page that this one asks for.
-                java.util.Set<String> earlier = java.util.Set.copyOf(before.routes);
-                session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
-                    if (none == null) left(before, site, earlier);
-                }, main);
-                before.routes.add(route(path));
+            if (!quiet) { pendingFrom = null; fail(ticket); return; }
+            if (!loads) {
+                prove(ticket, SystemClock.elapsedRealtime() + 14000);
+                return;
             }
-            CompletableFuture<Boolean> ready = loads ? asked = session.loadPath("main", path) : CompletableFuture.completedFuture(true);
-            ready.whenCompleteAsync((ok, error) -> {
-                if (!current(ticket)) return;
-                if (error != null || !ok) fail(ticket);
-                else if (loads) arrive(ticket, before, SystemClock.elapsedRealtime() + 14000);
-                else prove(ticket, SystemClock.elapsedRealtime() + 14000);
-            }, main);
+            Move before = move != null ? move : new Move(here);
+            if (confirmedVisit) {
+                // Visits that can mark messages or alerts read stay outside the replaceable queue.
+                startPage(target, before).whenCompleteAsync((ok, error) -> finishPage(ticket, before, ok, error), main);
+                return;
+            }
+            long delay = from != null && !isDetail(target) ? 85 : 0;
+            pages.submit(delay, () -> current(ticket) && path.equals(target), () -> startPage(target, before),
+                (ok, error) -> finishPage(ticket, before, ok, error));
         });
+    }
+
+    /** Only dispatched destinations count when deciding which documents could still be on the way. */
+    private CompletableFuture<Boolean> startPage(String target, Move before) {
+        pendingFrom = null;
+        move = before;
+        java.util.Set<String> earlier = java.util.Set.copyOf(before.routes);
+        session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
+            if (none == null) left(before, site, earlier);
+        }, main);
+        before.routes.add(route(target));
+        return asked = session.loadPath("main", target);
+    }
+
+    private void finishPage(long ticket, Move before, Boolean ok, Throwable error) {
+        if (!current(ticket)) return;
+        if (error != null || !Boolean.TRUE.equals(ok)) fail(ticket);
+        else arrive(ticket, before, SystemClock.elapsedRealtime() + 14000);
     }
 
     /** One document of the site: a name that no other one has, whether it has finished loading, and its address. */
@@ -1409,6 +1524,7 @@ public final class MainActivity extends ComponentActivity {
                 else askSignedOut(ticket, deadline);
                 return;
             }
+            boolean persistProfile = signing || out || chosen || !scope.get().equals(lastOwner);
             arriving = false;
             signing = out = chosen = false;
             outSince = 0;
@@ -1439,7 +1555,8 @@ public final class MainActivity extends ComponentActivity {
             if (copy != null) reader.stage.rest(() -> {
                 if (current(ticket) && !strayed && reader.waitingForFirstPage()) reader.preview(copy);
             });
-            session.flushProfile();
+            // The runtime persists the active profile on Stop. A tab switch need not flush it again.
+            if (persistProfile) session.flushProfile();
             observe(ticket, scope.get());
         }, main);
     }
@@ -1721,6 +1838,10 @@ public final class MainActivity extends ComponentActivity {
                             if (!blank) doubt = null;
                             reader.show(page);
                         }
+                        if (activePicker != null && path.equals("/chat")) {
+                            MessagePicker picker = activePicker;
+                            reader.stage.afterLayout(() -> { if (activePicker == picker) picker.refresh(); });
+                        }
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,
                                 () -> current(ticket) && owner.equals(observedScope));
@@ -1737,7 +1858,7 @@ public final class MainActivity extends ComponentActivity {
                         if (firstProof && shut) { closeDownloads(); heldBack(); }
                         // What opens files and lists waits until the page has arrived. If the page is lost and found
                         // again before that, only what the last answer asked for runs.
-                        else if (firstProof) reader.stage.rest(() -> {
+                        else if (firstProof) reader.stage.afterLayout(() -> {
                             if (!current(ticket) || proof != proofs || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);
@@ -1749,6 +1870,7 @@ public final class MainActivity extends ComponentActivity {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");
                             }
+                            likes.open(owner, ticket);
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                             if (!unsaved) offerReopen(owner);
@@ -1756,6 +1878,12 @@ public final class MainActivity extends ComponentActivity {
                             askAgain();
                             oldChange();
                             copySaves();
+                            if (pendingReply != null) resumeReplyIfReady();
+                            if (pendingMessage != null) {
+                                MessagePicker picker = pendingMessage;
+                                pendingMessage = null;
+                                picker.show();
+                            }
                         });
                         if (firstProof && shut) { goOn(); askAgain(); }
                         copySaves();
@@ -1893,12 +2021,12 @@ public final class MainActivity extends ComponentActivity {
      * The commands that may reach Substack's page. A command joins once the exact markup it needs has been seen there.
      * Everything else a person can do on Substack opens the site at that item.
      */
-    private static final java.util.Set<String> SEEN = java.util.Set.of("openComments");
+    private static final java.util.Set<String> SEEN = java.util.Set.of("openComments", "setLiked");
 
     /** The only way a command leaves for the page. */
-    private computer.nirvana.moksha.javasdk.ActionHandle send(Submission action) {
+    computer.nirvana.moksha.javasdk.ActionHandle send(Submission action, String args) {
         if (!SEEN.contains(action.getCommand())) throw new IllegalStateException("Not enabled");
-        return session.perform(action, "{}", JSON);
+        return session.perform(action, args, JSON);
     }
 
     void openComments() {
@@ -1928,7 +2056,7 @@ public final class MainActivity extends ComponentActivity {
                         reader.talk.unavailable();
                         return;
                     }
-                    send(action).getOutcome().whenCompleteAsync((receipt, problem) -> {
+                    send(action, "{}").getOutcome().whenCompleteAsync((receipt, problem) -> {
                         if (!current(ticket)) return;
                         commentsBusy = false;
                         if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {
@@ -1952,16 +2080,53 @@ public final class MainActivity extends ComponentActivity {
         return false;
     }
 
-    void writeReply(String id) {
-        long ticket = generation;
-        JSONObject selected = reader.talk.selected(id);
-        if (selected == null || !current(ticket)) return;
-        worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && sameComment(id, selected)) withReply(id, null);
-        }));
+    private record ReturnToReply(ReplyDraft.Address address, String owner, long ticket, long until) {}
+    private ReturnToReply pendingReply;
+
+    /** Carry the address alone across a native trip. Reload the words only after checking the live conversation. */
+    void resumeReply(ReplyDraft.Address address) {
+        String owner = observedScope;
+        long before = generation;
+        if (owner == null || !current(before) || heldBack()) return;
+        Runnable open = () -> {
+            if (!current(before) || !owner.equals(observedScope) || !reader.proven() || !inFront()) return;
+            if (address.chat()) openConfirmed("/chat", null, true);
+            else navigate(address.route());
+            if (!current(generation) || !address.route().equals(path)) return;
+            pendingReply = new ReturnToReply(address, owner, generation, SystemClock.elapsedRealtime() + 12000);
+        };
+        if (address.chat()) reader.menus.confirmSection("/chat", open);
+        else open.run();
     }
 
-    void reviewReply(String id, Panel editor) { withReply(id, editor); }
+    private void resumeReplyIfReady() {
+        ReturnToReply waiting = pendingReply;
+        pendingReply = null;
+        ReplyDraft.Address address = waiting.address();
+        if (!current(waiting.ticket()) || !waiting.owner().equals(observedScope) || !reader.proven() ||
+            !samePage(address.route(), path) || !path.equals(reader.destination) || !inFront() || Panel.up() ||
+            SystemClock.elapsedRealtime() > waiting.until() || heldBack()) return;
+        if (address.id().startsWith("comment-") && reader.article && !reader.note) reader.talk.open();
+        JSONObject row = reader.talk.selected(address.id());
+        if (row == null || !address.author().isBlank() && !address.author().equals(row.optString("author", "Comment"))) {
+            reader.notice("The original conversation couldn’t be verified. Your draft is still in Drafts.");
+            return;
+        }
+        writeReply(address.id());
+    }
+
+    void writeReply(String id) { writeReply(id, null); }
+
+    void writeReply(String id, MessagePicker.Draft picker) {
+        long ticket = generation;
+        JSONObject selected = reader.talk.selected(id);
+        if (!current(ticket) || (picker == null ? selected == null : !picker.accepts(id, selected))) return;
+        worker.execute(() -> main.execute(() -> {
+            if (!current(ticket)) return;
+            if (picker == null ? sameComment(id, selected) : picker.accepts(id, reader.talk.selected(id)))
+                withReply(id, picker);
+        }));
+    }
 
     static boolean chatThread(String id) { return id.matches("/chat/(?:thread/)?[0-9]{1,24}"); }
     /** Where the private draft for one reply is kept. */
@@ -1973,7 +2138,7 @@ public final class MainActivity extends ComponentActivity {
 
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
-    private void withReply(String id, Panel editor) {
+    private void withReply(String id, MessagePicker.Draft picker) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
@@ -1985,13 +2150,13 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((proof, failure) -> {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
             if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (!sameComment(id, selected)) return;
-            if (editor != null) {
-                if (!editor.isShowing()) return;
-                site(chat || nested ? id : null, "Check the recipient and paste manually. Nothing has been sent.");
-            } else if (!heldBack()) {
-                reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker, () -> failedDraft = owner);
-            }
+            if (picker == null) {
+                if (!sameComment(id, selected)) return;
+            } else if (!chat || !picker.accepts(id, reader.talk.selected(id))) return;
+            if (heldBack()) return;
+            String link = picker == null ? "" : picker.finish();
+            reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker,
+                () -> failedDraft = owner, link);
         }, main);
     }
 
@@ -2039,7 +2204,7 @@ public final class MainActivity extends ComponentActivity {
         if (articleDraft != null && !heldBack()) writeArticle(articleDraft.index, true);
     }
 
-    /** Notes and articles that wait on this phone. */
+    /** The current account's drafts on this phone. */
     void showDrafts(int tab) {
         String owner = observedScope;
         long ticket = generation;
@@ -2293,6 +2458,11 @@ public final class MainActivity extends ComponentActivity {
     private Panel warning;
 
     /** An earlier version sent a change that Substack never answered. Only its own account is told. */
+    void reviewOldLike() {
+        warned.remove(observedScope);
+        oldChange();
+    }
+
     private void oldChange() {
         if (warning != null) warning.dismiss();
         warning = null;
@@ -2692,6 +2862,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
+        cancelPostLink();
         playback.leaving(); // Whatever is in front now, nothing plays or starts behind it.
         reader.leaving();
         rememberEditor();
@@ -2732,6 +2903,7 @@ public final class MainActivity extends ComponentActivity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        pages.close();
         close();
         playback.close();
         handler.removeCallbacksAndMessages(null);

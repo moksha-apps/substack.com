@@ -88,7 +88,7 @@ final class Settings {
         all.add(new Entry("What you see", "belloff", "Muted and blocked", null, "unmute unblock people", there("Choose Privacy, then Muted or Blocked")));
         all.add(new Entry("Privacy", "lock", "Privacy", "Your reads, likes, messages and AI training", "cookies who can message", there("Choose Privacy")));
         all.add(new Entry("Privacy", "link", "Connected apps", null, "podcast feed rss accounts", this::apps));
-        all.add(new Entry("This applet", "text", "Reading and playback", null, terms(ReaderSetting.READING) + " speed download automatic wi-fi unmetered listening", this::reading));
+        all.add(new Entry("This applet", "text", "Reading and playback", null, terms(ReaderSetting.READING) + " speed download automatic wi-fi unmetered listening links outside reader view", this::reading));
         all.add(new Entry("This applet", "data", "Storage", null, terms(ReaderSetting.STORAGE) + " downloads", this::storage));
         all.add(new Entry("This applet", "bookmark", "Saved and categories", null, "library backup import export file", () -> {
             if (app.shelf != null) app.shelf.settings(); else reader.notice("Sign in first to open your saved posts");
@@ -229,6 +229,8 @@ final class Settings {
             reader.screen.setKeepScreenOn(on);
             reader.prefs.edit().putBoolean("keepAwake", on).apply();
         }));
+        box.addView(kit.toggle(null, "Open outside articles in Reader view", "Use your reading size when the browser can extract the article",
+            reader.prefs.getBoolean("outsideReader", false), on -> reader.prefs.edit().putBoolean("outsideReader", on).apply()));
         box.addView(kit.toggle(null, "Hide like and restack counts", null, reader.hideCounts(), on -> {
             reader.prefs.edit().putBoolean("hideCounts", on).apply();
             reader.redraw();

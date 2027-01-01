@@ -89,7 +89,7 @@ final class You {
         if (app.shelf == null) box.addView(subscriptions);
         else {
             box.addView(kit.line("bookmark", app.owner() == null ? "Saved" : "Saved and categories", null, reader.proven() ? kit.count(app.shelf.size()) : kit.chevron(), proved(Shelf::browse)));
-            if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes and articles on this phone", kit.count(Drafts.count(app, app.owner())), proved(shelf -> app.showDrafts(0))));
+            if (app.owner() != null) box.addView(kit.line("draft", "Drafts", "Notes, articles and replies on this phone", kit.count(Drafts.count(app, app.owner())), proved(shelf -> app.showDrafts(0))));
             box.addView(subscriptions);
             box.addView(kit.line("download", "Downloads", "Episodes that play without a connection", kit.count(app.shelf.downloads.list().size()), proved(shelf -> reader.downloads())));
             if (reader.proven()) box.addView(kit.line("queue", "Up next", "Episodes in your order", kit.chevron(), proved(Shelf::queue)));

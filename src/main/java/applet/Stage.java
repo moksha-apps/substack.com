@@ -50,6 +50,14 @@ final class Stage extends FrameLayout {
         }
     };
 
+    /** Wait for the first layout before starting work that the initial rows don't need. */
+    void afterLayout(Runnable action) {
+        rest(() -> {
+            androidx.core.view.OneShotPreDrawListener.add(this, () -> post(action));
+            invalidate();
+        });
+    }
+
     boolean holds(View page) { return current == page && page.getParent() == this; }
 
     /** Whether no page is on stage. A kept one that is covered doesn't count. */

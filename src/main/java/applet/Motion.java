@@ -238,28 +238,4 @@ final class Motion {
         inside.getLocationInWindow(b);
         return new Rect(a[0] - b[0], a[1] - b[1], a[0] - b[0] + view.getWidth(), a[1] - b[1] + view.getHeight());
     }
-
-    /**
-     * Placeholders breathe as one picture. Nothing in them is drawn again. A page that comes soon never sees it start,
-     * so the busiest moment of loading, when the site itself takes the main thread, has nothing to animate.
-     */
-    static void breathe(View shapes) {
-        if (!on(shapes.getContext())) return;
-        shapes.forceHasOverlappingRendering(false); // The shapes lie side by side, so fading needs no extra picture.
-        shapes.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-            private android.animation.ObjectAnimator breath;
-            @Override public void onViewAttachedToWindow(View view) {
-                breath = android.animation.ObjectAnimator.ofFloat(view, View.ALPHA, 1, .45f);
-                breath.setStartDelay(1200);
-                breath.setDuration(700);
-                breath.setRepeatCount(ValueAnimator.INFINITE);
-                breath.setRepeatMode(ValueAnimator.REVERSE);
-                breath.start();
-            }
-            @Override public void onViewDetachedFromWindow(View view) {
-                breath.cancel();
-                view.setAlpha(1);
-            }
-        });
-    }
 }

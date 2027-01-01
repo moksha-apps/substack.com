@@ -2,10 +2,7 @@ package applet;
 
 import org.json.JSONObject;
 
-/**
- * A like or a restack, as Substack last said it. This applet sends neither: the page's own controls haven't been
- * seen to name the item they act on, so the person chooses on Substack.
- */
+/** Substack's state. A missing answer leaves the direction of the next change unknown. */
 enum Reaction {
     LIKE("liked", "likes"),
     RESTACK("restacked", "restacks");

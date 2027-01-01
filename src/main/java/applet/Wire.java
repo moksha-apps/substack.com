@@ -41,10 +41,20 @@ final class Wire {
         });
     }
 
-    static void read(String url, Consumer<Reply> done) {
+    static void read(String url, Consumer<Reply> done) { read(url, new Call(), done); }
+
+    static void read(String url, Call call, Consumer<Reply> done) {
+        read(url, call, reply -> reply, done);
+    }
+
+    /** Keep parsing large public threads off the UI thread, including when a second layer is on screen. */
+    static <T> void read(String url, Call call, java.util.function.Function<Reply, T> parse, Consumer<T> done) {
         WORKERS.execute(() -> {
-            Reply reply = fetch(url, 2, false, new Call());
-            MAIN.post(() -> done.accept(reply));
+            if (call.over()) return;
+            Reply reply = fetch(url, 2, false, call);
+            if (call.over()) return;
+            T result = parse.apply(reply);
+            MAIN.post(() -> { if (!call.over()) done.accept(result); });
         });
     }
 

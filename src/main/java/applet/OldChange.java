@@ -43,6 +43,14 @@ final class OldChange {
         return new OldChange(record, words, MainActivity.isDetail(route) || MainActivity.isProfile(route) ? route : null);
     }
 
+    /** An unresolved change from an older build still belongs to this item. */
+    static boolean blocksLike(Context context, String owner, String key) {
+        OldChange old = of(context, owner);
+        if (old == null) return false;
+        String[] parts = old.record.split("[:,]", 3);
+        return parts.length > 1 && key.equals(parts[1]) && (parts[0].equals("like") || parts[0].equals("unlike"));
+    }
+
     /** Puts away this very warning. The record stays as it was, not confirmed. */
     boolean hide(Context context, String owner) {
         SharedPreferences store = store(context, owner);

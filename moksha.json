@@ -31,6 +31,12 @@
     }
   },
   "commands": {
+    "setLiked": {
+      "context": "main",
+      "actionClass": "toggle",
+      "accountReader": "owner",
+      "evidenceReader": "likeEvidence"
+    },
     "openComments": {
       "context": "main",
       "actionClass": "once",

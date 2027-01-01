@@ -31,25 +31,37 @@ final class Menus {
         if (said != null) reader.notice(said);
     }
 
+    /** Suppress Android's clipboard preview for private drafts. */
+    void copyPrivate(String words) {
+        ClipData clip = ClipData.newPlainText("Substack", words);
+        android.os.PersistableBundle extras = new android.os.PersistableBundle();
+        extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+        clip.getDescription().setExtras(extras);
+        app.getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+    }
+
     // Opening sections
 
     /** Chat and Activity can mark things as read, so they ask once for each account. */
-    void openSection(String route) {
+    void openSection(String route) { openSection(route, null); }
+
+    private void openSection(String route, String shared) {
         if (!MainActivity.sensitive(route)) { app.navigate(route); return; }
         String owner = app.owner();
-        if (owner == null) { reader.notice(app.later(route) ? "Checking your account first" : "Still checking your account"); return; }
-        if (reader.prefs.getBoolean("opens-" + owner + route, false)) app.openConfirmed(route); else askSection(route);
+        if (owner == null) { reader.notice(shared == null && app.later(route) ? "Checking your account first" : "Still checking your account"); return; }
+        confirmSection(route, () -> app.openConfirmed(route, shared));
     }
 
-    void askSection(String route) {
+    void confirmSection(String route, Runnable open) {
         String owner = app.owner(), original = reader.destination, key = "opens-" + owner + route;
-        if (owner == null) return;
+        if (owner == null || !MainActivity.sensitive(route)) return;
+        if (reader.prefs.getBoolean(key, false)) { open.run(); return; }
         show(reader.readerDialog().setTitle(route.equals("/chat") ? "Open Chat?" : "Open Activity?")
             .setMessage("Substack marks things as read when this page loads. You won't be asked again.")
             .setNegativeButton("Cancel", null).setPositiveButton("Open", (d, i) -> {
                 if (!original.equals(reader.destination) || !owner.equals(app.owner())) return;
                 reader.prefs.edit().putBoolean(key, true).apply();
-                app.openConfirmed(route);
+                open.run();
             }));
     }
 
@@ -210,7 +222,10 @@ final class Menus {
             .item("logout", "Leave", null, null, true, () -> app.verifiedVisit(visit, find + "Leave")));
     }
 
-    void newMessage() { app.verifiedVisit(null, "Choose New message, then the person to write to"); }
+    void newMessage() {
+        if (app.owner() == null || !reader.proven()) { reader.notice(Shelf.UNCONFIRMED); return; }
+        new MessagePicker(app, app.owner(), null).show();
+    }
 
     // Sharing
 
@@ -220,8 +235,11 @@ final class Menus {
         Panel.Builder sheet = sheet(note ? "Share note" : "Share post")
             .item("copy", "Copy link", () -> copy(link, "Link copied"))
             .item("edit", "Quote in a note", "Kept as a draft on this phone", null, false, () -> app.writeNote(link))
-            .item("send", "Send as message", "On Substack", null, false,
-                () -> app.verifiedVisit(target, "Choose Share, then Send as message"));
+            .item("send", "Send as message", MainActivity.isDetail(target) ? "Choose a chat and prepare a private draft" : "On Substack", null, false,
+                () -> {
+                    if (MainActivity.isDetail(target)) openSection("/chat", target);
+                    else app.verifiedVisit(target, "Choose Share, then Send as message");
+                });
         if (note) sheet.item("code", "Copy embed code", "On Substack", null, false,
                 () -> app.verifiedVisit(target, "Choose Share, then Embed"))
             .item("image", "Save as image", () -> Poster.note(reader, row));

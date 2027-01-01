@@ -4,12 +4,14 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Screens | 166 | 116 | 18 | 98 | 398 |
-| Flows | 42 | 41 | 7 | 30 | 120 |
+| Screens | 169 | 126 | 12 | 91 | 398 |
+| Flows | 42 | 48 | 3 | 27 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
 
 ## Due in priority order
+
+See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 ### 1. Protect the current reader
 
@@ -19,18 +21,31 @@ Each entry counts once. Done means the design's main behavior exists in source. 
 
 ### 2. Resolve visible errors and missing evidence
 
+- [x] On the phone, open Share and Search from Home. Confirm that covered actions leave the accessibility tree and Back restores the same cards. See the [January phone results](docs/verification.md).
+- [ ] Open a second sheet over a picker. Check that only the top panel and any emergency Stop control are reachable by keyboard and screen reader. Back must restore the previous panel or page and its focus after dismissal.
+- [ ] Repeat the same Inbox, article, Back and Home frame comparison on the final Dev build. Check first live content separately. Earlier frame ratios varied and some were worse.
+- [ ] Open an outside link from a verified article. Exercise tuck and restore, an upward drag and a title tap for comments, Back, Save and the return to the full discussion. Try the Reader view preference on supported and unsupported outside pages. Check a revoked account, large text and a browser offering only the default bar.
+- [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
+
 - [ ] On a phone, scroll Explore until the Rising strip loads after Bestsellers. Open the full board, change topic and return after a failed list and after retry. Compare both lists with the selected topic. Topics and Ranking now request `trending` for the `/rising` page. The earlier strip failed and the final walk did not cover it.
-- [ ] In page.ts, change only a class or inline style on a topic card or tab. Extraction skips hidden cards, but CSS-only visibility changes can leave stale rows until another observed change. Finish when hiding or revealing a row updates it without an unrelated change or duplicate key.
-- [ ] Keep a textless outer Note from showing a nested Note's words or artwork. Check the owning entity for prose and images as well as the post link in page.ts and Cards. The embedded Save must still point to its own post.
+- [ ] On a live topic, check that a class or inline style change on a card or tab updates visibility without an unrelated change or duplicate key. Hide and reveal a Note body, attached post, timestamp or poll option without hiding its card. Repeat with one Chat or Activity row. Check an article clock and color animation separately. Compare full reads with changes to a heart's active marker, a navigation role and the profile link. A real change must still update the reader.
+- [x] On Home, open the native Like review and cancel. Confirm the original feed and count remain.
+- [ ] Check eligible and ambiguous Like controls separately, including a repeated article toolbar. Confirm that only a supported tap brings up the native review. With permission for the affected account and action, compare Like and Remove like with a fresh website read. Check a duplicate tap, replaced item, lost answer, restart, review and a delayed account switch. Review the same post under its Inbox and Home addresses. A count change alone must leave the action unconfirmed. With synthetic local records, check a damaged attempt with one clear target and an unreadable file. Neither may resend a Like. Opening the original requires an explicit choice and must leave the damaged data intact.
+- [ ] Verify a textless outer Note with a nested Note on a phone. The adapter checks ownership of words, artwork, polls, bylines and links. Check the embedded Save still targets the post and a disputed publication URL never opens an unrelated article.
 - [ ] Check the article preview with more than 1,200 style ranges in a combined text run. Excess styles fall back to plain text. Test the 100-divider boundary between pictures, long scrolling, counts and copying in DraftText and ArticlePreview. Preserve the words and show where formatting stops.
 - [ ] Walk the final build through Activity, article, search and playback. None was seen on that build. Compare Back, search replacement and scroll anchors after reordering or losing a lead image or block. Check a populated Paid podcast list and a verified empty one. Keep uncertain results distinct from empty lists. Check large text, all themes, TalkBack, animation removal, keyboard focus, dark artwork, offline notices and page transitions.
 - [ ] In Player, Playback, Stream, Words and Sequence check buffering, a slow start, cancel before sound, pause, seek, speed, sleep, captions, transcript search and line seeking, queue changes with the player open and closed, and late artwork. Check a call, focus loss, unplug, screen lock, leaving and returning. Verify audible silence and a deliberate restart. Check the playing row with no waiting entries and when proof hides the queue. Repeat with a download offline, loss of unmetered access and an expired redirect. Never expose a private recording.
-- [ ] Measure cold display and first live text separately. Repeat Home scrolling, Podcasts entry and Back with comparable lists. Record late frames and missed deadlines separately. Earlier slow transitions and playback failures need current measurements.
+- [ ] Switch Home, Inbox, Podcasts and Home quickly. Check that only the final choice opens. Go Back before a tab starts loading and again after its browser request starts. Switch accounts with a pending request and confirm no old rows, counts or controls return.
+- [ ] Check first launch and a cold start with a returning profile. Confirm an existing sign-in reaches Home without a welcome prompt or an early glimpse of private data. Repeat offline and with an expired account.
+- [ ] Measure cold display and first live text separately. Repeat Home scrolling, Podcasts entry and Back with comparable lists. Record late frames and missed deadlines separately. Include Home, Inbox All, a story and Back on the same phone. Loading placeholders use one drawing per group. The reader also skips overlapping tab transitions and avoids relayouts for unchanged cards. Verify the screen reaches real rows, not just a placeholder. Compare both the count and fraction of late frames because static loading screens render fewer frames.
 
 ### 3. Complete the remaining journeys
 
 - [ ] Check the restricted states listed below with eligible site data. Prioritize populated notifications, paid access, message requests, publication controls and settings beyond email verification. Record only the structure. Confirm the selected item and available return path before adding a native state.
 - [ ] In Saved and Shelf check selection, category movement, duplicate imports, stop and resume, backup restore at capacity, missing originals, clearing and Undo. Compare notes and totals before and after restart. In Poster and Photo check saving a Note image, canceling the older file picker and interrupting a share. A failed export must never report success.
+- [ ] Check Replies in Drafts with a legacy Note, a renamed chat and two accounts. Search by recipient. Cancel a return before the destination arrives. No editor should appear later. Delete the displayed text while an earlier copy is unconfirmed. The warning must remain on the original.
+- [ ] Open a Note reply, comment and chat draft. Cancel Review and verify the clipboard stays unchanged. Change owner, edit while saving and interrupt before opening the site. Reopen the same target and check that earlier words and delivery uncertainty survive. Checking again must leave the clipboard untouched. Never send a live message during this check.
+- [ ] Choose Send as message on a Note and on an article. Check the first Chat visit prompt, a canceled picker, two chats with the same name, a full draft and a switch of account. Change an unread mark and the latest preview after selection. The same recipient must remain selected. Rename, duplicate or remove the chosen thread during verification. The picker must explain the change and wait for a new choice. Back should return to the original page. Nothing sends automatically.
 - [ ] In NoteDraft, Talk and ArticleDraft check a missing parent, interrupted typing, version restore, email text, cursor, counts, leaving settings and returning from the website. Keep an uncertain copy available. Check the destination manually before trying again.
 - [ ] Verify each partial row below against its missing outcome. Retain a handoff when the website owns the decision. Only change a row to done when the reader can complete the stated action and recover from cancellation or failure.
 
@@ -39,11 +54,11 @@ Each entry counts once. Done means the design's main behavior exists in source. 
 - [ ] Approve updating the shared fixture in [page.test.mjs](test/page.test.mjs). Of 23 cases, 18 fail solely because the mock menu lacks the navigation mark and matching selector behavior. A separate fixture-only check passed all 23. Keep the real proof strict.
 - [ ] Approve the wording update in [EpisodeProgressTest.java](test/EpisodeProgressTest.java) at lines 17 and 27. [EpisodeProgress](src/main/java/applet/EpisodeProgress.java) shows "0:14 of 1:40 played" and "Finished". Both expectations still use the older phone labels. Run with assertions enabled after approval.
 - [ ] Choose the starting version. No release value follows from this inventory.
-- [ ] Decide whether the two slots should become one and whether to pursue SDK support for an article beneath a linked page or private playback. Define how to check for an existing reply before any automatic retry. Until then the person checks the thread.
+- [ ] Decide whether the two slots should become one and whether to pursue private playback. Define how to check for an existing reply before any automatic retry. Until then the person checks the thread.
 
 ## Why some journeys stop
 
-The [website guide](docs/site.md) describes the evidence required for each action. Website writes stay on Substack until the exact markup identifying the action, target, current owner and result has been observed and reviewed. Opening or closing the page proves no change. Sign-in, credentials, payment, account administration and recording belong there by design. Local saves, hiding, read marks and archive changes do not update the website. Visiting a page can still mark it read.
+The [website guide](docs/site.md) describes the evidence required for each action. Only a verified card, article, Note or reply with its own identified control can request a Like change. Other social actions still need evidence of the exact control, target, current owner and result. Opening or closing the page proves no change. Sign-in, credentials, payment, account administration and recording belong there by design. Local saves, hiding, read marks and archive changes do not update the website. Visiting a page can still mark it read.
 
 | Blocker | What would resolve it |
 | --- | --- |
@@ -52,7 +67,6 @@ The [website guide](docs/site.md) describes the evidence required for each actio
 | Editor | Substack uploads, schedules and sends. Verify the editor and final receipt before representing any of these as native. |
 | Chat access | The list does not establish thread membership, sender, permissions or delivery. Verify each in an eligible conversation. |
 | Site check | The site required human verification for these lists. Leave the page to the reader. |
-| SDK | The platform draws the browser over the reader. It cannot keep the article and comments attached below it. |
 | Missing data | The row names the missing signal. A numeric Activity badge is impossible with the current unread signal. A dot is all it supports. |
 
 ## Screen and flow inventory
@@ -92,7 +106,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 
 | Screen | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
-| 01 | For you | Partial | Embedded posts lack publication, subtitle and reading time. No inline Follow. |
+| 01 | For you | Partial | Embedded posts show details when the site pairs an address with the article. No inline Follow. |
 | 02 | Choose a feed | Done |  |
 | 03 | Following | Partial | A poll shows its choices in the feed. Votes and days left aren't shown, and voting happens on Substack. |
 | 04 | New notes waiting | Done |  |
@@ -107,7 +121,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 13 | Signed out by the site | Done |  |
 | 14 | Applet needs an update | Blocked | Missing data. A changed page can't be told from a slow one. The applet shows that Substack didn't answer, and Site check shows details. |
 | 15 | Original page | Partial | Back returns from the site. The platform owns the browser bar. |
-| 16 | Note and replies | Handoff | Copy text and finish on the site. |
+| 16 | Note and replies | Partial | Read, sort and draft a reply here. Paste and send on Substack. |
 | 17 | Sort replies | Done |  |
 | 18 | No replies yet | Done |  |
 | 19 | Note is gone | Done |  |
@@ -115,14 +129,14 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 21 | Photo saved | Done |  |
 | 22 | Video note | Partial | The applet offers the website for video. |
 | 23 | Voted in a poll | Blocked | Site control |
-| 24 | Empty reply | Partial | Insert emoji and links locally. Copy and reply opens the site for photos and sending. |
-| 25 | Writing | Handoff | Copy text and finish on the site. |
+| 24 | Empty reply | Partial | Insert emoji and links locally. Review the draft before opening the site for photos and sending. |
+| 25 | Writing | Partial | Review the Note and your text here. Paste and send on Substack. |
 | 26 | With a photo | Blocked | Editor |
 | 27 | Leave the reply? | Partial | Choose whether to keep the draft. Attach the photo on Substack. |
 | 28 | Reply sent | Blocked | Editor |
 | 29 | Reply not sent | Blocked | Editor |
 | 30 | Replies are limited | Blocked | Editor |
-| 31 | Liked | Handoff | Finish on Substack. |
+| 31 | Liked | Partial | Confirm Like in the reader on eligible cards. Other layouts open the original on Substack. |
 | 32 | Restack | Handoff | Finish on Substack. |
 | 33 | Restacked | Handoff | Finish on Substack. |
 | 34 | Undo a restack | Handoff | Finish on Substack. |
@@ -131,7 +145,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 37 | Who liked | Partial | Names people. The tab drops its number when a complete list contradicts it. The public list lacks follow status, so rows omit Follow. |
 | 38 | Share | Partial | No row of people to send it to. |
 | 39 | Link copied | Done |  |
-| 40 | Send as message | Blocked | Site control |
+| 40 | Send as message | Partial | Choose one existing chat. New people and delivery still require the site. |
 | 41 | Message sent | Blocked | Site control |
 | 42 | Embed code | Handoff | Open the site for the embed code. |
 | 43 | Save as image | Done |  |
@@ -159,17 +173,17 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 2.1 | Switch feeds | Done |  |
 | 2.2 | See new notes | Done |  |
 | 2.3 | Find people to follow | Partial | Follow opens Substack's page. |
-| 2.4 | Read a note and its replies | Partial | A reply's Like and Restack open Substack. |
+| 2.4 | Read a note and its replies | Partial | Eligible replies can be liked in the reader. Restack opens Substack. |
 | 2.5 | Sort replies | Done |  |
 | 2.6 | Look at a photo and save it | Done |  |
 | 2.7 | Watch a video note | Partial | The applet offers the website for video. |
 | 2.8 | Vote in a poll | Blocked | Site control |
-| 2.9 | Reply to a note | Handoff | Copy text and finish on the site. |
-| 2.10 | Like a note | Handoff | Finish on Substack. |
+| 2.9 | Reply to a note | Partial | Draft, review and check earlier copies here. Paste and send on Substack. |
+| 2.10 | Like a note | Partial | A feed Note or its detail needs a matching permalink, state and control. Check both Like and Remove like on the phone. |
 | 2.11 | Restack a note | Handoff | Finish on Substack. |
 | 2.12 | See who reacted | Partial | No Follow button in the row. |
 | 2.13 | Share a note | Partial | No recipient shortcuts in the share menu. |
-| 2.14 | Send something as a message | Blocked | Site control |
+| 2.14 | Send something as a message | Partial | Search chats as names arrive, choose one and prepare a draft with the link. Paste and send on the site. |
 | 2.15 | Save a note as an image | Done |  |
 | 2.16 | Use the menu on someone's note | Partial | Mute, Block, Report and AI scan finish on Substack's page. |
 | 2.17 | Check a note for AI text | Blocked | Site control |
@@ -192,14 +206,14 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 07 | Rising | Partial | Rising needs a topic. |
 | 08 | Loading | Done |  |
 | 09 | Couldn't load | Done |  |
-| 10 | Search opened | Partial | Your subscriptions are offered once their list has been opened in this run. Search from Podcasts starts with shows. |
-| 11 | Typing | Partial | Your subscriptions are offered once their list has been opened in this run. |
+| 10 | Search opened | Partial | Recent searches and up to three subscriptions can appear before typing. The subscriptions list must be opened first. |
+| 11 | Typing | Partial | Suggestions fill the field for review. Matching subscriptions depend on a previous list visit. |
 | 12 | Clear recent? | Done |  |
 | 13 | Searching | Done |  |
-| 14 | Top | Partial | Embedded cards lack publication, subtitle and reading time. |
+| 14 | Top | Partial | Embedded cards need a matched post for publication, subtitle and reading time. |
 | 15 | Posts | Done |  |
 | 16 | Filter posts | Done |  |
-| 17 | Notes | Partial | Embedded cards omit details. Follow uses the site. |
+| 17 | Notes | Partial | Follow uses the site. Embedded cards need a matched post for details. |
 | 18 | Publications | Partial | Subscribe opens the publication's page. Subscribed shows only once your subscriptions list was read. |
 | 19 | People | Partial | Follow opens the person's page on Substack. |
 | 20 | Podcasts | Partial | Show results only. No separate episode results. |
@@ -210,7 +224,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | --- | --- | --- | --- |
 | 3.1 | Browse by topic | Partial | No native topic follow control. |
 | 3.2 | Browse the lists | Partial | Rising needs a topic. No separate list of new bestsellers. |
-| 3.3 | Search Substack | Partial | No suggested spelling. |
+| 3.3 | Search Substack | Partial | All six scopes are available in the editor. Spelling suggestions and a separate episode list are missing. |
 | 3.4 | Filter post results | Done |  |
 | 3.5 | Clear recent searches | Done |  |
 
@@ -302,13 +316,13 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 45 | Text selected | Done |  |
 | 46 | Restack a quote | Handoff | Open a local draft, then copy and paste on the site. |
 | 47 | Quote as image | Done |  |
-| 48 | Link with the post | Blocked | SDK |
-| 49 | Comments pulled up | Blocked | SDK |
-| 50 | Tucked while reading | Blocked | SDK |
-| 51 | Page options | Blocked | SDK |
-| 52 | Page won't open | Blocked | SDK |
-| 53 | Liked from the page | Blocked | SDK |
-| 54 | Liked | Handoff | Finish on Substack. |
+| 48 | Link with the post | Done | Supported browsers show the source article and its controls. |
+| 49 | Comments pulled up | Partial | Read comments in place. Open the full discussion for replies, menus and sorting. |
+| 50 | Tucked while reading | Done | The title stays in view. |
+| 51 | Page options | Done | The browser offers Share, Copy link and Open in browser. |
+| 52 | Page won't open | Partial | The browser offers recovery. A retry can lose the attached controls. |
+| 53 | Liked from the page | Partial | A verified source can return to its original post for a native confirmation. Unsupported items open on Substack. |
+| 54 | Liked | Partial | A feed post or article needs its own identified button, state and exact item. Check a unique header action when both bars appear, plus inline and sibling toolbars. |
 | 55 | Restack | Handoff | Finish on Substack. |
 | 56 | Restacked | Handoff | Finish on Substack. |
 | 57 | Likes | Partial | Titled with its count, or without a number when a complete list contradicts it. Tap opens the profile. The public list lacks follow status, so rows omit Follow. |
@@ -319,7 +333,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 62 | None yet | Done |  |
 | 63 | Comments are closed | Done |  |
 | 64 | Paid subscribers only | Done |  |
-| 65 | Write a comment | Handoff | Copy text and finish on the site. |
+| 65 | Write a comment | Partial | Review a local draft against its parent. Paste and send on Substack. |
 | 66 | Posted | Blocked | Editor |
 | 67 | Someone's comment | Partial | Mute and Report finish on Substack's page. |
 | 68 | Your comment | Partial | The menu is native. Edit and Delete finish on Substack's page. |
@@ -342,11 +356,11 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 5.13 | Keep a post offline | Done |  |
 | 5.14 | Open the original page or copy the link | Done |  |
 | 5.15 | Quote from a post | Done | The image is local. Restacking opens a draft and then the site. |
-| 5.16 | Follow a link and keep the post | Blocked | SDK |
-| 5.17 | Like, restack and share a post | Handoff | Share locally. Like and restack on Substack. |
+| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. Outside pages can show the source controls and comments. Like returns to the source. It needs the exact control to stay in the reader. |
+| 5.17 | Like, restack and share a post | Partial | Share locally. Eligible feed posts and articles support Like. Restack still opens the site. |
 | 5.18 | See who reacted to a post | Partial | No Follow button in the row. |
 | 5.19 | Read and sort comments | Done |  |
-| 5.20 | Write a comment | Handoff | Copy text and finish on the site. |
+| 5.20 | Write a comment | Partial | The reader checks the target and retains an earlier copy for review. Paste and send on Substack. |
 | 5.21 | Act on a comment | Partial | Edit, Delete, Mute and Report finish on Substack's page. |
 
 ### 06 Podcasts
@@ -482,11 +496,11 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 09 | Message requests | Blocked | Chat access |
 | 10 | Search | Partial | Searches the names and last lines in the loaded list, not whole messages. |
 | 11 | Nothing found | Partial | Searches the names and last lines in the loaded list, not whole messages. |
-| 12 | New message | Partial | Opens Substack to choose the person. |
+| 12 | New message | Partial | Search an updating list of existing conversations. Check Chat again reloads the list. New recipients still need the website. |
 | 13 | A request | Blocked | Chat access |
 | 14 | New, empty | Blocked | Chat access |
 | 15 | Direct message | Blocked | Chat access |
-| 16 | Writing | Handoff | Copy text and finish on the site. |
+| 16 | Writing | Partial | Edit a local message or add a link without replacing a draft. Paste it into the selected thread on the site. |
 | 17 | Sent | Blocked | Chat access |
 | 18 | Not sent | Blocked | Chat access |
 | 19 | Reaction added | Blocked | Chat access |
@@ -510,7 +524,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | Flow | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
 | 8.1 | Start a direct message | Blocked | Chat access |
-| 8.2 | Send a message | Blocked | Chat access |
+| 8.2 | Send a message | Partial | Choose a chat and review the recipient and text before copying. Delivery and confirmation still need the website. |
 | 8.3 | Attach something | Blocked | Chat access |
 | 8.4 | Send a voice message | Blocked | Chat access |
 | 8.5 | React to or act on a message | Blocked | Chat access |
@@ -544,7 +558,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 
 ### 10 Create
 
-[Drafts](src/main/java/applet/Drafts.java) · [NoteDraft](src/main/java/applet/NoteDraft.java) · [ArticleDraft](src/main/java/applet/ArticleDraft.java) · [ArticlePreview](src/main/java/applet/ArticlePreview.java) · [PostPlan](src/main/java/applet/PostPlan.java)
+[Drafts](src/main/java/applet/Drafts.java) · [ReplyDraft](src/main/java/applet/ReplyDraft.java) · [NoteDraft](src/main/java/applet/NoteDraft.java) · [ArticleDraft](src/main/java/applet/ArticleDraft.java) · [ArticlePreview](src/main/java/applet/ArticlePreview.java) · [PostPlan](src/main/java/applet/PostPlan.java)
 
 | Screen | Design | Status | Scope or remaining work |
 | --- | --- | --- | --- |
@@ -567,7 +581,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 17 | Who can reply | Partial | The choice is kept with the draft. Substack enforces it. |
 | 18 | Leave the note? | Done |  |
 | 19 | Saved to drafts | Done |  |
-| 20 | Drafts | Done |  |
+| 20 | Drafts | Done | Replies also lists message drafts. |
 | 21 | Article drafts | Done |  |
 | 22 | Scheduled | Blocked | Editor |
 | 23 | Search drafts | Done |  |
@@ -606,7 +620,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 10.4 | Choose who can reply | Partial | The choice is kept with the draft. Substack enforces it. |
 | 10.5 | Schedule a note | Partial | The time is kept with the draft. Substack does the scheduling. |
 | 10.6 | Save a note as a draft | Done |  |
-| 10.7 | Work with drafts | Partial | Substack's own drafts open on its page. |
+| 10.7 | Work with drafts | Partial | Search local Notes, Articles and Replies. Resume a message or reply at its verified original. Substack's own drafts open on its page. |
 | 10.8 | Set up a publication | Blocked | Site control |
 | 10.9 | Write an article | Partial | Pictures are kept on this phone. Uploading, video, polls, buttons and the paywall are Substack's step. |
 | 10.10 | Check and prepare an article | Partial | Reapply the local settings on Substack. The test email is on Substack's page. |

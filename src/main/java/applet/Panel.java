@@ -525,7 +525,7 @@ final class Panel {
         layer.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (focus != null) focus.clearFocus();
         layer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        restore(host);
+        // A departing layer can still obscure a control. Restore the next layer only after removal.
         float shade = layer.progress;
         takeOver();
         switch (spec.kind) {
@@ -597,7 +597,7 @@ final class Panel {
         if (spec.tint != null) shade(spec.app, kit, false);
         restore(host);
         Halt.settle(host);
-        if (before != null && before.isAttachedToWindow()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
+        if (before != null && front(before) && before.isShown()) before.sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
         settle();
         if (!open.isEmpty()) {
             Runnable next = last ? open.get(open.size() - 1).uncovered : null;
@@ -662,7 +662,22 @@ final class Panel {
         return false;
     }
 
-    private final class Layer extends FrameLayout {
+    /** Services can ask for otherwise unimportant views. Keep the covered tree out of that traversal too. */
+    static class Host extends FrameLayout {
+        Host(android.content.Context context) { super(context); }
+
+        private boolean covered() { return getImportantForAccessibility() == IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS; }
+
+        @Override public void addChildrenForAccessibility(ArrayList<View> children) {
+            if (!covered()) super.addChildrenForAccessibility(children);
+        }
+
+        @Override public boolean onRequestSendAccessibilityEvent(View child, android.view.accessibility.AccessibilityEvent event) {
+            return !covered() && super.onRequestSendAccessibilityEvent(child, event);
+        }
+    }
+
+    private final class Layer extends Host {
         boolean left() { return leaving; }
         boolean ready() { return seen; }
 
@@ -720,6 +735,7 @@ final class Panel {
 
         Layer() {
             super(kit.context);
+            if (spec.title != null) ViewCompat.setAccessibilityPaneTitle(this, spec.title);
             setWillNotDraw(false);
             setClickable(true);
             ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
