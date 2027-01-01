@@ -622,7 +622,8 @@ final class Cards {
             reader.leftFor(target, row);
             app.navigate(target);
         } else if (target.startsWith("https://")) app.link(target);
-        else app.site(target);
+        else if (target.startsWith("/") && !target.startsWith("//")) app.link("https://substack.com" + target);
+        else reader.notice("This item has no usable address.");
     }
 
     // Likes, comments, restacks, save and share

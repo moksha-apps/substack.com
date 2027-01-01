@@ -346,13 +346,26 @@ function timestamp(card: Element) {
   return {when: times[0].innerText.trim().slice(0, 22), stamp: Number.isFinite(stamp) ? stamp : 0};
 }
 
+/** A numeric author URL is a reader profile only when this account's response names exactly one handle for that ID. */
+function authorProfile(path: string) {
+  const id = path.match(/^\/profile\/(\d+)-[\w-]+$/)?.[1];
+  if (!id || String(people.get(id)?.id) !== id) return path;
+  let selected = '';
+  for (const [handle, number] of handles) {
+    if (number !== id) continue;
+    if (selected || !/^[\w.-]{1,80}$/.test(handle)) return path;
+    selected = handle;
+  }
+  return selected ? '/@' + selected : path;
+}
+
 function identity(link: HTMLAnchorElement, card: Element) {
   const author = link.textContent!.trim().slice(0, 150);
   const image = Array.from(card.querySelectorAll<HTMLAnchorElement>('a[href]'))
     .find(a => a.origin === link.origin && a.pathname === link.pathname && belongsTo(card, a) && a.querySelector('img'))?.querySelector('img');
   const source = image?.currentSrc || image?.src || '';
   const avatar = /^https:\/\/substackcdn\.com\/image\/fetch\/[^?#]+$/.test(source) && source.length <= 1800 ? source : '';
-  return {author, profile: link.pathname, avatar, ...timestamp(card)};
+  return {author, profile: authorProfile(link.pathname), avatar, ...timestamp(card)};
 }
 
 function postIdentity(card: Element): Partial<ReturnType<typeof identity>> {

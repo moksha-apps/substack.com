@@ -23,7 +23,8 @@ final class MessagePicker {
     private final ArrayList<JSONObject> visible = new ArrayList<>();
     private JSONObject chosen;
     private Panel sheet;
-    private TextView review, status;
+    private TextView review, status, retry;
+    private EditText query;
     private ListView list;
 
     MessagePicker(MainActivity app, String owner, String target) {
@@ -47,24 +48,15 @@ final class MessagePicker {
         if (!current() || !app.inFront() || sheet != null) return;
         if (Panel.any()) { Panel.after(this::show); return; }
         Kit kit = reader.kit;
-        var rows = reader.rows();
-        for (int i = 0; rows != null && i < rows.length(); i++) {
-            JSONObject row = rows.optJSONObject(i);
-            String id = row.optString("target");
-            if (!row.optString("title").isBlank() && MainActivity.chatThread(id) && reader.talk.selected(id) != null)
-                choices.add(row);
-        }
         LinearLayout heading = kit.column();
         heading.setPadding(kit.dp(16), kit.dp(8), kit.dp(16), kit.dp(10));
         String title = target == null ? "New message" : "Send to";
         heading.addView(kit.text(title, 18, 700, kit.p.heading));
-        EditText query = kit.box(reader.field("Find people or groups", 120));
+        query = kit.box(reader.field("Find people or groups", 120));
         query.setSingleLine(true);
         query.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        if (!choices.isEmpty()) {
-            heading.addView(new View(app), 1, kit.dp(12));
-            heading.addView(query, -1, -2);
-        }
+        heading.addView(new View(app), 1, kit.dp(12));
+        heading.addView(query, -1, -2);
         list = new ListView(app);
         list.setItemsCanFocus(true);
         list.setAdapter(new BaseAdapter() {
@@ -91,7 +83,13 @@ final class MessagePicker {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         footer.addView(status);
         review = kit.button(target == null ? "Write message" : "Review link in draft", "edit", Kit.Look.FILLED, false, this::draft);
-        if (!choices.isEmpty()) footer.addView(review, -1, -2);
+        footer.addView(review, -1, -2);
+        retry = kit.button("Check Chat again", Kit.Look.OUTLINED, () -> {
+            if (!current() || !choices.isEmpty()) return;
+            sheet.dismiss();
+            app.retryPicker(target);
+        });
+        footer.addView(retry, -1, -2);
         footer.addView(kit.button("Find someone else on Substack", Kit.Look.QUIET, () -> {
             if (!current()) return;
             sheet.dismiss();
@@ -99,21 +97,46 @@ final class MessagePicker {
             else app.verifiedVisit(target, "Choose Share, then Send as message");
         }), -1, -2);
         sheet = reader.readerDialog().kind(Panel.Kind.SHEET).setTitle(title).header(heading).setView(list).footer(footer)
+            .setOnDismissListener(() -> { if (app.activePicker == this) app.activePicker = null; })
             .setOnCancelListener(() -> {
                 if (target != null) Panel.after(() -> { if (current() && !Panel.up()) app.back(); });
             }).create();
         Saved.changed(query, this::find);
-        find("");
         sheet.show();
+        app.activePicker = this;
+        refresh();
     }
 
-    private void find(String query) {
+    /** Account proof can arrive before the conversation rows. Keep search text while the live list settles. */
+    void refresh() {
+        if (!current() || app.activePicker != this || !sheet.isShowing()) return;
+        ArrayList<JSONObject> next = new ArrayList<>();
+        var rows = reader.rows();
+        for (int i = 0; rows != null && i < rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row == null) continue;
+            String id = row.optString("target");
+            if (!row.optString("title").isBlank() && MainActivity.chatThread(id) && reader.talk.selected(id) != null)
+                next.add(row);
+        }
+        if (!next.isEmpty() && next.equals(choices)) return;
+        choices.clear();
+        choices.addAll(next);
+        retry.setVisibility(choices.isEmpty() ? View.VISIBLE : View.GONE);
+        review.setVisibility(choices.isEmpty() ? View.GONE : View.VISIBLE);
+        query.setVisibility(choices.isEmpty() && query.length() == 0 ? View.GONE : View.VISIBLE);
+        filter(query.getText().toString(), false);
+    }
+
+    private void find(String query) { filter(query, true); }
+
+    private void filter(String query, boolean typing) {
         visible.clear();
         String part = query.strip().toLowerCase(Locale.ROOT);
         for (JSONObject row : choices)
             if (row.optString("title").toLowerCase(Locale.ROOT).contains(part)) visible.add(row);
         if (!visible.contains(chosen)) chosen = null;
-        list.setSelection(0);
+        if (typing) list.setSelection(0);
         changed();
     }
 

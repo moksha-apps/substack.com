@@ -854,6 +854,8 @@ public final class MainActivity extends ComponentActivity {
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
         pendingMessage = null;
+        if (activePicker != null) activePicker.close();
+        activePicker = null;
         pendingReply = null;
         likes.release();
         if (linked != null) linked.revoke();
@@ -1032,6 +1034,19 @@ public final class MainActivity extends ComponentActivity {
     }
 
     private MessagePicker pendingMessage;
+    MessagePicker activePicker;
+
+    /** Only an explicit retry may visit Chat again. Preserve the original share, if any. */
+    void retryPicker(String shared) {
+        long ticket = generation;
+        String owner = observedScope;
+        if (owner == null || !"/chat".equals(path) || !current(ticket)) return;
+        reader.menus.confirmSection("/chat", () -> {
+            if (!current(ticket) || !owner.equals(observedScope)) return;
+            openConfirmed("/chat", shared);
+            if (shared == null && current(generation) && "/chat".equals(path)) pendingMessage = new MessagePicker(this, owner, null);
+        });
+    }
 
     void openConfirmed(String target, String shared) { openConfirmed(target, shared, false); }
 
@@ -1822,6 +1837,10 @@ public final class MainActivity extends ComponentActivity {
                         } else {
                             if (!blank) doubt = null;
                             reader.show(page);
+                        }
+                        if (activePicker != null && path.equals("/chat")) {
+                            MessagePicker picker = activePicker;
+                            reader.stage.afterLayout(() -> { if (activePicker == picker) picker.refresh(); });
                         }
                         if (path.equals("/") && draft == null && !shut) {
                             draft = new NoteDraft(this, reader, owner, main, worker, () -> failedDraft = owner,

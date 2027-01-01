@@ -180,7 +180,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 2.11 | Restack a note | Handoff | Finish on Substack. |
 | 2.12 | See who reacted | Partial | No Follow button in the row. |
 | 2.13 | Share a note | Partial | No recipient shortcuts in the share menu. |
-| 2.14 | Send something as a message | Partial | Search chats, choose one and prepare a draft with the link. Paste and send on the site. |
+| 2.14 | Send something as a message | Partial | Search chats as names arrive, choose one and prepare a draft with the link. Paste and send on the site. |
 | 2.15 | Save a note as an image | Done |  |
 | 2.16 | Use the menu on someone's note | Partial | Mute, Block, Report and AI scan finish on Substack's page. |
 | 2.17 | Check a note for AI text | Blocked | Site control |
@@ -493,7 +493,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 09 | Message requests | Blocked | Chat access |
 | 10 | Search | Partial | Searches the names and last lines in the loaded list, not whole messages. |
 | 11 | Nothing found | Partial | Searches the names and last lines in the loaded list, not whole messages. |
-| 12 | New message | Partial | Search existing conversations. New recipients still need the website. |
+| 12 | New message | Partial | Search an updating list of existing conversations. Check Chat again reloads the list. New recipients still need the website. |
 | 13 | A request | Blocked | Chat access |
 | 14 | New, empty | Blocked | Chat access |
 | 15 | Direct message | Blocked | Chat access |

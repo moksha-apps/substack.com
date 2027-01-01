@@ -16,6 +16,8 @@ final class ReaderLink {
         if (path.length() > 1 && path.endsWith("/")) path = path.substring(0, path.length() - 1);
         path = Topics.plain(path);
         if (path.startsWith("/search/")) return search(uri, path.substring("/search/".length()));
+        if (path.matches("/@[-a-zA-Z0-9_.]+/p-[1-9][0-9]{0,17}") && trackingOnly(uri))
+            return "/home/post/" + path.substring(path.lastIndexOf('/') + 1);
         return trackingOnly(uri) && MainActivity.returnable(path) ? path : null;
     }
 
