@@ -41,7 +41,7 @@ Substack handles reactions, follows, subscription changes, messages, account cha
 
 ## For developers
 
-This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles and Session.setAudioMuted. Use the CLI and local Android artifacts from a matching Moksha checkout. Older exports under the same version can lack browser mute and renderer recovery. Rebuild the local platform and check the installed API before building.
+This applet uses Java Views and a TypeScript page adapter. It requires a Moksha Java SDK with named browser profiles, `Session.setAudioMuted` and `LatestRead` with `submit`, `withdraw` and `close`. Use the CLI and local Android artifacts from a matching Moksha checkout. The SDK version is unchanged. Older exports with the same number can lack replaceable reads, browser mute or renderer recovery. Rebuild the local platform and check the installed API before building.
 
 ```sh
 moksha applet kit api --target java --json

@@ -15,6 +15,7 @@ import androidx.activity.OnBackPressedCallback;
 import computer.nirvana.moksha.client.SessionSignal;
 import computer.nirvana.moksha.javasdk.Feed;
 import computer.nirvana.moksha.javasdk.Item;
+import computer.nirvana.moksha.javasdk.LatestRead;
 import computer.nirvana.moksha.javasdk.Rows;
 import computer.nirvana.moksha.javasdk.Session;
 import computer.nirvana.moksha.javasdk.Subscription;
@@ -687,7 +688,7 @@ public final class MainActivity extends ComponentActivity {
                 CompletableFuture<Boolean> load = asked;
                 // The load of a page move takes back the proof of the page before it, once and however late that is heard.
                 // What sounds has its ten seconds since the move, and the next page answers.
-                boolean own = parting && !lost && !stopping && load != null && load.isDone();
+                boolean own = parting && !lost && !stopping && accepted(load);
                 if (own) { parting = false; return; }
                 epoch = null;
                 if (lost || stopping || load == null || load.isDone()) withdrawn(lost, stopping);
@@ -696,7 +697,7 @@ public final class MainActivity extends ComponentActivity {
                 else handler.postAtFrontOfQueue(() -> {
                     if (load != asked) return;
                     parting = false;
-                    if (!load.isDone()) withdrawn(false, false);
+                    if (!accepted(load)) withdrawn(false, false);
                 });
                 return;
             }
@@ -711,6 +712,14 @@ public final class MainActivity extends ComponentActivity {
 
     /** The load that a page move asked for. The browser starts it a moment later. */
     private CompletableFuture<Boolean> asked;
+    private final LatestRead<Boolean> pages = new LatestRead<>();
+    /** The exact page still in the browser while a tab change is waiting to start. */
+    private String pendingFrom;
+
+    /** Cancellation also completes a future. It cannot explain why a verified document went away. */
+    private static boolean accepted(CompletableFuture<Boolean> load) {
+        return load != null && load.isDone() && !load.isCompletedExceptionally() && Boolean.TRUE.equals(load.getNow(false));
+    }
 
     /** The proof was taken away, and not by the page move itself. What moves is finished and what sounds ends at once. */
     private void withdrawn(boolean lost, boolean stopping) {
@@ -822,6 +831,8 @@ public final class MainActivity extends ComponentActivity {
 
     /** Ends every request for the page that was open. */
     private void retire() {
+        pendingFrom = null;
+        pages.withdraw();
         cancelPostLink();
         release();
         commentsBusy = waitingForComments = false;
@@ -1063,9 +1074,14 @@ public final class MainActivity extends ComponentActivity {
         reader.hush();
         closeDownloads(); // The person goes to another page.
         proofAttempts = recoveryAttempts = 0;
+        // A quick tap back can reuse the document only before the first request reaches the browser.
+        String from = !dirty && observedScope != null && epoch != null && move == null && !sensitive(path)
+            && !reader.previewing() ? path : pendingFrom;
+        boolean stayed = target.equals(from) && standing() && move == null && !sensitive(target) && keptRoute == null;
         path = target;
         way(!path.equals("/") || !history.isEmpty());
-        read(true);
+        if (stayed) dirty = false;
+        read(!stayed, false, stayed ? null : from);
     }
 
     /** Loads a page without leaving the one that is open: Back and the pages behind it stay as they were. */
@@ -1177,7 +1193,9 @@ public final class MainActivity extends ComponentActivity {
 
     private void read(boolean load) { read(load, false); }
 
-    private void read(boolean load, boolean confirmedVisit) {
+    private void read(boolean load, boolean confirmedVisit) { read(load, confirmedVisit, null); }
+
+    private void read(boolean load, boolean confirmedVisit, String from) {
         dirty |= load;
         if (!started || website || switching || session == null) return;
         // A new load may mark items read. A previous visit never authorizes recovery or replay.
@@ -1213,29 +1231,44 @@ public final class MainActivity extends ComponentActivity {
         }
         boolean loads = arriving = dirty;
         if (loads) strayed = false;
+        String target = path;
+        pendingFrom = from;
         // No page of Substack's loads or is read before the browser said that it is silent.
         playback.silent(quiet -> {
             if (!current(ticket)) return;
-            if (!quiet) { fail(ticket); return; }
-            if (loads && move == null) move = new Move(here);
-            Move before = move;
-            if (loads) {
-                // The page that is there now names itself first, so it is known when it answers once more after the load began.
-                // Only what an earlier press asked for can be there already, and not the page that this one asks for.
-                java.util.Set<String> earlier = java.util.Set.copyOf(before.routes);
-                session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
-                    if (none == null) left(before, site, earlier);
-                }, main);
-                before.routes.add(route(path));
+            if (!quiet) { pendingFrom = null; fail(ticket); return; }
+            if (!loads) {
+                prove(ticket, SystemClock.elapsedRealtime() + 14000);
+                return;
             }
-            CompletableFuture<Boolean> ready = loads ? asked = session.loadPath("main", path) : CompletableFuture.completedFuture(true);
-            ready.whenCompleteAsync((ok, error) -> {
-                if (!current(ticket)) return;
-                if (error != null || !ok) fail(ticket);
-                else if (loads) arrive(ticket, before, SystemClock.elapsedRealtime() + 14000);
-                else prove(ticket, SystemClock.elapsedRealtime() + 14000);
-            }, main);
+            Move before = move != null ? move : new Move(here);
+            if (confirmedVisit) {
+                // Visits that can mark messages or alerts read stay outside the replaceable queue.
+                startPage(target, before).whenCompleteAsync((ok, error) -> finishPage(ticket, before, ok, error), main);
+                return;
+            }
+            long delay = from != null && !isDetail(target) ? 85 : 0;
+            pages.submit(delay, () -> current(ticket) && path.equals(target), () -> startPage(target, before),
+                (ok, error) -> finishPage(ticket, before, ok, error));
         });
+    }
+
+    /** Only dispatched destinations count when deciding which documents could still be on the way. */
+    private CompletableFuture<Boolean> startPage(String target, Move before) {
+        pendingFrom = null;
+        move = before;
+        java.util.Set<String> earlier = java.util.Set.copyOf(before.routes);
+        session.control("main", "document", "{}", JSON, Site::of).whenCompleteAsync((site, none) -> {
+            if (none == null) left(before, site, earlier);
+        }, main);
+        before.routes.add(route(target));
+        return asked = session.loadPath("main", target);
+    }
+
+    private void finishPage(long ticket, Move before, Boolean ok, Throwable error) {
+        if (!current(ticket)) return;
+        if (error != null || !Boolean.TRUE.equals(ok)) fail(ticket);
+        else arrive(ticket, before, SystemClock.elapsedRealtime() + 14000);
     }
 
     /** One document of the site: a name that no other one has, whether it has finished loading, and its address. */
@@ -2770,6 +2803,7 @@ public final class MainActivity extends ComponentActivity {
         super.onStop();
     }
     @Override protected void onDestroy() {
+        pages.close();
         close();
         playback.close();
         handler.removeCallbacksAndMessages(null);

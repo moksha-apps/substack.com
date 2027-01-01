@@ -106,4 +106,6 @@ Moksha Settings opens browser choices and diagnostics. Use About, How this works
 
 Cards can expand into stories. Page transitions respond to Back and sheets can be dragged down. A canceled gesture returns to the current view. Hold a category for its menu. Drag reorder handles or use their accessible move actions. Pinch a photo or double-tap to toggle zoom. Drag to pan while enlarged or pull vertically at normal size to dismiss. Save a loaded image to Pictures on Android 10 or later or choose a file on Android 8 or 9. Sharing uses Android's chooser. Exported files are outside the reader's private storage.
 
+Tab changes select the destination immediately. A quick return before the browser leaves the previous page rechecks that page and its account. A later tap can replace a queued read. Chat and Activity require an intentional visit because opening either can mark items read.
+
 Back closes the top editor, sheet or detail before leaving a tab. Unsaved work can prompt first. Returning from a podcast subpage leads back to Podcasts when there is no earlier destination. Back from the Podcasts root can return Home. A restored obsolete podcast route falls back to Home. Motion respects the Android animation setting. The reader tries to restore the previous item and offset, but a changed list can move the item.
