@@ -26,9 +26,9 @@ Likes and restacks can open lists of people. Incomplete lists can show a warning
 
 Explore has a topic directory and Culture rankings. A topic opens Notes, Bestsellers and Rising. Bestsellers loads first on Explore. Rising waits until its strip approaches the viewport. A failed strip has its own retry. If the page embeds a board without a usable list response, the applet can request the matching public ranking. The built-in directory is a subset of the site's topics.
 
-Type a query, choose a recent term or use suggestions from loaded data. Subscription suggestions depend on opening that list first. Remove a term or confirm clearing recent searches. Recent terms stay in the activity. Submitting a query sends it to Substack. Podcast search starts with shows.
+Choose a search scope before typing or tap one to search for the words in the field. A suggested phrase fills the field for review. A recent term repeats a search. Matching subscriptions appear on the empty screen and while typing once their list has loaded. Remove a term or confirm clearing recent searches. Recent terms stay in the activity. Submitting a query sends it to Substack. Podcast search starts with shows.
 
-Results offer Top, Posts, Notes, Publications, People and Podcasts. Notes filters the Top results. Posts can narrow the time to a day, week, month or year and the source to subscriptions. Changing the query replaces the old request. Back can restore the earlier filters and list position. The empty state suggests another search. A failed search offers retry. Show results do not imply a separate list of matching episodes.
+Results offer Top, Posts, Notes, Publications, People and Podcasts. Notes filters the Top results. Posts can narrow the time to a day, week, month or year and the source to subscriptions. Changing the query replaces the old request and preserves active Posts filters. Switching between Top and Notes reuses the loaded results. Back can restore the earlier filters and list position. The empty state suggests another search. A failed search offers retry. Show results do not imply a separate list of matching episodes.
 
 ## 4. Inbox
 

@@ -197,8 +197,8 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 07 | Rising | Partial | Rising needs a topic. |
 | 08 | Loading | Done |  |
 | 09 | Couldn't load | Done |  |
-| 10 | Search opened | Partial | Your subscriptions are offered once their list has been opened in this run. Search from Podcasts starts with shows. |
-| 11 | Typing | Partial | Your subscriptions are offered once their list has been opened in this run. |
+| 10 | Search opened | Partial | Recent searches and up to three subscriptions can appear before typing. The subscriptions list must be opened first. |
+| 11 | Typing | Partial | Suggestions fill the field for review. Matching subscriptions depend on a previous list visit. |
 | 12 | Clear recent? | Done |  |
 | 13 | Searching | Done |  |
 | 14 | Top | Partial | Embedded cards lack publication, subtitle and reading time. |
@@ -215,7 +215,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | --- | --- | --- | --- |
 | 3.1 | Browse by topic | Partial | No native topic follow control. |
 | 3.2 | Browse the lists | Partial | Rising needs a topic. No separate list of new bestsellers. |
-| 3.3 | Search Substack | Partial | No suggested spelling. |
+| 3.3 | Search Substack | Partial | All six scopes are available in the editor. Spelling suggestions and a separate episode list are missing. |
 | 3.4 | Filter post results | Done |  |
 | 3.5 | Clear recent searches | Done |  |
 

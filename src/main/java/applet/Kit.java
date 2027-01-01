@@ -318,16 +318,23 @@ final class Kit {
         chip.setGravity(Gravity.CENTER);
         chip.setMinHeight(dp(48));
         chip.setPadding(dp(13), dp(6), dp(drop ? 9 : 13), dp(6));
-        slim(chip, touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        markChip(chip, on);
         if (drop) {
             chip.setCompoundDrawables(null, null, new Glyph("cd", on ? p.onAccent : p.muted, dp(15)), null);
             chip.setCompoundDrawablePadding(dp(5));
         }
-        chip.setSelected(on);
         chip.setFocusable(true);
         role(chip, Button.class);
         chip.setOnClickListener(v -> { if (!Panel.left(v)) action.run(); });
         return Motion.press(chip);
+    }
+
+    /** Keep the focused chip and scroll position when the selected search scope changes. */
+    void markChip(TextView chip, boolean on) {
+        chip.setTypeface(face(on ? 700 : 500));
+        chip.setTextColor(on ? p.onAccent : p.ink);
+        slim(chip, touch(on ? shape(p.accent, 3) : outline(p.card, p.edge, 3), 3));
+        chip.setSelected(on);
     }
 
     HorizontalScrollView chips(View... chips) {

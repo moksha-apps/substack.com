@@ -376,15 +376,9 @@ final class Bars {
             at = Math.max(0, Arrays.asList(kinds).indexOf(reader.category));
             choose = i -> reader.pick(kinds[i]);
         } else if (route.startsWith("/search/")) {
-            String query = route.split("[?]", 2)[0];
-            String[] routes = {query, query + "?searching=all_posts", query, query + "?searching=publication",
-                query + "?searching=profile", query + "?searching=podcast"};
-            names = new String[]{"Top", "Posts", "Notes", "Publications", "People", "Podcasts"};
-            at = reader.category.equals("Notes") ? 2 : Math.max(0, Arrays.asList(routes).indexOf(route.split("&", 2)[0]));
-            choose = i -> {
-                if (routes[i].equals(reader.destination)) reader.pick(i == 2 ? "Notes" : "All");
-                else { reader.nextCategory = i == 2 ? "Notes" : "All"; app.navigate(routes[i]); }
-            };
+            names = Search.NAMES;
+            at = Search.scope(reader);
+            choose = i -> Search.select(reader, i);
         } else if (Arrays.asList(INBOX).contains(route)) {
             names = new String[]{"All", "Listen", "Paid", "Saved", "History"};
             at = Arrays.asList(INBOX).indexOf(route);
