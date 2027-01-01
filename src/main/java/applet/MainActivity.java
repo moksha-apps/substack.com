@@ -431,7 +431,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** Back is also there to end a Play that is still being prepared, on Home too. */
-    void way() { back.setEnabled(deeper || playback != null && playback.pending()); }
+    void way() { back.setEnabled(deeper || postLink != null || playback != null && playback.pending()); }
 
     /** The page that was open when a swipe for Back began, or -1. */
     private long swiped = -1;
@@ -446,6 +446,7 @@ public final class MainActivity extends ComponentActivity {
             boolean stray = swiped >= 0 && (swiped != generation || Panel.up());
             swiped = -1;
             if (stray) return; // It began before the proof ended, or before a panel came in front.
+            if (postLink != null) { cancelPostLink(); return; }
             if (!deeper && !playback.pending()) { // Home had only a Play to end, and that is over.
                 way();
                 getOnBackPressedDispatcher().onBackPressed();
@@ -821,6 +822,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Ends every request for the page that was open. */
     private void retire() {
+        cancelPostLink();
         release();
         commentsBusy = waitingForComments = false;
         composeOnHome = quoted = null;
@@ -872,6 +874,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     void link(String url) {
+        cancelPostLink();
         android.net.Uri uri = android.net.Uri.parse(url);
         if (session == null || !"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null) return;
         if ("substack.com".equals(uri.getEncodedAuthority())) {
@@ -886,33 +889,64 @@ public final class MainActivity extends ComponentActivity {
                 else reader.menus.readLink(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
                 return;
             }
-            if (uri.getFragment() != null && samePage(path, route)) {
-                if (!reader.story.jumpTo(uri.getFragment())) site(null);
+            if (uri.getFragment() != null && ReaderLink.trackingOnly(uri) && samePage(path, route)
+                    && reader.story.jumpTo(uri.getFragment())) return;
+            String local = ReaderLink.route(uri);
+            if (local != null) follow(local);
+            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery())
+                + (uri.getEncodedFragment() == null ? "" : "#" + uri.getEncodedFragment()));
+            return;
+        }
+        String plain = uri.buildUpon().clearQuery().fragment(null).build().toString();
+        if (ReaderLink.trackingOnly(uri)) {
+            String known = reader.postPath(plain);
+            if (known != null && uri.getFragment() == null) { follow(known); return; }
+            if (known != null && samePage(path, known) && reader.story.jumpTo(uri.getFragment())) return;
+            if (uri.getFragment() != null) { outside(url); return; }
+            Publication pub = Publication.root("https://" + uri.getEncodedAuthority() + "/");
+            String route = uri.getEncodedPath();
+            if (pub != null && pub.hosted && !pub.host.equals("support.substack.com")) {
+                if ("".equals(route) || "/".equals(route)) { reader.places.open(pub, "", ""); return; }
+                if ("/archive".equals(route) || "/archive/".equals(route)) { reader.places.archive(pub, "", ""); return; }
+            }
+            if (route != null && route.startsWith("/p/") && Publication.from(plain) != null) {
+                post(url, uri);
                 return;
             }
-            String plain = Topics.plain(route);
-            if (uri.getEncodedQuery() == null && (isDetail(route) || isProfile(route) || route.equals(Topics.FOLLOWING) || Topics.branch(plain))) navigate(plain);
-            else site(route + (uri.getEncodedQuery() == null ? "" : "?" + uri.getEncodedQuery()));
-        } else if (uri.getHost().endsWith(".substack.com") && !uri.getHost().equals("support.substack.com") && Publication.root(url) != null)
-            reader.places.open(Publication.root(url), "", "");
-        else if (uri.getPath() != null && uri.getPath().matches("/p/[a-zA-Z0-9_.-]+")) post(url, uri);
-        else outside(url);
+        }
+        outside(url);
+    }
+
+    /** Unlike selecting a tab, opening a link keeps the page the reader came from. */
+    private void follow(String target) {
+        if (samePage(path, target)) { reader.notice("You’re on this page"); return; }
+        navigate(target, true);
+    }
+
+    private Call postLink;
+
+    private void cancelPostLink() {
+        if (postLink == null) return;
+        postLink.end();
+        postLink = null;
+        way();
     }
 
     /** A post's own address does not say which reader page holds it, so the publication is asked. */
     private void post(String url, android.net.Uri uri) {
         long ticket = generation;
-        boolean[] settled = {false};
+        Call call = postLink = new Call();
+        way();
         java.util.function.Consumer<String> open = route -> {
-            if (settled[0]) return;
-            settled[0] = true;
-            if (!current(ticket)) return;
+            if (postLink != call) return;
+            cancelPostLink();
+            if (!current(ticket) || !inFront() || Panel.up()) return;
             if (route == null) { outside(url); return; }
             reader.address(route, "https://" + uri.getHost() + uri.getEncodedPath());
-            navigate(route);
+            follow(route);
         };
         handler.postDelayed(() -> open.accept(null), 2500);
-        Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), reply -> {
+        Wire.read("https://" + uri.getHost() + "/api/v1/posts/" + uri.getLastPathSegment(), call, reply -> {
             JSONObject post = reply.data();
             open.accept(post == null || post.optLong("id") <= 0 || post.optLong("publication_id") <= 0 ? null : "/home/post/p-" + post.optLong("id"));
         });
@@ -920,12 +954,13 @@ public final class MainActivity extends ComponentActivity {
 
     /** Opens a page in a session of its own, over the reader. */
     void outside(String url) {
+        cancelPostLink();
         if (session == null || !url.startsWith("https://")) return;
         playback.leaving(); // The page may sound, and it covers the player.
         reader.leaving();
-        Session client = session;
+        long ticket = generation;
         playback.silent(quiet -> {
-            if (isDestroyed() || session != client) return;
+            if (!current(ticket) || !inFront()) return;
             if (quiet) openOutside(url); else playback.unmuted(() -> outside(url));
         });
     }
@@ -961,7 +996,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     /** The pages a saved state may bring back. Searches, messages, activity and anything unknown start at Home. */
-    private static boolean returnable(String route) {
+    static boolean returnable(String route) {
         return route != null && (Topics.feed(route) || Topics.branch(route) || isDetail(route) || isProfile(route) || isPodcastList(route)
             || java.util.Arrays.asList(Bars.INBOX).contains(route) || java.util.Arrays.asList(Bars.PODCASTS).contains(route));
     }
@@ -983,24 +1018,26 @@ public final class MainActivity extends ComponentActivity {
         read(true, true);
     }
 
-    void navigate(String target) {
+    void navigate(String target) { navigate(target, false); }
+
+    private void navigate(String target, boolean linked) {
         reader.hush();
         if (sensitive(target)) { reader.openSection(target); return; }
         reopen = "";
         trip = null;
         due = null;
-        if (isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
+        if (linked || isDetail(target) || isProfile(target) || isPodcastList(target) || Topics.branch(target) ||
                 (target.startsWith("/search/") && !path.startsWith("/search/"))) {
             boolean tab = isProfile(target) && isProfile(path) && path.split("/")[1].equals(target.split("/")[1])
                 || Topics.beside(path, target);
-            if (!tab && !target.equals(path) && !sensitive(path)) {
+            if ((linked || !tab) && !target.equals(path) && !sensitive(path)) {
                 if (history.size() == 24) history.removeFirst();
                 history.addLast(path);
             }
         } else if (!target.startsWith("/search/")) { history.clear(); away = null; reader.places.close(); }
         reader.places.leave(target);
         reader.topics.leave(path);
-        reader.arrive(direction(target), target, path);
+        reader.arrive(linked ? Stage.Move.PUSH : direction(target), target, path);
         display(target);
     }
 
@@ -1027,7 +1064,7 @@ public final class MainActivity extends ComponentActivity {
         closeDownloads(); // The person goes to another page.
         proofAttempts = recoveryAttempts = 0;
         path = target;
-        way(!path.equals("/"));
+        way(!path.equals("/") || !history.isEmpty());
         read(true);
     }
 
@@ -2692,6 +2729,7 @@ public final class MainActivity extends ComponentActivity {
     }
 
     @Override protected void onPause() {
+        cancelPostLink();
         playback.leaving(); // Whatever is in front now, nothing plays or starts behind it.
         reader.leaving();
         rememberEditor();

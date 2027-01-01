@@ -41,10 +41,13 @@ final class Wire {
         });
     }
 
-    static void read(String url, Consumer<Reply> done) {
+    static void read(String url, Consumer<Reply> done) { read(url, new Call(), done); }
+
+    static void read(String url, Call call, Consumer<Reply> done) {
         WORKERS.execute(() -> {
-            Reply reply = fetch(url, 2, false, new Call());
-            MAIN.post(() -> done.accept(reply));
+            if (call.over()) return;
+            Reply reply = fetch(url, 2, false, call);
+            MAIN.post(() -> { if (!call.over()) done.accept(reply); });
         });
     }
 

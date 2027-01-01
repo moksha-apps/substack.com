@@ -404,6 +404,12 @@ final class Reader {
         disputed.add(link);
     }
 
+    /** A link already paired with its post can open without asking the publication again. */
+    String postPath(String url) {
+        String address = proven() ? addresses.get(url) : null;
+        return address != null && NUMBERED.matcher(address).matches() ? address.substring("https://substack.com".length()) : null;
+    }
+
     /** Pairs only come and go whole, so no half of one is left to lead to the wrong post. */
     private void unpair(String link) {
         String other = addresses.remove(link);

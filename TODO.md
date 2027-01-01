@@ -5,7 +5,7 @@ The [product guide](SPEC.md) describes the current applet. This checklist compar
 | Scope | Done | Partial | Handoff | Blocked | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Screens | 166 | 116 | 18 | 98 | 398 |
-| Flows | 42 | 41 | 7 | 30 | 120 |
+| Flows | 42 | 42 | 7 | 29 | 120 |
 
 Each entry counts once. Done means the design's main behavior exists in source. Wording, layout and extra controls can differ. Partial identifies a missing part. Handoff means the reader reaches the website for the action. Blocked means the applet cannot provide the designed state, even where the website offers an alternative. These are implementation estimates. They do not certify every layout, website response or device journey. See [device evidence](docs/verification.md) before closing a check.
 
@@ -20,6 +20,8 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 - [ ] Check interrupted saves, full storage, damaged lists, legacy copies and recovery in Prefs, Drafts, Shelf, Copies and Downloads. Restart after each failure. The last confirmed copy must survive, unread material must remain recoverable and a failed removal must say what remains. Verify optional local erasure separately from website sign-out and externally saved files.
 
 ### 2. Resolve visible errors and missing evidence
+
+- [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
 
 - [ ] On a phone, scroll Explore until the Rising strip loads after Bestsellers. Open the full board, change topic and return after a failed list and after retry. Compare both lists with the selected topic. Topics and Ranking now request `trending` for the `/rising` page. The earlier strip failed and the final walk did not cover it.
 - [ ] In page.ts, change only a class or inline style on a topic card or tab. Extraction skips hidden cards, but CSS-only visibility changes can leave stale rows until another observed change. Finish when hiding or revealing a row updates it without an unrelated change or duplicate key.
@@ -344,7 +346,7 @@ Screen numbers restart in each area. Flow numbers identify the whole journey. Th
 | 5.13 | Keep a post offline | Done |  |
 | 5.14 | Open the original page or copy the link | Done |  |
 | 5.15 | Quote from a post | Done | The image is local. Restacking opens a draft and then the site. |
-| 5.16 | Follow a link and keep the post | Blocked | SDK |
+| 5.16 | Follow a link and keep the post | Partial | Supported links open in the applet. Back returns to the post or cancels an unfinished lookup. The site still covers the post and its controls. |
 | 5.17 | Like, restack and share a post | Handoff | Share locally. Like and restack on Substack. |
 | 5.18 | See who reacted to a post | Partial | No Follow button in the row. |
 | 5.19 | Read and sort comments | Done |  |
