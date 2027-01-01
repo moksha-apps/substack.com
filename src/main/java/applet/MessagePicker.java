@@ -19,9 +19,14 @@ final class MessagePicker {
     private final String owner;
     private final long ticket, proof;
     private final String target;
-    private final ArrayList<JSONObject> choices = new ArrayList<>();
-    private final ArrayList<JSONObject> visible = new ArrayList<>();
-    private JSONObject chosen;
+    private record Recipient(String id, String name) {}
+    private record Choice(Recipient recipient, String detail, String avatar, boolean subscriber) {}
+    private record Display(Choice choice, boolean selected) {}
+    private final ArrayList<Choice> choices = new ArrayList<>();
+    private final ArrayList<Choice> visible = new ArrayList<>();
+    private Recipient chosen;
+    private Draft request;
+    private boolean initialized, changedRecipient;
     private Panel sheet;
     private TextView review, status, retry;
     private EditText query;
@@ -41,9 +46,6 @@ final class MessagePicker {
             "/chat".equals(reader.destination) && reader.proven() && !reader.previewing();
     }
 
-    /** An empty link means a new message started in Chat. */
-    String link() { return target == null ? "" : "https://substack.com" + target; }
-
     void show() {
         if (!current() || !app.inFront() || sheet != null) return;
         if (Panel.any()) { Panel.after(this::show); return; }
@@ -61,17 +63,18 @@ final class MessagePicker {
         list.setItemsCanFocus(true);
         list.setAdapter(new BaseAdapter() {
             public int getCount() { return visible.size(); }
-            public JSONObject getItem(int index) { return visible.get(index); }
+            public Choice getItem(int index) { return visible.get(index); }
             public long getItemId(int index) { return index; }
             public View getView(int index, View old, ViewGroup parent) {
-                JSONObject row = getItem(index);
-                boolean selected = chosen == row;
-                if (old != null && old.getTag() == row && old.isSelected() == selected) return old;
-                String name = row.optString("title"), detail = row.optString("detail");
-                if (detail.isBlank()) detail = row.optString("category");
-                View face = reader.cards.face(row.optString("avatar"), name, 40, !"Subscriber".equals(row.optString("category")));
-                View one = kit.line(face, name, detail, kit.mark(selected, false), kit.p.ink, () -> pick(row));
-                one.setTag(row);
+                Choice row = getItem(index);
+                Recipient recipient = row.recipient();
+                boolean selected = recipient.equals(chosen);
+                Display display = new Display(row, selected);
+                if (old != null && display.equals(old.getTag())) { old.setSelected(selected); return old; }
+                String name = recipient.name(), detail = row.detail();
+                View face = reader.cards.face(row.avatar(), name, 40, !row.subscriber());
+                View one = kit.line(face, name, detail, kit.mark(selected, false), kit.p.ink, () -> pick(recipient));
+                one.setTag(display);
                 one.setSelected(selected);
                 one.setContentDescription(name + (detail.isBlank() ? "" : ", " + detail) + (selected ? ", selected" : ""));
                 return one;
@@ -110,16 +113,20 @@ final class MessagePicker {
     /** Account proof can arrive before the conversation rows. Keep search text while the live list settles. */
     void refresh() {
         if (!current() || app.activePicker != this || !sheet.isShowing()) return;
-        ArrayList<JSONObject> next = new ArrayList<>();
+        ArrayList<Choice> next = new ArrayList<>();
         var rows = reader.rows();
         for (int i = 0; rows != null && i < rows.length(); i++) {
             JSONObject row = rows.optJSONObject(i);
             if (row == null) continue;
-            String id = row.optString("target");
-            if (!row.optString("title").isBlank() && MainActivity.chatThread(id) && reader.talk.selected(id) != null)
-                next.add(row);
+            String id = row.optString("target"), title = row.optString("title");
+            // selected rejects a duplicate address, a closed conversation and a row of the wrong kind.
+            if (title.isBlank() || !MainActivity.chatThread(id) || reader.talk.selected(id) == null) continue;
+            String detail = row.optString("detail"), category = row.optString("category");
+            next.add(new Choice(new Recipient(id, title), detail.isBlank() ? category : detail,
+                row.optString("avatar"), "Subscriber".equals(category)));
         }
-        if (!next.isEmpty() && next.equals(choices)) return;
+        if (initialized && next.equals(choices)) return;
+        initialized = true;
         choices.clear();
         choices.addAll(next);
         retry.setVisibility(choices.isEmpty() ? View.VISIBLE : View.GONE);
@@ -133,43 +140,72 @@ final class MessagePicker {
     private void filter(String query, boolean typing) {
         visible.clear();
         String part = query.strip().toLowerCase(Locale.ROOT);
-        for (JSONObject row : choices)
-            if (row.optString("title").toLowerCase(Locale.ROOT).contains(part)) visible.add(row);
-        if (!visible.contains(chosen)) chosen = null;
-        if (typing) list.setSelection(0);
+        for (Choice row : choices)
+            if (row.recipient().name().toLowerCase(Locale.ROOT).contains(part)) visible.add(row);
+        if (chosen != null && !includes(chosen)) {
+            chosen = null;
+            request = null;
+            changedRecipient = !typing;
+        }
+        if (typing) {
+            changedRecipient = false;
+            list.setSelection(0);
+        }
         changed();
     }
 
-    private void pick(JSONObject row) {
-        if (!current() || !visible.contains(row)) return;
-        chosen = row == chosen ? null : row;
+    private boolean includes(Recipient recipient) {
+        for (Choice row : visible) if (row.recipient().equals(recipient)) return true;
+        return false;
+    }
+
+    private void pick(Recipient recipient) {
+        if (!current() || !includes(recipient)) return;
+        request = null;
+        changedRecipient = false;
+        chosen = recipient.equals(chosen) ? null : recipient;
         changed();
     }
 
     private void changed() {
         ((BaseAdapter) list.getAdapter()).notifyDataSetChanged();
         Kit.enable(review, chosen != null);
-        status.setText(choices.isEmpty() ? "No conversations are available in this list." :
+        status.setText(changedRecipient ? "This conversation changed. Check the list and choose again." :
+            choices.isEmpty() ? "No conversations are available in this list." :
             visible.isEmpty() ? "No matching chats. Try a different name." :
             chosen == null ? "Choose one conversation. Nothing is sent here." :
-            "Draft for " + chosen.optString("title") + ". Add your message on the next screen.");
+            "Draft for " + chosen.name() + ". Add your message on the next screen.");
     }
 
     private void draft() {
         if (!current() || chosen == null) return;
-        String id = chosen.optString("target");
-        JSONObject live = reader.talk.selected(id);
-        if (live == null || !chosen.optString("title").equals(live.optString("author"))) {
-            status.setText("This conversation changed. Check the list before choosing again.");
-            return;
-        }
-        app.writeReply(id, this);
+        request = new Draft(chosen);
+        app.writeReply(chosen.id(), request);
     }
 
-    /** The picker can close or change selection while the app verifies the account. */
-    boolean accepts(String id, JSONObject live) {
-        return current() && app.inFront() && sheet != null && sheet.isShowing() && chosen != null && live != null &&
-            id.equals(chosen.optString("target")) && chosen.optString("title").equals(live.optString("author"));
+    /** A new selection or tap cancels this particular request, even if the same person is chosen again. */
+    final class Draft {
+        private final Recipient recipient;
+        private Draft(Recipient recipient) { this.recipient = recipient; }
+
+        boolean accepts(String id, JSONObject live) {
+            if (request != this || !current() || !app.inFront() || app.activePicker != MessagePicker.this ||
+                !sheet.isShowing() || !recipient.equals(chosen)) return false;
+            if (recipient.id().equals(id) && live != null && id.equals(live.optString("id")) &&
+                recipient.name().equals(live.optString("author"))) return true;
+            request = null;
+            chosen = null;
+            changedRecipient = true;
+            changed();
+            refresh();
+            return false;
+        }
+
+        String finish() {
+            request = null;
+            close();
+            return target == null ? "" : "https://substack.com" + target;
+        }
     }
 
     void close() { if (sheet != null) sheet.dismiss(); }

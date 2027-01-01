@@ -2117,12 +2117,13 @@ public final class MainActivity extends ComponentActivity {
 
     void writeReply(String id) { writeReply(id, null); }
 
-    void writeReply(String id, MessagePicker picker) {
+    void writeReply(String id, MessagePicker.Draft picker) {
         long ticket = generation;
         JSONObject selected = reader.talk.selected(id);
-        if (selected == null || !current(ticket)) return;
+        if (!current(ticket) || (picker == null ? selected == null : !picker.accepts(id, selected))) return;
         worker.execute(() -> main.execute(() -> {
-            if (current(ticket) && sameComment(id, selected) && (picker == null || picker.accepts(id, selected)))
+            if (!current(ticket)) return;
+            if (picker == null ? sameComment(id, selected) : picker.accepts(id, reader.talk.selected(id)))
                 withReply(id, picker);
         }));
     }
@@ -2137,7 +2138,7 @@ public final class MainActivity extends ComponentActivity {
 
     static boolean noteTarget(String id) { return isDetail(id) && id.contains("/note/"); }
 
-    private void withReply(String id, MessagePicker picker) {
+    private void withReply(String id, MessagePicker.Draft picker) {
         String owner = observedScope;
         String route = path;
         long ticket = generation;
@@ -2149,15 +2150,13 @@ public final class MainActivity extends ComponentActivity {
         session.accountScope("main").whenCompleteAsync((proof, failure) -> {
             if (!current(ticket) || !route.equals(path) || !owner.equals(observedScope)) return;
             if (failure != null || proof.filter(owner::equals).isEmpty()) { fail(ticket); return; }
-            if (!sameComment(id, selected)) return;
-            if (!heldBack()) {
-                if (picker != null) {
-                    if (!chat || !picker.accepts(id, selected)) return;
-                    picker.close();
-                }
-                reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker,
-                    () -> failedDraft = owner, picker == null ? "" : picker.link());
-            }
+            if (picker == null) {
+                if (!sameComment(id, selected)) return;
+            } else if (!chat || !picker.accepts(id, reader.talk.selected(id))) return;
+            if (heldBack()) return;
+            String link = picker == null ? "" : picker.finish();
+            reader.talk.compose(id, Prefs.of(this, "replies-" + owner), replyKey(route, id), worker,
+                () -> failedDraft = owner, link);
         }, main);
     }
 
