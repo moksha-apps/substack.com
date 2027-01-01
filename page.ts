@@ -1143,7 +1143,7 @@ function unliked(card: Element, key: string): {liked?: boolean} {
   if (!fact || 'liked' in fact || typeof fact.likes !== 'number' || 'likedAt' in fact) return {};
   const buttons = [...card.querySelectorAll('button[aria-label="Like"]')].filter(button => button.closest('[data-entity-key]') === card);
   if (buttons.length !== 1 || !buttons[0].className) return {};
-  return [buttons[0], ...buttons[0].querySelectorAll('[class]')].some(part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? '')) ? {} : {liked: false};
+  return [buttons[0], ...buttons[0].querySelectorAll('[class]')].some(part => activeMark(part.getAttribute('class') ?? '')) ? {} : {liked: false};
 }
 
 // A Like must belong to an identified item. A toolbar near a post, or the page URL, is not a binding.
@@ -1151,6 +1151,26 @@ const heart = 'button:is([aria-label="Like"],[aria-label="Unlike"])';
 // A count can also open the list of people. Only an explicit pressed toggle in the post action bar qualifies.
 const postHeart = 'button:is([aria-label="Like"],[aria-label="Unlike"],[aria-label="Like post"],[aria-label="Unlike post"],' +
   '.post-ufi [aria-pressed][aria-label$=" Like"],.post-ufi [aria-pressed][aria-label$=" Likes"])';
+
+// A progress bar, color pulse or transform does not change the fields that the reader uses.
+function layoutStyles(value: string | null) {
+  return value?.match(/(?:^|;)\s*(?:display|visibility|content-visibility)\s*:[^;]*/gi)?.join(';') ?? '';
+}
+const layoutItems = '[data-entity-key],[role="tablist"],[role="tab"],a.reader2-inbox-post,.FeedProseMirror,' +
+  'article .available-content .body.markup,button[aria-label="Comment"],' + postHeart;
+// Losing a selector can also drop an item or change its access without a visibility change.
+const readerClasses = new Set([
+  'FeedProseMirror', 'reader2-inbox-post', 'reader2-page-body', 'post-ufi', 'post-header', 'available-content',
+  'body', 'markup', 'paywall', 'paywall-jump', 'comments-page', 'comment', 'comment-anchor', 'comment-body',
+  'comment-content', 'comment-author-name', 'comment-input-form', 'post-subtitle', 'subtitle',
+]);
+function classRoles(value: string) {
+  return value.split(/\s+/).filter(name => readerClasses.has(name) ||
+    /(?:feedCommentBody|permalinkHeader|modalViewer|lockedInput|searchResultRow|body)-/.test(name)).join(' ');
+}
+function activeMark(value: string) {
+  return /(?:^|\s)active-/.test(value);
+}
 
 /** A post can put its actions inside the article or in a sibling toolbar in the same single-post viewer. */
 function articleHeart(container: HTMLElement, button: HTMLButtonElement, key: string) {
@@ -1237,7 +1257,7 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
   if (!/^(?:Unlike|Like)(?: post)?$/.test(label) && !counted) return;
   if (counted && (kind !== 'post' || typeof fact.liked !== 'boolean' || !button.closest('.post-ufi'))) return;
   const active = /^Unlike\b/.test(label) || [button, ...button.querySelectorAll('[class]')].some(
-    part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? ''));
+    part => activeMark(part.getAttribute('class') ?? ''));
   const pressed = button.getAttribute('aria-pressed');
   if (pressed !== null && pressed !== 'true' && pressed !== 'false' || active && pressed === 'false') return;
   const marked = active || pressed === 'true';
@@ -2032,11 +2052,37 @@ startAgent(definePageModule({
         let last: string | undefined;
         let version = 0;
         let timer: number | undefined;
+        // Class names can hide an entire subtree. Sample affected controls at most once per
+        // batch and keep only weak references between batches. The first observation is a read.
+        const layout = new Set<Element>();
+        let shown = new WeakMap<Element, boolean>();
+        let checkingLayout = false;
+        function visibilityChanged() {
+          let changed = false;
+          const affected = new Set<Element>();
+          for (const node of layout) {
+            if (!node.isConnected) continue;
+            const item = node.closest(layoutItems);
+            if (item) affected.add(item);
+            for (const child of node.querySelectorAll(layoutItems)) affected.add(child);
+          }
+          for (const item of affected) {
+            const visible = onView(item);
+            if (shown.get(item) !== visible) changed = true;
+            shown.set(item, visible);
+          }
+          return changed;
+        }
         let told = false; // Whether the last answer named another address.
         let counted = 0; // How many visits elsewhere it named.
         function publish() {
           timer = undefined;
           if (signal.aborted) return;
+          const skip = checkingLayout && !visibilityChanged();
+          if (!checkingLayout) shown = new WeakMap();
+          layout.clear();
+          checkingLayout = false;
+          if (skip) return;
           strays(here);
           const {away, times} = here;
           const raw = !away && initialOwner && initialOwner === owner(document) ? extract(document, initialOwner, visible, wanted) : '';
@@ -2056,37 +2102,47 @@ startAgent(definePageModule({
         // a short visit elsewhere is still told on its own.
         function follow() {
           if (signal.aborted) return;
+          checkingLayout = false;
           if (here.away) { window.clearTimeout(timer); publish(); }
           else if (timer === undefined) timer = window.setTimeout(publish, 180);
         }
         here.heard.add(follow);
         const article = here.first.startsWith('post:');
-        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post,' + postHeart;
         const observer = new MutationObserver(changes => {
-          if (timer !== undefined || signal.aborted) return;
-          // A hidden topic card can become the first visible occurrence of a key without changing its text.
-          // Ignore unrelated style animation, especially the player clock on article pages.
-          if (!changes.some(change => {
-            if (change.attributeName !== 'style' && change.attributeName !== 'class') return true;
+          if (signal.aborted || timer !== undefined && !checkingLayout) return;
+          // An article's player clock can change in the same batch as an animation.
+          // Classify them separately so neither forces a read of the entire article.
+          const changed = changes.some(change => {
             const node = change.target;
-            return node instanceof Element && (node.closest(visibility) || node.querySelector(visibility));
-          })) return;
-          // A running player updates its clock even when the article stays still.
-          // Keep structural updates and navigation rail changes for account proof.
-          if (article && !here.away && place(document.location) === here.first &&
-              document.querySelector('article .available-content .body.markup') &&
-              changes.every(change => {
-                if (change.type === 'attributes') return false;
-                if (change.type === 'childList' &&
-                    [...change.addedNodes, ...change.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE))
-                  return false;
-                const target = change.target instanceof Element ? change.target : change.target.parentElement;
-                return target && !target.closest('article .available-content .body.markup, article a[href*="/p/"], .comments-page');
-              })) return;
+            if (change.attributeName === 'style' && node instanceof Element) {
+              if (layoutStyles(change.oldValue) !== layoutStyles(node.getAttribute('style'))) layout.add(node);
+              return false;
+            }
+            if (change.attributeName === 'class' && node instanceof Element) {
+              const before = change.oldValue ?? '', after = node.getAttribute('class') ?? '';
+              if (before === after) return false;
+              if (classRoles(before) !== classRoles(after)) return true;
+              const button = node.closest(postHeart);
+              if (button && (activeMark(before) !== activeMark(after) || button === node && Boolean(before) !== Boolean(after)))
+                return true;
+              layout.add(node);
+              return false;
+            }
+            if (change.type === 'attributes' || !article || here.away || place(document.location) !== here.first)
+              return true;
+            if (change.type === 'childList' &&
+                [...change.addedNodes, ...change.removedNodes].some(child => child.nodeType === Node.ELEMENT_NODE))
+              return true;
+            const target = node instanceof Element ? node : node.parentElement;
+            return !target || !!target.closest('article .available-content .body.markup, article a[href*="/p/"], .comments-page, #preloads-json') ||
+              !document.querySelector('article .available-content .body.markup');
+          });
+          if (!changed && !layout.size) return;
+          checkingLayout = !changed;
           if (timer === undefined) timer = window.setTimeout(publish, 180);
         });
         observer.observe(document, { childList: true, subtree: true, characterData: true,
-          attributes: true, attributeFilter: [
+          attributes: true, attributeOldValue: true, attributeFilter: [
             'href', 'id', 'type', 'src', 'srcset', 'alt', 'datetime', 'role', 'class', 'style', 'data-entity-key',
             'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled',
             'data-replies-disabled', 'data-post-id', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id',
@@ -2095,6 +2151,7 @@ startAgent(definePageModule({
           ] });
         signal.addEventListener('abort', () => {
           observer.disconnect();
+          layout.clear();
           window.clearTimeout(timer);
           here.heard.delete(follow);
           last = undefined;

@@ -14,6 +14,7 @@ A Samsung SM-M307F on Android 11 ran the default Dev APK. In-place upgrades reta
 | `3e3c604` | Two Home scrolls revealed three native Like actions. Tapping the first showed who could see a like. Cancel restored the original feed and count. No like was sent. |
 | `614fb3b` | Share offered Copy link, Quote in a note, Send as message and Save as image. Send as message reached the local picker, then a retry state. Back returned Home. No recipient was selected. The Share snapshot also exposed covered Home controls. |
 | `4aa85fc` | The Share sheet exposed nine nodes, with no covered Home, Like or Save controls. Search exposed its scopes and hid the feed. The first Back dismissed the keyboard. The next restored the same Home cards. A live Inbox article offered Listen, Save and Share. Its heart was labeled Like on Substack. Back restored all five visible Inbox rows. |
+| `c73f6c6` | After a cold launch, the first Inbox article offered Save, Listen and Share. The Like label still pointed to Substack after a second read. Back restored five Inbox rows in order. Home reopened. |
 
 ### Frame timing
 
@@ -25,8 +26,10 @@ Each run began on settled Home. Open Inbox All, open the first story, go Back an
 | `6e5f745` | 198 / 630 (31.4%) | 207 / 670 (30.9%) |
 | `35756a4` | 205 / 612 (33.5%) | 249 / 594 (41.9%) |
 | `614fb3b` | 175 / 367 (47.7%) | 208 / 510 (40.8%) |
+| `4aa85fc` | 181 / 358 (50.6%) | No repeat |
+| `c73f6c6` | 173 / 397 (43.6%) | No repeat |
 
-Fewer frames were drawn in the last two runs and a greater share were late. These measurements include browser work and animations. They do not measure time to the first live row or isolate a cause. The samples show no consistent speed improvement. Repeat the same journey after the later filter, paragraph and image changes.
+At `4aa85fc` the median was 16 ms and the 95th percentile was 97 ms. At `c73f6c6` they were 15 ms and 81 ms. Later runs drew fewer frames and a greater share were late. These measurements include browser work and animations. They do not measure time to the first live row or isolate a cause. The samples show no consistent speed improvement. Repeat the same journey after the changes to the page observer.
 
 ### Build checks and limits
 
