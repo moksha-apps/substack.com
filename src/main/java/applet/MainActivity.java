@@ -482,7 +482,7 @@ public final class MainActivity extends ComponentActivity {
         SharedPreferences prefs = prefs();
         slot = Accounts.selected(this, prefs);
         getOnBackPressedDispatcher().addCallback(this, back);
-        root = new FrameLayout(this);
+        root = new Panel.Host(this);
         reader = new Reader(this, prefs);
         playback = new Playback(this, reader);
         if (slot == 0) {

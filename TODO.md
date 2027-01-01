@@ -21,6 +21,7 @@ See the [ranked journeys and repair order](docs/interaction-priorities.md).
 
 ### 2. Resolve visible errors and missing evidence
 
+- [ ] Open Share, Search and a second sheet over a picker. Check that only the top panel and any emergency Stop control are reachable by keyboard and screen reader. Back must restore the previous panel or page and its focus after dismissal.
 - [ ] Open an outside link from a verified article. Exercise tuck and restore, an upward drag and a title tap for comments, Back, Save and the return to the full discussion. Try the Reader view preference on supported and unsupported outside pages. Check a revoked account, large text and a browser offering only the default bar.
 - [ ] From a post follow a supported Inbox link, filtered search and publication archive. Check Back and the original paragraph. Try two links quickly and Back while the first publication is still looking up a story. No late lookup should open over the new destination. Check unsupported actions still reach the intended page.
 
