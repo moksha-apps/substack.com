@@ -88,6 +88,7 @@ final class LinkedPost implements ExpandableLinkPanel, View.OnAttachStateChangeL
     }
 
     @Override public View getView() { return panel; }
+    @Override public boolean isExpanded() { return expanded; }
 
     private boolean current() {
         return app.current(ticket) && proof == reader.proofs() && owner.equals(app.owner()) && reader.proven()
@@ -221,6 +222,7 @@ final class LinkedPost implements ExpandableLinkPanel, View.OnAttachStateChangeL
     void revoke() {
         if (closed) return;
         closed = true;
+        expanded = false;
         if (comments != null) comments.end();
         if (app.linked == this) app.linked = null;
         panel.removeOnAttachStateChangeListener(this);
