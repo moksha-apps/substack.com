@@ -1148,6 +1148,9 @@ function unliked(card: Element, key: string): {liked?: boolean} {
 
 // A Like must belong to an identified item. A toolbar near a post, or the page URL, is not a binding.
 const heart = 'button:is([aria-label="Like"],[aria-label="Unlike"])';
+// A count can also open the list of people. Only an explicit pressed toggle in the post action bar qualifies.
+const postHeart = 'button:is([aria-label="Like"],[aria-label="Unlike"],[aria-label="Like post"],[aria-label="Unlike post"],' +
+  '.post-ufi [aria-pressed][aria-label$=" Like"],.post-ufi [aria-pressed][aria-label$=" Likes"])';
 
 /** A post can put its actions inside the article or in a sibling toolbar in the same single-post viewer. */
 function articleHeart(container: HTMLElement, button: HTMLButtonElement, key: string) {
@@ -1161,7 +1164,10 @@ function articleHeart(container: HTMLElement, button: HTMLButtonElement, key: st
     if (part.dataset.postId) ids.add('p-' + part.dataset.postId);
     if (part.dataset.entityKey) ids.add(part.dataset.entityKey);
   }
-  const header = article.querySelector('header,.post-header');
+  const header = article.querySelector<HTMLElement>('header,.post-header');
+  if (header?.dataset.postId) ids.add('p-' + header.dataset.postId);
+  const direct = button.closest<HTMLElement>('[data-post-id]');
+  if (direct?.dataset.postId && article.contains(direct)) ids.add('p-' + direct.dataset.postId);
   for (const link of header?.querySelectorAll<HTMLAnchorElement>('a[href]') ?? []) {
     if (link.closest('aside,blockquote,.body.markup,[hidden],[aria-hidden="true"]')) continue;
     const publication = publicationPost(link), number = postNumber(link);
@@ -1194,7 +1200,14 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
   if (kind === 'feed' && modal) return;
   if (kind === 'reply' && (card.dataset.commentId !== key.slice(2) ||
       card.querySelector('[data-comment-id]') || card.querySelectorAll('.FeedProseMirror').length !== 1)) return;
-  const buttons = card.querySelectorAll<HTMLButtonElement>(heart);
+  let locator = kind === 'post' ? postHeart : heart;
+  let buttons = card.querySelectorAll<HTMLButtonElement>(locator);
+  if (kind === 'post' && buttons.length > 1) {
+    // Header and footer bars can repeat. Never choose a button by order or count.
+    locator = ':is(header,.post-header) .post-ufi ' + postHeart;
+    buttons = card.querySelectorAll<HTMLButtonElement>(locator);
+    if (buttons.length !== 1 || !buttons[0].closest('article') || buttons[0].closest('.available-content')) return;
+  }
   const button = buttons[0], fact = facts.get(key);
   if (buttons.length !== 1 || !fact || (!button.className && !button.hasAttribute('aria-pressed')) ||
       button.closest('[role="dialog"]') !== modal ||
@@ -1219,7 +1232,11 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
     }
     if (items.size !== 1 || !items.has(target)) return;
   }
-  const active = button.getAttribute('aria-label') === 'Unlike' || [button, ...button.querySelectorAll('[class]')].some(
+  const label = button.getAttribute('aria-label') ?? '';
+  const counted = /^\d[\d,.KM]* Likes?$/.test(label);
+  if (!/^(?:Unlike|Like)(?: post)?$/.test(label) && !counted) return;
+  if (counted && (kind !== 'post' || typeof fact.liked !== 'boolean' || !button.closest('.post-ufi'))) return;
+  const active = /^Unlike\b/.test(label) || [button, ...button.querySelectorAll('[class]')].some(
     part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? ''));
   const pressed = button.getAttribute('aria-pressed');
   if (pressed !== null && pressed !== 'true' && pressed !== 'false' || active && pressed === 'false') return;
@@ -1233,7 +1250,7 @@ function likeControl(card: HTMLElement, target: string, kind: LikeOwner = 'feed'
     token = {visit: route, key, id: crypto.randomUUID(), owner: reader, card};
     controls.set(button, token);
   }
-  return {button, on, token: token.id};
+  return {button, on, token: token.id, locator};
 }
 
 // A permalink can leave the old feed mounted underneath it. Scope the lookup to this layer every time.
@@ -1263,7 +1280,10 @@ function findLike(doc: Document, target: string) {
           link.origin === 'https://substack.com' && link.pathname === here && !link.closest('.FeedProseMirror'))) return;
   }
   const found = likeControl(card, target, kind);
-  if (found) return {...found, selector: selector + ' ' + heart};
+  if (!found) return;
+  const exact = selector + ' ' + found.locator;
+  const matches = doc.querySelectorAll(exact);
+  if (matches.length === 1 && matches[0] === found.button) return {...found, selector: exact};
 }
 
 type Like = {target: string; submissionId: string; attemptId: string; owner: string; on: boolean;
@@ -2041,7 +2061,7 @@ startAgent(definePageModule({
         }
         here.heard.add(follow);
         const article = here.first.startsWith('post:');
-        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post,' + heart;
+        const visibility = '[data-entity-key],[role="tab"],[role="navigation"],nav,a.reader2-inbox-post,' + postHeart;
         const observer = new MutationObserver(changes => {
           if (timer !== undefined || signal.aborted) return;
           // A hidden topic card can become the first visible occurrence of a key without changing its text.
