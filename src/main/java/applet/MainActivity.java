@@ -1506,6 +1506,7 @@ public final class MainActivity extends ComponentActivity {
                 else askSignedOut(ticket, deadline);
                 return;
             }
+            boolean persistProfile = signing || out || chosen || !scope.get().equals(lastOwner);
             arriving = false;
             signing = out = chosen = false;
             outSince = 0;
@@ -1536,7 +1537,8 @@ public final class MainActivity extends ComponentActivity {
             if (copy != null) reader.stage.rest(() -> {
                 if (current(ticket) && !strayed && reader.waitingForFirstPage()) reader.preview(copy);
             });
-            session.flushProfile();
+            // The runtime persists the active profile on Stop. A tab switch need not flush it again.
+            if (persistProfile) session.flushProfile();
             observe(ticket, scope.get());
         }, main);
     }
@@ -1834,7 +1836,7 @@ public final class MainActivity extends ComponentActivity {
                         if (firstProof && shut) { closeDownloads(); heldBack(); }
                         // What opens files and lists waits until the page has arrived. If the page is lost and found
                         // again before that, only what the last answer asked for runs.
-                        else if (firstProof) reader.stage.rest(() -> {
+                        else if (firstProof) reader.stage.afterLayout(() -> {
                             if (!current(ticket) || proof != proofs || !owner.equals(observedScope)) return;
                             playback.attach(owner);
                             shelf = new Shelf(this,reader,owner,worker);

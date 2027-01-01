@@ -1158,7 +1158,7 @@ final class Reader {
         listPath = path;
         pendingPosition = -1;
         bars.draw();
-        stage.show(one.sheet);
+        showRows(one.sheet);
         settleMore();
         countDrafts();
         app.restoreExpansion();
@@ -1397,6 +1397,10 @@ final class Reader {
             String now = System.identityHashCode(kit) + destination;
             if (shapes != null && now.equals(shapesFor) && stage.holds(shapes)) return;
             shapesFor = now;
+            // A new tab is already selected in the bars. Avoid overlapping two full-screen layers while
+            // the browser is laying out its next document. Details still keep their push and Back motion.
+            if (stage.prepared() == Stage.Move.NEXT || stage.prepared() == Stage.Move.PREVIOUS)
+                stage.prepare(Stage.Move.NONE, null);
             stage.show(shapes = waiting());
             return;
         }
@@ -1864,19 +1868,25 @@ final class Reader {
         if (story.matchRow >= 0) story.relocate(page.optJSONArray("rows"), rows);
         boolean restore = !scrolling && list.getChildCount() > 0;
         if (restore) rememberAnchor();
+        JSONArray previous = visibleRows;
+        int started = begun;
         turn(data);
-        boolean none = visibleRows == null || visibleRows.length() == 0;
+        boolean none = previous == null || previous.length() == 0;
         filterRows();
         if (none && picks != null) picksStay = begun > 0;
+        // Filtered-out rows and metadata can change without affecting any card. In that case preserve
+        // the visible list, focus and scroll offset. Changed rows still use the usual anchor restoration.
+        boolean redraw = article || none || started != begun || !alike(previous, visibleRows) || stale();
+        if (!redraw) visibleRows = previous;
         bars.draw();
-        if (restore) resolveAnchor(path);
+        if (redraw && restore) resolveAnchor(path);
         fillEpisodes();
         fillPicks();
         settleMore();
         app.restoreExpansion();
-        adapter.notifyDataSetChanged();
+        if (redraw) adapter.notifyDataSetChanged();
         talk.update();
-        restoreListPosition();
+        if (redraw) restoreListPosition();
         dock();
         if (article) begin(path);
     }
@@ -2050,6 +2060,12 @@ final class Reader {
         Motion.fadeIn(list);
     }
 
+    /** A page arrives once. Its first live rows replace the placeholders without a second fade. */
+    private void showRows(View sheet) {
+        if (shapes != null && stage.holds(shapes)) stage.prepare(Stage.Move.NONE, null);
+        stage.show(sheet);
+    }
+
     private void build(String path) {
         ListView view = list = new ListView(app);
         view.setItemsCanFocus(true);
@@ -2122,7 +2138,7 @@ final class Reader {
                 foot.setPadding(0, dp(10), 0, pill.getMeasuredHeight() + dp(26));
             }
         }
-        stage.show(sheet);
+        showRows(sheet);
         view.setOnScrollListener(new AbsListView.OnScrollListener() {
             public void onScrollStateChanged(AbsListView of, int state) {
                 if (of != list) return;

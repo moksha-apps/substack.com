@@ -674,7 +674,6 @@ final class Kit {
             this.wide = wide;
             height = wide ? 290 : cover ? 102 : 79;
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-            Motion.breathe(this);
         }
 
         @Override protected void onMeasure(int widthSpec, int heightSpec) {
