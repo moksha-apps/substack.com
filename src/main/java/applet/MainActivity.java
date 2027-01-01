@@ -488,6 +488,7 @@ public final class MainActivity extends ComponentActivity {
             // No account is open, so nothing below may read, write or connect.
             switching = true;
             setup = Accounts.untouched(this, prefs);
+            if (setup) reader.welcome();
             setContentView(root);
             root.addView(setup ? reader.screen : Accounts.chooser(this, reader, prefs));
             Halt.on(this, reader.kit, playback::stops);
@@ -508,11 +509,13 @@ public final class MainActivity extends ComponentActivity {
                     while (isDetail(path)) path = history.isEmpty() ? "/" : history.removeLast();
                 }
             }
-            way(!path.equals("/"));
+            way(!path.equals("/") || !history.isEmpty());
             reader.destination(path);
             if (path.equals(before) || !reopen.isEmpty()) reader.restorePosition(saved, path);
             dirty = true;
         }
+        // An existing profile may still be signed in. Show no private labels or sign-in prompts during the check.
+        reader.message("Opening Substack…", false);
         root.addView(reader.screen);
         setContentView(root);
         Halt.on(this, reader.kit, playback::stops);
@@ -651,7 +654,7 @@ public final class MainActivity extends ComponentActivity {
         mounted = null;
         if (visit != null && started) site(visit);
         else if (next != null) next.run();
-        else if (started && reader.showingWelcome() && !dirty && path.equals("/"))
+        else if (started && !dirty && path.equals("/") && (reader.waitingForFirstPage() || reader.showingWelcome()))
             prove(generation, SystemClock.elapsedRealtime() + 14000);
         else read(false);
     }
@@ -1225,10 +1228,7 @@ public final class MainActivity extends ComponentActivity {
         keptRoute = null;
         if ((offline() || out || kept) && isDetail(path) && openKept() && reader.openCopy()) return;
         if (out && path.equals("/")) drawOut();
-        else if (path.equals("/") && lastOwner == null && !signing) reader.welcome(); // Home follows a sign-in directly.
-        else {
-            reader.message("Opening Substack…", false);
-        }
+        else reader.message("Opening Substack…", false);
         boolean loads = arriving = dirty;
         if (loads) strayed = false;
         String target = path;

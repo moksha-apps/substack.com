@@ -146,7 +146,6 @@ final class Reader {
         menus = new Menus(this, app);
         you = new You(this, app);
         palette(prefs.getString("theme", THEMES[0]));
-        welcome();
     }
 
     // Look
