@@ -694,30 +694,65 @@ final class Cards {
         return button;
     }
 
-    /** A heart or a restack with what Substack said about it. Choosing one happens on Substack. */
+    private final Set<Act> actions = Collections.newSetFromMap(new WeakHashMap<>());
+
+    void likesChanged() { for (Act action : new ArrayList<>(actions)) action.draw(); }
+
+    /** Every heart for the same item shares the pending decision and outcome. */
     final class Act extends LinearLayout {
+        private final Kit kit;
+        private final JSONObject row;
+        private final Reaction kind;
+        private final TextView label;
+        private final ImageView icon;
+
         Act(Kit kit, Reaction kind, JSONObject row) {
             super(app);
+            this.kit = kit;
+            this.row = row;
+            this.kind = kind;
             setGravity(Gravity.CENTER_VERTICAL);
             setPadding(kit.dp(4), 0, kit.dp(app.getResources().getConfiguration().fontScale > 1.3f ? 7 : 14), 0);
             setMinimumWidth(kit.dp(48));
             setBackground(kit.touch(null, 22));
-            boolean like = kind == Reaction.LIKE;
-            Boolean state = kind.on(row);
-            boolean on = Boolean.TRUE.equals(state);
-            int count = row.optInt(kind.count), color = on ? like ? kit.p.red : kit.p.accent : kit.p.muted;
-            ImageView icon = kit.glyph(like ? "heart" : "repeat", color, 20);
-            if (like && on) ((Glyph) icon.getDrawable()).fill(color);
-            String words = reader.hideCounts() ? "" : amount(count);
-            TextView label = kit.capped(kit.text(words, 13, 500, color), 13, 1.5f);
+            icon = kit.glyph(kind == Reaction.LIKE ? "heart" : "repeat", kit.p.muted, 20);
+            label = kit.capped(kit.text("", 13, 500, kit.p.muted), 13, 1.5f);
             label.setPadding(kit.dp(6), 0, 0, 0);
             addView(icon);
             addView(label);
             Kit.role(this, android.widget.Button.class);
-            String name = like ? on ? "Liked" : "Like" : on ? "Restacked" : "Restack";
-            setContentDescription(name + (words.isEmpty() ? "" : ", " + count) + (state == null ? ". Not known if you did" : "") + (like ? ". Opens Substack" : ""));
+            kit.tap(this, () -> { if (kind == Reaction.LIKE) reader.there(kind, row); else reader.restack(row); });
+            draw();
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (kind == Reaction.LIKE) { actions.add(this); draw(); }
+        }
+
+        @Override protected void onDetachedFromWindow() { actions.remove(this); super.onDetachedFromWindow(); }
+
+        void draw() {
+            boolean like = kind == Reaction.LIKE;
+            String key = like ? Reaction.key(row.optString("target")) : null;
+            Boolean state = like ? app.likes.state(key, row) : kind.on(row);
+            boolean on = Boolean.TRUE.equals(state);
+            int count = row.optInt(kind.count);
+            if (state != null && kind.on(row) != null && !state.equals(kind.on(row))) count = Math.max(0, count + (on ? 1 : -1));
+            int color = on ? like ? kit.p.red : kit.p.accent : kit.p.muted;
+            Glyph glyph = (Glyph) icon.getDrawable();
+            glyph.color(color);
+            if (like) glyph.fill(on ? color : Color.TRANSPARENT);
+            String words = reader.hideCounts() ? "" : amount(count);
+            String status = like ? app.likes.status(key) : "";
+            label.setText(status.isEmpty() ? words : status.equals("Not confirmed") ? "!" : "…");
+            label.setTextColor(color);
+            boolean nativeLike = like && Likes.available(row);
+            String name = like ? on ? nativeLike ? "Remove like" : "Liked" : "Like" : on ? "Restacked" : "Restack";
+            if (like && !nativeLike) name += " on Substack";
+            if (!status.isEmpty()) name = "Like. " + status;
+            setContentDescription(name + (words.isEmpty() ? "" : ", " + count) + (state == null ? ". Not known if you did" : ""));
             setSelected(on);
-            kit.tap(this, () -> { if (like) reader.there(kind, row); else reader.restack(row); });
         }
     }
 

@@ -14,7 +14,7 @@ import java.util.Set;
  * has: the files stay open to their owner, who is asked again once that account is proved.
  */
 final class Erasure {
-    private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-",
+    private static final String[] STORES = {"downloads-", "article-", "note-", "replies-", "comments-", "changes-", "likes-",
         "reading-marks-", "editor-interruption-", "saved-looks-"};
     private static final String FORM = "2:", RECORD = "removals", FORMER = "erasing", BEGUN = "removals-begun", CHECKED = "removals-checked-";
     /** Accounts a removal is running for in this process. */

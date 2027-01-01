@@ -2343,8 +2343,8 @@ final class Reader {
 
     // Likes and restacks
 
-    /** The person chooses it on Substack, at this very item. */
     void there(Reaction kind, JSONObject row) {
+        if (kind == Reaction.LIKE && app.likes.choose(row)) return;
         app.verifiedVisit(row.optString("target"), "Choose " + (kind == Reaction.LIKE ? "Like" : "Restack") + " here, then close");
     }
 

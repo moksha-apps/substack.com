@@ -631,10 +631,12 @@ let reader = '', readerSince = 0;
 
 /** What one account was told is never shown to the next. */
 function bindReader(account: string | null) {
-  if (!account || account === reader) return;
+  if (!account) { likes.clear(); return; }
+  if (account === reader) return;
   if (reader) {
     for (const store of [facts, people, handles, publications, memberships, inboxRoutes]) store.clear();
     blocks = listing = undefined;
+    likes.clear();
     readerSince = Date.now();
   }
   reader = account;
@@ -1127,6 +1129,92 @@ function unliked(card: Element, key: string): {liked?: boolean} {
   return [buttons[0], ...buttons[0].querySelectorAll('[class]')].some(part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? '')) ? {} : {liked: false};
 }
 
+// A Like must belong to an identified item. A toolbar near a post, or the page URL, is not a binding.
+const heart = 'button[aria-label="Like"]';
+let likeNetwork = false;
+const controls = new WeakMap<HTMLButtonElement, {visit: typeof route; key: string; id: string}>();
+function likeControl(card: HTMLElement, target: string) {
+  const key = entity(target);
+  if (!likeNetwork || !/^[cp]-[1-9]\d{0,17}$/.test(key) || card.dataset.entityKey !== key ||
+      card.parentElement?.closest('[data-entity-key]') || card.querySelector('[data-entity-key]') ||
+      card.closest('article header,aside,blockquote,form,[role="dialog"],[hidden],[inert],[aria-hidden="true"]')) return;
+  const buttons = card.querySelectorAll<HTMLButtonElement>(heart);
+  const button = buttons[0], fact = facts.get(key);
+  if (buttons.length !== 1 || !fact || !button.className ||
+      button.closest('a,form,blockquote,[role="dialog"],[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.FeedProseMirror') ||
+      button.matches(':disabled') || !onView(button)) return;
+  const note = key.startsWith('c-');
+  // Discard contradictory IDs, quoted items, and article previews with their own controls.
+  for (const part of [card, button, button.closest('[data-comment-id],[data-post-id]')]) {
+    if (part && (part.hasAttribute(note ? 'data-post-id' : 'data-comment-id') ||
+        (part.getAttribute(note ? 'data-comment-id' : 'data-post-id') ?? key.slice(2)) !== key.slice(2))) return;
+  }
+  const items = new Set<string>();
+  for (const link of card.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+    if (link.closest('.FeedProseMirror,blockquote,[hidden],[aria-hidden="true"]')) continue;
+    const post = publicationPost(link);
+    if (link.origin === 'https://substack.com' && notePath.test(link.pathname)) items.add(link.pathname);
+    else if (postNumber(link)) items.add('/home/post/p-' + postNumber(link));
+    else if (post) items.add(inboxRoutes.get(post) || '?');
+  }
+  if (items.size !== 1 || !items.has(target)) return;
+  const active = [button, ...button.querySelectorAll('[class]')].some(
+    part => /(?:^|\s)active-/.test(part.getAttribute('class') ?? ''));
+  const pressed = button.getAttribute('aria-pressed');
+  if (pressed !== null && pressed !== String(active)) return;
+  const on = fact.liked ?? (typeof fact.likes === 'number' && !('likedAt' in fact) && !active ? false : undefined);
+  if (typeof on !== 'boolean' || on !== active) return;
+  let token = controls.get(button);
+  if (!token || token.visit !== route || token.key !== key) {
+    token = {visit: route, key, id: crypto.randomUUID()};
+    controls.set(button, token);
+  }
+  return {button, on, token: token.id};
+}
+
+type Like = {target: string; submissionId: string; attemptId: string; owner: string; on: boolean;
+  started: number; result?: {accepted: boolean; revision: string}};
+const likes = new Map<string, Like>();
+let likeRevision = 0;
+
+function recordLike(doc: Document, request: Like, accepted: boolean) {
+  if (request.result || likes.get(request.target) !== request || request.owner !== owner(doc)) return;
+  request.result = {accepted, revision: String(++likeRevision)};
+}
+
+// A status, a new count or a filled heart is not a receipt. Match the known endpoint, operation,
+// item and dispatch window, then require the server's explicit result for that request.
+function likeResponse(doc: Document, path: string, method: string, sent: number, body: string) {
+  const match = path.match(/^\/api\/v1\/(comment|post)\/(\d+)\/reaction$/);
+  if (!match) return false;
+  const request = likes.get((match[1] === 'post' ? 'p-' : 'c-') + match[2]);
+  if (!request || request.result || (method === 'POST') !== request.on) return false;
+  if (!(sent >= request.started && sent < request.started + 10000)) return true;
+  if (typeof body !== 'string' || body.length > 16000) return true;
+  let reply;
+  try { reply = JSON.parse(body); } catch { return true; }
+  if (!reply || typeof reply !== 'object' || reply.error || reply.errors || typeof reply.success !== 'boolean') return true;
+  const id = reply[match[1] + '_id'];
+  if (id !== undefined && String(id) !== match[2]) return true;
+  if ('reaction' in reply && Boolean(reply.reaction) !== request.on) return true;
+  recordLike(doc, request, reply.success);
+  return !reply.success || request.owner !== owner(doc);
+}
+
+function likeEvidence(doc: Document, args: unknown) {
+  const {target, submissionId, attemptId} = (args || {}) as Json;
+  const request = likes.get(target);
+  if (request && request.owner === owner(doc) && request.submissionId === submissionId && request.attemptId === attemptId) {
+    // A new, independent item read can settle a toggle when the change response was empty.
+    const fact = facts.get(target);
+    if (fact?.liked === request.on && Number(fact.likedAt) > request.started &&
+        Number(fact.likedAt) < request.started + 10000 && Number(fact.at) === Number(fact.likedAt))
+      recordLike(doc, request, true);
+    if (request.result) return {target, submissionId, attemptId, ...request.result};
+  }
+  return {revision: String(likeRevision)};
+}
+
 /** Wakes the readers after a reply that may not change the document. */
 function refreshReaders(doc: Document) {
   doc.documentElement.setAttribute('data-facts', String((Number(doc.documentElement.getAttribute('data-facts')) || 0) + 1));
@@ -1420,9 +1508,10 @@ function extract(doc: Document, profile: string, visible: number, wanted = '') {
       if (!lines.length) continue;
       seen.add(key);
       const attached = !post && linked.address ? attachment(linked) : {};
+      const control = likeControl(item, target);
       data.rows.push({...attached, ...image, poll: !!poll, ...(poll ? {choices: poll.options, ended: poll.closed} : {}),
-        source: post ? linked.address : '', kind: post ? 'post' : 'note', ...attribution, ...unliked(item, key),
-        target, text: lines.join('\n').slice(0,600)});
+        source: post ? linked.address : '', kind: post ? 'post' : 'note', ...attribution, ...(control ? {liked: control.on} : unliked(item, key)),
+        ...(control ? {likeControl: control.token} : {}), target, text: lines.join('\n').slice(0,600)});
       if (data.rows.length >= limit) break;
     }
   }
@@ -1533,6 +1622,37 @@ let commentRequest: {target: string; submissionId: string; attemptId: string} | 
 let commentRevision = 1;
 startAgent(definePageModule({
   commands: {
+    setLiked({document: doc}, args) {
+      const {target, submissionId, attemptId, item, on, source} = args;
+      const account = owner(doc);
+      if (!account || doc.location.origin !== 'https://substack.com' ||
+          typeof on !== 'boolean' || typeof item !== 'string' || !/^[cp]-[1-9]\d{0,17}$/.test(target) ||
+          entity(item) !== target || plain(doc.location.pathname) !== source) throw new Error('Item moved');
+      const selector = '[data-entity-key="' + target + '"]';
+      const find = () => {
+        if (doc.querySelector('dialog[open],[aria-modal="true"]')) return;
+        const cards = doc.querySelectorAll<HTMLElement>(selector);
+        if (cards.length === 1 && onView(cards[0])) return likeControl(cards[0], item);
+      };
+      const initial = find();
+      if (!initial || initial.token !== args.control) throw new Error('No verified Like control');
+      if (initial.on === on) return {satisfied: true};
+      let request: Like | undefined;
+      return {
+        steps: [{op: 'click', target: {css: selector + ' ' + heart}, timeoutMs: 2200}],
+        guard(element: Element | null, completed: number) {
+          if (completed || request || !element || element !== initial.button || account !== owner(doc) ||
+              doc.location.origin !== 'https://substack.com' || plain(doc.location.pathname) !== source) return false;
+          const now = find();
+          if (now?.button !== element || now.token !== initial.token || now.on === on) return false;
+          request = {target, submissionId, attemptId, owner: account, on, started: Date.now()};
+          likes.set(target, request);
+          if (likes.size > 128) likes.delete(likes.keys().next().value!);
+          return true;
+        },
+        until: () => !!request && (!!request.result || Date.now() - request.started > 3600),
+      };
+    },
     openComments({document: doc}, args) {
       if (args.target !== doc.location.pathname || !doc.querySelector(viewer + ' article') ||
           doc.querySelector(threadSelector) || doc.querySelectorAll(commentsButton).length !== 1) {
@@ -1611,6 +1731,7 @@ startAgent(definePageModule({
     }, true);
     page.net.holdMedia(true);
     followRoute(doc);
+    likeNetwork = page.net.supported;
     if (page.net.supported) {
       page.net.tap(['/api/v1/'], response => {
         const url = new URL(response.url);
@@ -1624,6 +1745,7 @@ startAgent(definePageModule({
           learnList(doc, url, reply, Number(response.sentAt));
           if (url.pathname === '/api/v1/blocks/ids' && Array.isArray(reply.blocks)) blocks = new Set(reply.blocks);
         } else if (response.method === 'POST' || response.method === 'DELETE') {
+          if (likeResponse(doc, url.pathname, response.method, Number(response.sentAt), response.body)) return;
           if (!accept(response.url, response.method, Number(response.sentAt), response.requestBody)) return;
         } else return;
         refreshReaders(doc);
@@ -1776,6 +1898,7 @@ startAgent(definePageModule({
   readers: {
     owner: value(owner),
     draftEvidence: value(draftEvidence),
+    likeEvidence: value(likeEvidence),
     commentsEvidence: value(doc => {
       if (!commentRequest || doc.location.pathname !== commentRequest.target || !doc.querySelector(threadSelector))
         return {revision: String(commentRevision)};
@@ -1852,7 +1975,7 @@ startAgent(definePageModule({
           attributes: true, attributeFilter: [
             'href', 'id', 'type', 'src', 'srcset', 'alt', 'datetime', 'role', 'class', 'style', 'data-entity-key',
             'aria-label', 'aria-current', 'aria-selected', 'data-unread', 'data-chat-type', 'disabled',
-            'data-replies-disabled', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id',
+            'data-replies-disabled', 'data-post-id', 'data-comment-id', 'data-parent-id', 'data-parent-comment-id',
             'data-comments-disabled', 'aria-disabled', 'data-closed', 'data-audience', 'data-paywall',
             'data-is-paid', 'data-read-at', 'data-facts', 'aria-pressed', 'hidden', 'inert', 'aria-hidden',
           ] });

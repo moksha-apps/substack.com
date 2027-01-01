@@ -21,6 +21,10 @@ Choose **Look around first** for Substack's Explore page or **Sign in on substac
 
 Without a confirmed account, the reader hides notes, categories and private titles. Only copies with public access recorded can open offline without that check. Back up the library through Saved settings before removing the applet. A web page or CSV is for reading. Choose a full backup to restore the list. Exported files and pictures can outlive the applet.
 
+## Like a Note or post
+
+Tap the heart on a feed card. When the applet can identify that card's own Like button and state, check the item and choose **Like** or **Remove like**. Other people can see a like. A heart labeled **Like on Substack** opens the original so you can decide there. A warning on the heart means the applet could not confirm the change. Tap it to check the result. Reviewing the warning never sends a second request.
+
 ## Write privately
 
 Choose **Create** on Home. For a Note, type text, use the emoji grid or plan a photo, poll, reply audience and time. **Copy and open** copies the words to the clipboard. Paste them yourself, add any attachments and choices again and review the result on Substack. The applet never presses Post.
@@ -39,7 +43,7 @@ The main browser stays muted. If it cannot confirm mute, its page stays closed. 
 
 ## What leaves the reader
 
-Substack handles reactions, follows, subscription changes, messages, account changes and publishing. Closing the website can reload the reader and does not confirm a change. A separate session can require sign-in again. Saving a picture puts it in Pictures on Android 10 and later or opens the file picker on Android 8 and 9. Sharing gives the chosen recipient access to a copy.
+Substack handles confirmed Like requests, other reactions, follows, subscription changes, messages, account changes and publishing. Closing the website can reload the reader and does not confirm a change. A separate session can require sign-in again. Saving a picture puts it in Pictures on Android 10 and later or opens the file picker on Android 8 and 9. Sharing gives the chosen recipient access to a copy.
 
 ## For developers
 

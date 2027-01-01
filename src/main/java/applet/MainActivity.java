@@ -36,6 +36,7 @@ public final class MainActivity extends ComponentActivity {
     final Executor main = handler::post;
     /** One line for every window, so a write or a removal of a closed one ends before the next begins. */
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
+    final Likes likes = new Likes(this, worker);
     FrameLayout root;
     Reader reader;
     Shelf shelf;
@@ -852,6 +853,7 @@ public final class MainActivity extends ComponentActivity {
 
     /** Closes what the proved account had open here: its files, its editors and its questions. */
     private void release() {
+        likes.release();
         if (linked != null) linked.revoke();
         unsettle();
         reader.screen.letGo();
@@ -1827,6 +1829,7 @@ public final class MainActivity extends ComponentActivity {
                                 failedDraft = null;
                                 reader.notice("Previous draft save failed. Check your local draft.");
                             }
+                            likes.open(owner, ticket);
                             if (commentActions(owner).contains("pending")) recoverComments(owner, ticket);
                             else resumeEditor(owner, ticket);
                             if (!unsaved) offerReopen(owner);
@@ -1971,12 +1974,12 @@ public final class MainActivity extends ComponentActivity {
      * The commands that may reach Substack's page. A command joins once the exact markup it needs has been seen there.
      * Everything else a person can do on Substack opens the site at that item.
      */
-    private static final java.util.Set<String> SEEN = java.util.Set.of("openComments");
+    private static final java.util.Set<String> SEEN = java.util.Set.of("openComments", "setLiked");
 
     /** The only way a command leaves for the page. */
-    private computer.nirvana.moksha.javasdk.ActionHandle send(Submission action) {
+    computer.nirvana.moksha.javasdk.ActionHandle send(Submission action, String args) {
         if (!SEEN.contains(action.getCommand())) throw new IllegalStateException("Not enabled");
-        return session.perform(action, "{}", JSON);
+        return session.perform(action, args, JSON);
     }
 
     void openComments() {
@@ -2006,7 +2009,7 @@ public final class MainActivity extends ComponentActivity {
                         reader.talk.unavailable();
                         return;
                     }
-                    send(action).getOutcome().whenCompleteAsync((receipt, problem) -> {
+                    send(action, "{}").getOutcome().whenCompleteAsync((receipt, problem) -> {
                         if (!current(ticket)) return;
                         commentsBusy = false;
                         if (problem != null || receipt == null || "dispatched".equals(receipt.getStatus())) {
@@ -2371,6 +2374,11 @@ public final class MainActivity extends ComponentActivity {
     private Panel warning;
 
     /** An earlier version sent a change that Substack never answered. Only its own account is told. */
+    void reviewOldLike() {
+        warned.remove(observedScope);
+        oldChange();
+    }
+
     private void oldChange() {
         if (warning != null) warning.dismiss();
         warning = null;

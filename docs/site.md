@@ -18,7 +18,11 @@ A return from the website can require another page load. The browser profile can
 
 Reading an article can send progress to Substack. Visiting Explore or following a link also makes site requests. Loading Chat or Activity can mark items read, even if no row opens. The reader asks once per owner for each section. Retry can visit Home to check the account before reopening it. Inbox read, archive and Home hide choices in the reader are local. Read marks recognize alternate numeric post paths. Archive and hide use the stored key.
 
-The applet opens the site for social writes. No reviewed control or immediate owner established both the exact action and target for native submission. The manifest still declares `prepareNote`, but the Java writer uses manual copy and paste. The reader can request `openComments` to reveal a discussion. It never takes a closed page, an empty editor or a changed count as proof of sending.
+The applet can request a Like change only on qualifying feed cards. A unique `data-entity-key` and an independent permalink must identify the same Note or post. A publication URL needs a matching numeric post record. A single enabled Like button must belong to that card. A nested item, conflicting identifier or disagreement between the active marker and known state disqualifies it. The adapter binds a temporary identifier to that control on that visit. Replacement or movement cancels the request. An unqualified heart opens the original page.
+
+[Likes](../src/main/java/applet/Likes.java) stores the owner's attempt before dispatch. It blocks another tap on that item until the result is known or reviewed. The in-app confirmation checks the item first. The final page guard verifies the account, route, same control, current direction and item again. A response must match the reaction endpoint, method, target, owner and dispatch window. The adapter checks for explicit success or refusal. A fresh matching read of that item's reaction can also settle the change. A status, class change or count alone cannot confirm a write. Check again reads the receipt. Review requires the same owner and the exact live item. Both operations leave the site unchanged. The real response bodies and both directions still need authorized verification.
+
+Other social writes open the site. The manifest still declares `prepareNote`, but the Java writer uses manual copy and paste. The reader can request `openComments` to reveal a discussion. It never takes a closed page, an empty editor or a changed count as proof of sending.
 
 ## Rankings and topic pages
 
