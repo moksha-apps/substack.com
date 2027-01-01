@@ -11,6 +11,8 @@ Each entry counts once. Done means the design's main behavior exists in source. 
 
 ## Due in priority order
 
+See the [ranked journeys and repair order](docs/interaction-priorities.md).
+
 ### 1. Protect the current reader
 
 - [ ] Confirm a single qualifying navigation landmark on article, search and Activity pages. Home, own profile, Inbox, Podcasts and Chat have one in the final phone check. Verify the own Posts tab separately. In [the adapter](page.ts), check both profile shapes, missing or nested menus, conflicting profiles and changes to role alone. Pass when one owner can return to their page and ambiguity hides private rows, controls and drafts.
